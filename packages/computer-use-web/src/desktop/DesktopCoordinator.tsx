@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useDesktopPanel } from "./DesktopPanel.tsx";
+import { Sheet, SheetTitle, SheetPopup } from "../../../../apps/web/src/components/ui/sheet.tsx";
 import { useGT } from "gt-react";
 import { MonitorIcon, PauseIcon, XIcon } from "lucide-react";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -18,9 +21,7 @@ import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import {
   Dialog,
   DialogPopup,
-  DialogHeader,
   DialogTitle,
-  DialogDescription,
 } from "../../../../apps/web/src/components/ui/dialog.tsx";
 import { onDesktopControl, type DesktopOpen } from "../../../../apps/web/src/lib/alephDesktop.ts";
 import { useComputerUseApi } from "../settings/useComputerUseApi.ts";
@@ -42,7 +43,9 @@ function Desk({ env }: { env: EnvironmentId }) {
   const { follow, notice } = useDesktopReturn(api, env);
   const [board, setBoard] = useState<DesktopBoard>();
   const [host, setHost] = useState<ComputerUseRuntimeSnapshot>();
-  const [target, setTarget] = useState<DesktopOpen>();
+  const pane = useDesktopPanel();
+  type Target = DesktopOpen & { panel?: HTMLDivElement };
+  const [target, setTarget] = useState<Target>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [hidden, setHidden] = useState("");
@@ -50,7 +53,7 @@ function Desk({ env }: { env: EnvironmentId }) {
   const mounted = useRef(true);
   const rev = useRef(0);
   const open = useCallback(
-    (t: DesktopOpen) => {
+    (t: Target) => {
       if (!api || t.environmentId !== env) return;
       const id = ++sequence.current;
       setError("");
@@ -69,6 +72,16 @@ function Desk({ env }: { env: EnvironmentId }) {
     [api, env],
   );
   useEffect(() => onDesktopControl(open), [open]);
+  const external = !!target && !target.panel;
+  useEffect(() => {
+    if (external) return;
+    if (pane?.environmentId === env) {
+      open({ environmentId: env, threadId: pane.threadId, panel: pane.element });
+    } else {
+      sequence.current++;
+      setTarget(undefined);
+    }
+  }, [open, pane, external, env]);
   useEffect(() => {
     if (!api) return;
     let cancelled = false;
@@ -122,7 +135,7 @@ function Desk({ env }: { env: EnvironmentId }) {
           target.onSent?.(decision.assignment.messageId);
         }
         if (decision.kind === "start" || decision.kind === "release") {
-          setTarget(undefined);
+          setTarget((last) => (last?.panel ? last : undefined));
           setHidden("");
         }
         return true;
@@ -152,10 +165,31 @@ function Desk({ env }: { env: EnvironmentId }) {
   const threadName = (thread: string) =>
     readThreadShell({ environmentId: env, threadId: ThreadId.make(thread) })?.title ??
     gt`Conversation`;
+  const controls =
+    target &&
+    (host ? (
+      <DesktopForm
+        key={JSON.stringify([target.threadId, session?.until])}
+        shortcut={shortcut}
+        target={target}
+        host={host}
+        session={session}
+        recent={board?.recent.filter((item) => item.thread === target.threadId) ?? []}
+        busy={busy}
+        error={error}
+        decide={(d) => void decide(d)}
+      />
+    ) : (
+      <p className="p-5 text-sm text-muted-foreground">{error || gt`Checking connection…`}</p>
+    ));
   return (
     <>
-      {target ? (
-        <Dialog
+      {target?.panel ? (
+        pane?.element === target.panel ? (
+          createPortal(controls, target.panel)
+        ) : null
+      ) : target ? (
+        <Sheet
           open
           onOpenChange={(v) => {
             if (!v && !busy) {
@@ -165,27 +199,11 @@ function Desk({ env }: { env: EnvironmentId }) {
             }
           }}
         >
-          <DialogPopup bottomStickOnMobile className="sm:max-w-lg">
-            {host ? (
-              <DesktopForm
-                key={target.threadId}
-                shortcut={shortcut}
-                target={target}
-                host={host}
-                session={session}
-                recent={board?.recent.filter((item) => item.thread === target.threadId) ?? []}
-                busy={busy}
-                error={error}
-                decide={(d) => void decide(d)}
-              />
-            ) : (
-              <DialogHeader>
-                <DialogTitle>{gt`Desktop control`}</DialogTitle>
-                <DialogDescription>{error || gt`Checking connection…`}</DialogDescription>
-              </DialogHeader>
-            )}
-          </DialogPopup>
-        </Dialog>
+          <SheetPopup side="right">
+            <SheetTitle className="sr-only">{gt`Work in an app`}</SheetTitle>
+            {controls}
+          </SheetPopup>
+        </Sheet>
       ) : null}
       {pending ? (
         <Dialog
@@ -246,7 +264,7 @@ function Desk({ env }: { env: EnvironmentId }) {
           </button>
         </div>
       ) : null}
-      {!pending && !target ? notice : null}
+      {!pending && (!target || target.panel) ? notice : null}
       {!pending && !target && error ? (
         <button
           className="fixed end-4 top-20 z-50 max-w-sm rounded-lg border bg-background p-3 text-xs text-destructive"

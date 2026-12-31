@@ -35,6 +35,8 @@ import {
   TaskTag,
   type Bot,
   type BotLastMessage,
+  type DraftFromChat,
+  DraftOutline,
   type Task,
 } from "@t3tools/tasks-contracts/v1";
 import * as Context from "effect/Context";
@@ -53,6 +55,7 @@ import * as Stream from "effect/Stream";
 import {
   BackgroundNotices,
   ManagedProjectFolders,
+  TextGeneration,
   ProjectStoreV2,
   ThreadManagementService,
   ThreadWorkspaceService,
@@ -252,6 +255,7 @@ export class BotService extends Context.Service<
     readonly teamPermits: ReturnType<typeof makeTeamRuns>["teamPermits"];
     readonly startDirection: ReturnType<typeof makeTeamRuns>["start"];
     readonly teamProposal: ReturnType<typeof makeTeamProposal>;
+    readonly draftFromChat: (input: DraftFromChat) => Effect.Effect<DraftOutline, TaskError>;
     readonly workspaces: ReturnType<typeof makeWorkspaces>;
     readonly telegram: Effect.Success<typeof makeTelegram>;
     readonly preferences: ReturnType<typeof makeWorkPreferences>;
@@ -362,6 +366,52 @@ const make = Effect.gen(function* () {
   const threadWorkspace = yield* ThreadWorkspaceService;
   const fileSystem = yield* FileSystem.FileSystem;
   const taskAgents = yield* TaskAgentService;
+  const draftProvider = yield* Effect.serviceOption(TextGeneration);
+  const draftSlots = yield* Semaphore.make(2);
+  const draftError = () =>
+    new TaskError({
+      code: "workspace_draft",
+      message: "Cannot prepare a draft from this chat. Check access and the selected model.",
+    });
+  const draftFromChat = Effect.fn("BotService.draftFromChat")(
+    function* (input: DraftFromChat) {
+      if (
+        Option.isNone(draftProvider) ||
+        !draftProvider.value.generateWorkspaceDraft ||
+        input.excerpts.reduce((n, x) => n + x.length, 0) > 32000
+      )
+        return yield* draftError();
+      const readSource = Effect.gen(function* () {
+        const { thread } = yield* threads.getThreadRecords(input.threadId, []);
+        if (
+          thread.projectId !== input.projectId ||
+          thread.archivedAt ||
+          thread.deletedAt ||
+          thread.lineage.relationshipToParent === "subagent" ||
+          thread.sidebarHidden ||
+          thread.modelSelection.instanceId !== input.instanceId ||
+          thread.modelSelection.model !== input.model
+        )
+          return yield* draftError();
+        return thread.modelSelection;
+      });
+      const modelSelection = yield* readSource;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "aleph-outline-" });
+      const result = yield* draftProvider.value
+        .generateWorkspaceDraft({
+          projectId: input.projectId,
+          modelSelection,
+          excerpts: input.excerpts,
+          cwd,
+        })
+        .pipe(Effect.timeout("100 seconds"));
+      yield* readSource;
+      return yield* Schema.decodeUnknownEffect(DraftOutline)(result);
+    },
+    Effect.scoped,
+    draftSlots.withPermits(1),
+    Effect.mapError(draftError),
+  );
   const crypto = yield* SecureRandom.SecureRandom;
   const teamRuns = makeTeamRuns(sql, repository, taskAgents, crypto.uuidV4(), directions, threads);
   const workspaces = makeWorkspaces(
@@ -1386,6 +1436,7 @@ const make = Effect.gen(function* () {
     teamProposal: makeTeamProposal(sql, repository, directions),
     telegram: yield* makeTelegram,
     workspaces,
+    draftFromChat,
     followTeamRuns: teamRuns.follow,
     memoryModeChanges: Stream.fromPubSub(memoryModeChanges),
     list: rows.pipe(

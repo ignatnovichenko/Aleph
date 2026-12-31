@@ -47,6 +47,9 @@ fi
 ln -s "versions/$key" "$work/current"
 mv -Tf -- "$work/current" "$base/current"
 exe="$base/current/aleph"
+if [[ ! -e "$bin/aleph-store" && ! -L "$bin/aleph-store" ]]; then
+  ln -s "$base/current/aleph-store" "$bin/aleph-store"
+fi
 if [[ ! -e "$bin/aleph" && ! -L "$bin/aleph" ]]; then
   ln -s "$exe" "$bin/aleph"
 elif [[ "$(readlink -- "$bin/aleph" || true)" != "$exe" ]]; then
@@ -74,6 +77,10 @@ Exec="$exe" --aleph-pause
 DESKTOP
 mv -Tf -- "$work/Aleph.desktop" "$apps/one.lab.aleph.Launcher.desktop"
 if command -v update-desktop-database >/dev/null; then update-desktop-database "$apps" >/dev/null 2>&1 || true; fi
+if ! /usr/bin/python3 -I -c 'import gi; gi.require_version("Atspi","2.0"); from gi.repository import Atspi' >/dev/null 2>&1; then
+  echo 'В этой системе нет Python с AT-SPI. Для управления окнами в Omarchy выполните команду и перезапустите Aleph.'
+  echo 'sudo pacman -S --needed python-gobject at-spi2-core'
+fi
 echo 'Готово. Aleph появился в меню приложений.'
 if [[ "${1:-}" != --no-start && -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]]; then
   nohup "$exe" >"$base/launch.log" 2>&1 </dev/null &

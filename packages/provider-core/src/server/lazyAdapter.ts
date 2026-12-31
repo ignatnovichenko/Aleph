@@ -207,6 +207,18 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
       );
 
     return {
+      generateWorkspaceDraft: (input) =>
+        Effect.flatMap(
+          resolve("generateWorkspaceDraft"),
+          (service) =>
+            service.generateWorkspaceDraft?.(input) ??
+            Effect.fail(
+              new TextGenerationError({
+                operation: "generateWorkspaceDraft",
+                detail: "This provider cannot draft a workspace.",
+              }),
+            ),
+        ),
       generateTranscriptionPostProcessing: (input) =>
         Effect.flatMap(resolve("generateTranscriptionPostProcessing"), (service) =>
           service.generateTranscriptionPostProcessing(input),

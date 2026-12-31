@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { useGT } from "gt-react";
-import { ArrowUpRightIcon, MessageCirclePlusIcon, QuoteIcon, RefreshCwIcon } from "lucide-react";
+import { ArrowUpRightIcon, QuoteIcon, RefreshCwIcon } from "lucide-react";
 import type {
   WorkspaceAnswer,
   WorkspaceChat,
@@ -8,7 +8,6 @@ import type {
   WorkspaceRoom,
 } from "@t3tools/tasks-contracts/v1";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
-import { DialogPanel } from "../../../../apps/web/src/components/ui/dialog.tsx";
 import { readTasksWebClient } from "../environmentApi.ts";
 import type { TasksWebProject } from "../ui/shared.ts";
 import { BotAvatar } from "../bots/botData.tsx";
@@ -193,7 +192,10 @@ export function WorkspaceConversation({
   const { environmentId, id: projectId } = project;
   const client = readTasksWebClient(environmentId);
   const [chat, setChat] = useState<WorkspaceChat | null>(null);
-  const [draft, setDraft] = useState<{ reply: WorkspaceAnswer | null } | null>(null);
+  const [draft, setDraft] = useState<WorkspaceAnswer | null>(null);
+  const [composerKey, resetComposer] = useState(0);
+  const end = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const [before, setBefore] = useState<number | undefined>(undefined);
   const [focus, setFocus] = useState(initialQuestion);
   const [refresh, setRefresh] = useState(0);
@@ -295,7 +297,10 @@ export function WorkspaceConversation({
       setBefore(undefined);
       setFocus(undefined);
       setChat(data);
-      setDraft(null);
+      if (action.kind === "post") {
+        setDraft(null);
+        resetComposer((k) => k + 1);
+      }
       setStale(false);
     } catch (cause) {
       if (live.current) {
@@ -324,12 +329,18 @@ export function WorkspaceConversation({
     setRefresh((n) => n + 1);
   };
   const compose = (reply: WorkspaceAnswer | null) => {
-    setDraft({ reply });
+    setDraft(reply);
     setError("");
   };
+  const latest = chat?.history[0]?.id;
+  useEffect(() => {
+    if (!latest) return;
+    const element = scroller.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, [latest]);
   return (
-    <DialogPanel className="space-y-3 text-sm" key={draft ? "draft" : "history"}>
-      <div className="flex flex-wrap items-center gap-2">
+    <section className="flex min-h-0 flex-1 flex-col text-sm">
+      <div className="flex shrink-0 items-center gap-2 px-5 pb-2">
         <div className="min-w-0 flex-1">
           <h3 className="truncate font-medium">
             <bdi>{chat?.caseName ?? chat?.name}</bdi>
@@ -340,6 +351,11 @@ export function WorkspaceConversation({
             </p>
           ) : null}
         </div>
+        {(before || focus) && (
+          <Button size="sm" disabled={busy} variant="ghost" onClick={() => navigate()}>
+            {focus ? gt`All questions` : gt`Latest questions`}
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -349,74 +365,62 @@ export function WorkspaceConversation({
         >
           <RefreshCwIcon />
         </Button>
-        {!draft && chat?.writable ? (
-          <Button size="sm" disabled={busy || stale} onClick={() => compose(null)}>
-            <MessageCirclePlusIcon />
-            {gt`Ask a question`}
-          </Button>
+      </div>
+      <div ref={scroller} className="min-h-24 flex-1 overflow-y-auto px-5 pb-2 leading-relaxed">
+        {chat?.more ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => navigate(chat.history.at(-1)?.seq)}
+          >{gt`Earlier questions`}</Button>
         ) : null}
+        {chat && !chat.history.length ? (
+          <p className="mx-auto max-w-md py-10 text-center text-sm text-muted-foreground">{gt`Ask one or more specialists directly or have the lead collect their replies. Each question starts with only what you share.`}</p>
+        ) : null}
+        {!chat && !stale ? gt`Loading replies…` : null}
+        {chat?.history.toReversed().map((item) => (
+          <QuestionHistory
+            key={item.id}
+            item={item}
+            roster={roster}
+            busy={busy}
+            reply={chat.writable ? compose : null}
+            open={open}
+            stop={() => void mutate({ kind: "stop", id: item.id })}
+          />
+        ))}
+        <div ref={end} />
       </div>
       {stale || error ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="px-5 py-2 text-xs text-destructive">
           {error || gt`Could not update this view. Refresh before continuing.`}
         </p>
       ) : null}
       {chat && !chat.writable ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="px-5 py-4 text-xs text-muted-foreground">
           {methodId.startsWith("@")
             ? gt`Only this question and its replies are shared here. Ask your lead for a new consultation.`
             : gt`This case is closed to new questions. Earlier replies are still available.`}
         </p>
       ) : null}
-      {!chat ? (
-        stale ? null : (
-          gt`Loading replies…`
-        )
-      ) : draft ? (
-        <WorkspaceQuestion
-          chat={chat}
-          roster={roster}
-          busy={busy || stale}
-          reply={draft.reply}
-          submit={(question, picks) => void mutate(question, picks)}
-          back={() => {
-            setDraft(null);
-            setError("");
-          }}
-        />
-      ) : (
-        <>
-          {!chat.history.length ? (
-            <p className="text-muted-foreground">{gt`Ask one or more specialists directly or have the lead collect their replies. Each question starts with only what you share.`}</p>
-          ) : null}
-          {before || focus ? (
-            <Button size="sm" disabled={busy} variant="outline" onClick={() => navigate()}>
-              {focus ? gt`All questions` : gt`Latest questions`}
-            </Button>
-          ) : null}
-          <div className="divide-y">
-            {chat.history.map((item) => (
-              <QuestionHistory
-                key={item.id}
-                item={item}
-                roster={roster}
-                busy={busy}
-                reply={chat.writable ? compose : null}
-                open={open}
-                stop={() => void mutate({ kind: "stop", id: item.id })}
-              />
-            ))}
-          </div>
-          {chat.more ? (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => navigate(chat.history.at(-1)?.seq)}
-            >{gt`Earlier questions`}</Button>
-          ) : null}
-        </>
+      {chat?.writable && (
+        <div className="max-h-[55dvh] shrink-0 overflow-auto px-4 pt-2 pb-4">
+          <WorkspaceQuestion
+            key={composerKey}
+            chat={chat}
+            roster={roster}
+            busy={busy || stale}
+            reply={draft}
+            submit={(question, picks) => void mutate(question, picks)}
+            back={() => {
+              setDraft(null);
+              setError("");
+              resetComposer((k) => k + 1);
+            }}
+          />
+        </div>
       )}
-    </DialogPanel>
+    </section>
   );
 }

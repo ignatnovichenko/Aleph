@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useLocale, useGT } from "gt-react";
 import {
   HandIcon,
@@ -6,7 +6,11 @@ import {
   EyeIcon,
   MousePointer2Icon,
   CircleStopIcon,
-  SendIcon,
+  ArrowUpIcon,
+  AppWindowIcon,
+  ChevronDownIcon,
+  CheckIcon,
+  ClockIcon,
 } from "lucide-react";
 import type {
   ComputerUseRuntimeSnapshot,
@@ -16,7 +20,7 @@ import type {
   DesktopSession,
   DesktopTarget,
 } from "@t3tools/computer-use-contracts/rpc";
-import { newMessageId, cn } from "../../../../apps/web/src/lib/utils.ts";
+import { newMessageId } from "../../../../apps/web/src/lib/utils.ts";
 import type { DesktopOpen } from "../../../../apps/web/src/lib/alephDesktop.ts";
 import { readThreadShell } from "../../../../apps/web/src/state/entities.ts";
 import {
@@ -25,15 +29,13 @@ import {
   useTextFieldSpeech,
 } from "../../../../apps/web/src/speech/useTextFieldSpeech.tsx";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
-import { Input } from "../../../../apps/web/src/components/ui/input.tsx";
-import { Textarea } from "../../../../apps/web/src/components/ui/textarea.tsx";
 import {
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogPanel,
-  DialogFooter,
-} from "../../../../apps/web/src/components/ui/dialog.tsx";
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectItem,
+  SelectPopup,
+} from "../../../../apps/web/src/components/ui/select.tsx";
 import { DesktopWatchForm } from "./DesktopWatchForm.tsx";
 import { DesktopHistory } from "./DesktopReview.tsx";
 
@@ -150,18 +152,58 @@ export function DesktopForm({
         : {}),
     });
   };
+  const [local, setLocal] = useState<{
+    accessibility: boolean | null;
+    hyprland: boolean;
+    windows: ReadonlyArray<{ app: string; title: string }>;
+  }>();
+  const [picking, setPicking] = useState(false);
+  const [reading, read] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const bridge = window.desktopBridge;
+    if (!sky && bridge?.alephLocalWindows)
+      void bridge
+        .getHostEnvironmentId?.()
+        .then(async (id) => {
+          if (live && id === environmentId) {
+            const state = await bridge.alephLocalWindows?.(false);
+            if (live) setLocal(state);
+          }
+        })
+        .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [environmentId, sky]);
+  const pickWindow = async () => {
+    if (picking) {
+      setPicking(false);
+      return;
+    }
+    read(true);
+    try {
+      const result = await window.desktopBridge?.alephLocalWindows?.(true);
+      if (result) {
+        setLocal(result);
+        setPicking(true);
+      }
+    } catch {
+      setPicking(true);
+    } finally {
+      read(false);
+    }
+  };
   return (
-    <>
-      <DialogHeader>
-        <DialogTitle className="flex items-center gap-2 pe-6">
-          <MonitorIcon className="size-4" />
-          {gt`Work in an app`}
-        </DialogTitle>
-        <DialogDescription className="truncate">
-          {chat?.title} · {sky ? "OpenSkydive" : gt`Built-in`}
-        </DialogDescription>
-      </DialogHeader>
-      <DialogPanel className="space-y-4">
+    <section className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 text-sm">
+      <div className="flex items-center gap-2 pe-6 pb-3">
+        <MonitorIcon className="size-4 shrink-0 text-muted-foreground" />
+        <h2 className="truncate text-sm font-medium">{chat?.title || gt`Work in an app`}</h2>
+        <span className="ms-auto text-xs text-muted-foreground">
+          {sky ? "OpenSkydive" : gt`Built-in`}
+        </span>
+      </div>
+      <div className="space-y-4">
         {session ? (
           <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/50 px-3 py-2 text-xs">
             <div className="min-w-0">
@@ -213,134 +255,245 @@ export function DesktopForm({
             </div>
           </div>
         ) : null}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="space-y-1.5 text-xs font-medium">
-            {gt`Application`}
-            {settings.allowedApps.length ? (
-              <select
-                className="block h-8 w-full truncate rounded-lg border bg-background px-2 text-sm"
-                value={
-                  settings.allowedApps.find((x) => x.toLowerCase() === app.toLowerCase()) ?? ""
-                }
-                onChange={(event) => {
-                  setApp(event.target.value);
-                  setAnchor("");
-                }}
-              >
-                <option value="">{gt`Choose an app`}</option>
-                {settings.allowedApps.map((name) => (
-                  <option key={name}>{name}</option>
-                ))}
-              </select>
-            ) : (
-              <Input
-                value={app}
+
+        {local?.accessibility === false && !sky ? (
+          <div
+            role="status"
+            className="space-y-1.5 rounded-xl bg-muted/60 p-3 text-xs leading-relaxed"
+          >
+            <p>{gt`Linux needs Python and AT-SPI to read windows. On Omarchy, install the following packages and restart Aleph.`}</p>
+            <code className="select-text break-words">
+              sudo pacman -S --needed python-gobject at-spi2-core
+            </code>
+          </div>
+        ) : null}
+        <div className="space-y-1">
+          {local?.hyprland && (
+            <Button
+              size="sm"
+              className="w-full justify-start"
+              variant="ghost"
+              disabled={busy || reading}
+              aria-expanded={picking}
+              onClick={() => void pickWindow()}
+            >
+              <AppWindowIcon />
+              {gt`Choose an open window`}
+              <ChevronDownIcon className="ms-auto" />
+            </Button>
+          )}
+          {picking && (
+            <div className="max-h-52 overflow-auto">
+              {!local?.windows.length && (
+                <p className="py-2 text-xs text-muted-foreground">{gt`No visible windows found. Enter the application name below.`}</p>
+              )}
+              {local?.windows.map((w, i) => {
+                const allowedName = settings.allowedApps.find(
+                  (a) => a.toLowerCase() === w.app.toLowerCase(),
+                );
+                return (
+                  <button
+                    key={i}
+                    className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-start hover:bg-muted disabled:opacity-40"
+                    disabled={!!settings.allowedApps.length && !allowedName}
+                    onClick={() => {
+                      setApp(allowedName ?? w.app);
+                      setAnchor(w.title);
+                      setPicking(false);
+                    }}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px]">{w.app}</span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {w.title}
+                      </span>
+                    </span>
+                    {app === w.app && anchor === w.title && <CheckIcon className="size-4" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <div className="divide-y divide-border/60 rounded-xl bg-muted/55 px-3">
+            <div className="flex min-h-10 items-center gap-2">
+              <span className="shrink-0 text-[13px] text-muted-foreground">{gt`Application`}</span>
+              {settings.allowedApps.length ? (
+                <Select<string>
+                  value={
+                    settings.allowedApps.find((x) => x.toLowerCase() === app.toLowerCase()) ?? null
+                  }
+                  onValueChange={(name) => {
+                    if (name) {
+                      setApp(name);
+                      setAnchor("");
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="ms-auto max-w-[63%] truncate"
+                    variant="ghost"
+                    aria-label={gt`Application`}
+                  >
+                    <SelectValue placeholder={gt`Choose an app`} />
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {settings.allowedApps.map((name) => (
+                      <SelectItem key={name} value={name}>
+                        {name}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              ) : (
+                <input
+                  className="min-w-0 flex-1 bg-transparent py-2 text-right text-[13px] outline-none focus:underline"
+                  value={app}
+                  aria-label={gt`Application`}
+                  maxLength={256}
+                  placeholder={gt`App name`}
+                  onChange={(e) => {
+                    setApp(e.target.value);
+                    if (anchor) setAnchor("");
+                  }}
+                />
+              )}
+            </div>
+            <label className="flex min-h-10 items-center gap-2">
+              <span className="shrink-0 text-[13px] text-muted-foreground">{gt`Window`}</span>
+              <input
+                className="min-w-0 flex-1 truncate bg-transparent py-2 text-right text-[13px] outline-none focus:underline"
+                value={anchor}
+                aria-label={gt`Document title or unique text`}
                 maxLength={256}
-                placeholder="Microsoft Excel"
-                onChange={(event) => setApp(event.target.value)}
+                placeholder={gt`Document title or unique text`}
+                onChange={(e) => setAnchor(e.target.value)}
               />
-            )}
-          </label>
-          <label className="space-y-1.5 text-xs font-medium">
-            {gt`Document title or unique text`}
-            <Input
-              value={anchor}
-              maxLength={256}
-              onChange={(event) => setAnchor(event.target.value)}
-              placeholder={gt`For example, Customer agreement`}
-            />
-          </label>
+            </label>
+          </div>
         </div>
         <div className="space-y-2">
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1">
-            {choices.map(({ id, icon: Icon, label }) => (
-              <button
-                type="button"
-                className={cn(
-                  "flex items-center justify-center gap-1.5 rounded-lg px-1 py-2 text-xs font-medium disabled:opacity-40",
-                  mode === id
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                key={id}
-                disabled={id !== "guide" && !canWrite}
-                aria-pressed={mode === id}
-                onClick={() => setMode(id)}
+          <div className="flex items-center justify-between gap-1">
+            <Select<string>
+              value={mode}
+              onValueChange={(v) => {
+                const next = choices.find((c) => c.id === v);
+                if (next) setMode(next.id);
+              }}
+            >
+              <SelectTrigger
+                variant="ghost"
+                size="sm"
+                aria-label={gt`Desktop control`}
+                className="font-medium"
               >
-                <Icon className="hidden size-3.5 sm:block" />
-                {label}
-              </button>
-            ))}
+                <SelectValue>{choices.find((c) => c.id === mode)?.label}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {choices.map(({ id, icon: Icon, label, detail }) => (
+                  <SelectItem key={id} disabled={id !== "guide" && !canWrite} value={id}>
+                    <span className="flex items-center gap-2">
+                      <Icon />
+                      {label}
+                    </span>
+                    <span className="mt-1 block max-w-60 whitespace-normal text-xs text-muted-foreground">
+                      {detail}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <Select<number>
+              value={minutes}
+              onValueChange={(n) => {
+                if (n) setMinutes(n as DesktopTarget["durationMinutes"]);
+              }}
+            >
+              <SelectTrigger
+                variant="ghost"
+                size="sm"
+                className="text-xs text-muted-foreground"
+                aria-label={gt`Time limit`}
+              >
+                <ClockIcon className="size-3.5" />
+                <SelectValue>{gt`${{ n: minutes }} min`}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {[5, 15, 30, 60].map((n) => (
+                  <SelectItem key={n} value={n}>{gt`${{ n }} min`}</SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
           </div>
-          <p className="text-xs leading-relaxed text-muted-foreground">
+          <p className="px-1 text-[13px] leading-relaxed text-muted-foreground">
             {choices.find((c) => c.id === mode)?.detail}
           </p>
+          {mode !== "guide" && (
+            <label className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
+              <input
+                type="number"
+                step={1}
+                min={1}
+                max={100}
+                value={max}
+                className="w-16 rounded-lg bg-muted px-2 py-1"
+                onChange={(e) => setMax(e.target.value)}
+              />
+              {gt`actions`}
+            </label>
+          )}
         </div>
-        <div className="rounded-xl border bg-background p-2">
+        <div className="rounded-[22px] border border-foreground/10 bg-background px-2 py-2 shadow-[0_3px_14px_rgba(0,0,0,0.045)] focus-within:border-foreground/20">
           <TextFieldDictationCover speech={speech}>
-            <Textarea
+            <textarea
               ref={textareaRef}
+              rows={3}
               value={request}
-              onChange={(event) => setRequest(event.target.value)}
+              onChange={(e) => setRequest(e.target.value)}
               maxLength={8000}
               disabled={busy}
               readOnly={speech.freezesEditor}
-              className="min-h-20 resize-y border-0 shadow-none focus-visible:ring-0"
+              className="block max-h-56 min-h-20 w-full resize-none bg-transparent px-2.5 py-2 text-sm leading-5 outline-none [field-sizing:content]"
               aria-label={gt`Desktop assignment`}
-              placeholder={gt`Compare the terms with the customer’s comments. Show what changed and which terms still need approval.`}
+              placeholder={gt`What should I do in this window?`}
+              onKeyDown={(e) => {
+                if (
+                  !repeating &&
+                  !release &&
+                  (e.metaKey || e.ctrlKey) &&
+                  e.key === "Enter" &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault();
+                  assign();
+                }
+              }}
             />
           </TextFieldDictationCover>
-          <div className="flex flex-wrap items-center gap-2 px-1 pt-1 text-xs text-muted-foreground">
-            <select
-              className="rounded-md bg-muted px-1.5 py-1"
-              aria-label={gt`Time limit`}
-              value={minutes}
-              onChange={(e) =>
-                setMinutes(Number(e.target.value) as DesktopTarget["durationMinutes"])
-              }
-            >
-              {[5, 15, 30, 60].map((n) => (
-                <option key={n} value={n}>{gt`${{ n }} min`}</option>
-              ))}
-            </select>
-            {mode !== "guide" ? (
-              <label className="flex items-center gap-1">
-                <input
-                  type="number"
-                  value={max}
-                  min="1"
-                  max="100"
-                  step="1"
-                  className="w-14 rounded-md bg-muted px-1.5 py-1"
-                  onChange={(e) => setMax(e.target.value)}
-                />
-                {gt`actions`}
-              </label>
-            ) : null}
-            <div className="ms-auto flex items-center">
-              <TextFieldSpeechControls speech={speech} disabled={busy} />
-            </div>
+          <div className="flex items-center gap-1.5 text-muted-foreground">
+            <span className="me-auto min-w-0 truncate ps-2 text-xs">
+              {app || gt`Choose an app`}
+            </span>
+            <TextFieldSpeechControls speech={speech} disabled={busy} />
+            {!repeating && (
+              <Button
+                className="rounded-full bg-foreground text-background hover:bg-foreground/85"
+                aria-label={request.trim() ? gt`Send to this chat` : gt`Use for this chat`}
+                title={request.trim() ? gt`Send to this chat` : gt`Use for this chat`}
+                size="icon-sm"
+                disabled={!ready || busy || speech.blocksSubmission || release}
+                onClick={assign}
+              >
+                <ArrowUpIcon className="size-4" />
+              </Button>
+            )}
           </div>
         </div>
-        {shortcut}
-        {supervised ? (
-          <p className="text-xs leading-relaxed text-muted-foreground">{gt`In a supervised chat, enter a request and review each action, including reads and screenshots. Recurring checks are unavailable.`}</p>
-        ) : null}
-        <DesktopWatchForm
-          thread={threadId}
-          app={app}
-          anchor={anchor}
-          request={request}
-          permitted={
-            !supervised &&
-            settings.enabled &&
-            !!app.trim() &&
-            allowed &&
-            settings.allowedApps.length > 0
-          }
-          onExpanded={setRepeating}
-        />
-        <p className="text-xs leading-relaxed text-muted-foreground">{gt`Applies to desktop tools in this chat. The selected model can see the app content. A title check uses visible text, not a window lock. Other tools keep their own permissions.`}</p>
+        {error && (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
         {!settings.enabled || !allowed || !canWrite || (mode === "perform" && !anchor.trim()) ? (
           <p className="text-xs text-orange-600 dark:text-orange-300">
             {!settings.enabled
@@ -352,21 +505,30 @@ export function DesktopForm({
                   : gt`Enter a unique label from the intended document.`}
           </p>
         ) : null}
+
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {gt`The selected model can see this app. A title check uses visible text and cannot lock a window.`}
+          {supervised && " " + gt`You approve each read and change.`}
+        </p>
+        {shortcut}
+        {!supervised && (
+          <DesktopWatchForm
+            thread={threadId}
+            app={app}
+            anchor={anchor}
+            request={request}
+            permitted={
+              !supervised &&
+              settings.enabled &&
+              !!app.trim() &&
+              allowed &&
+              settings.allowedApps.length > 0
+            }
+            onExpanded={setRepeating}
+          />
+        )}
         <DesktopHistory rows={recent} />
-      </DialogPanel>
-      {!repeating ? (
-        <DialogFooter>
-          {error ? (
-            <p role="alert" className="me-auto text-xs text-destructive">
-              {error}
-            </p>
-          ) : null}
-          <Button disabled={!ready || busy || speech.blocksSubmission || release} onClick={assign}>
-            <SendIcon className="size-3.5" />
-            {request.trim() ? gt`Send to this chat` : gt`Use for this chat`}
-          </Button>
-        </DialogFooter>
-      ) : null}
-    </>
+      </div>
+    </section>
   );
 }

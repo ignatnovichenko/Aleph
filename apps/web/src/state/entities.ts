@@ -557,6 +557,13 @@ export function waitForProjectRemoval(ref: ScopedProjectRef, timeoutMs = 5_000):
   });
 }
 
+/** Use the full projection only for explicit, one-shot message exports. */
+export function readVisibleChatItems(ref: ScopedThreadRef) {
+  return (
+    appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.visibleTurnItems ?? []
+  );
+}
+
 /** The thread's loaded timeline, for a handler that reads it once instead of subscribing. */
 export function readThreadTurnItems(ref: ScopedThreadRef) {
   return (

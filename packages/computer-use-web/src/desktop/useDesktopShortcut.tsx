@@ -171,9 +171,9 @@ export function useDesktopShortcut({
   if (!bridge?.setAlephBar || !target) return null;
   const here = armed === target.threadId;
   return (
-    <div className="space-y-1.5 rounded-lg border px-3 py-2">
+    <div className="space-y-2 border-t pt-4">
       <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-xs font-medium">
+        <span className="flex items-center gap-1.5 text-[13px] font-medium">
           <KeyboardIcon className="size-3.5" />
           {launcher && here ? gt`Aleph menu` : "Ctrl + Alt + Space"}
         </span>

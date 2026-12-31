@@ -2,6 +2,7 @@ export const EXCEL_READ = "aleph:excel:read";
 export const EXCEL_APPLY = "aleph:excel:apply";
 export const EXCEL_RELEASE = "aleph:excel:release";
 export const ALEPH_COMPANY_WORK = "aleph-company-work";
+export const ALEPH_LOCAL_WINDOWS = "aleph:local-windows";
 export const ALEPH_BAR_SETUP = "aleph:bar:setup";
 export const ALEPH_BAR_EVENT = "aleph:bar:event";
 export const ALEPH_BAR_FINISHED = "aleph:bar:finished";

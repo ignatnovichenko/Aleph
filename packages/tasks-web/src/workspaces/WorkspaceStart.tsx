@@ -218,6 +218,12 @@ export function WorkspaceStart({
                   <h4 className="font-medium wrap-anywhere">
                     {index + 1}. <bdi>{stage.name}</bdi>
                   </h4>
+                  {stage.inputs?.trim() && (
+                    <p className="text-sm leading-relaxed wrap-anywhere">
+                      <span className="text-muted-foreground">{gt`For each new case`} · </span>
+                      {stage.inputs}
+                    </p>
+                  )}
                   <AgentMode bot={bot} />
                   {warning ? <p className="text-xs font-medium wrap-anywhere">{warning}</p> : null}
                   {stage.skill ? (

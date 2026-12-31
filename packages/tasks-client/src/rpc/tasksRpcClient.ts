@@ -71,6 +71,7 @@ export interface TasksWebRpcClient {
     readonly startDirection: RpcUnaryMethod<typeof BOTS_RPC_METHODS.startDirection>;
     readonly workspaces: RpcUnaryMethod<typeof BOTS_RPC_METHODS.workspaces>;
     readonly workspaceCase: RpcUnaryMethod<typeof BOTS_RPC_METHODS.workspaceCase>;
+    readonly draftFromChat: RpcUnaryMethod<typeof BOTS_RPC_METHODS.draftFromChat>;
     readonly saveWorkspace: RpcUnaryMethod<typeof BOTS_RPC_METHODS.saveWorkspace>;
     readonly startWorkspace: RpcUnaryMethod<typeof BOTS_RPC_METHODS.startWorkspace>;
     readonly decideWorkspace: RpcUnaryMethod<typeof BOTS_RPC_METHODS.decideWorkspace>;
@@ -333,6 +334,8 @@ export function createTasksWebRpcClient(
         request("bots.workspaces", "canReadAgents", BOTS_RPC_METHODS.workspaces, input),
       workspaceCase: (input) =>
         request("bots.workspaceCase", "canReadAgents", BOTS_RPC_METHODS.workspaceCase, input),
+      draftFromChat: (input) =>
+        request("bots.draftFromChat", "canMutateAgents", BOTS_RPC_METHODS.draftFromChat, input),
       saveWorkspace: (input) =>
         request("bots.saveWorkspace", "canMutateAgents", BOTS_RPC_METHODS.saveWorkspace, input),
       startWorkspace: (input) =>

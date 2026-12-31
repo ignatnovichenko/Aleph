@@ -1,6 +1,5 @@
 import { ComputerUseRpcGroup } from "@t3tools/computer-use-contracts/rpc";
 import { lazy, Suspense } from "react";
-import { openDesktopControl } from "../../../apps/web/src/lib/alephDesktop.ts";
 import type { ExperimentalWebThreadAccessoryProps } from "../../../apps/web/src/product/WebFeature.ts";
 import { Globe2Icon, MonitorCogIcon, MonitorIcon } from "lucide-react";
 import { msg, useGT } from "gt-react";
@@ -25,7 +24,16 @@ function HeaderButton(props: ExperimentalWebThreadAccessoryProps) {
       className="pointer-events-auto rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
       title={gt`Work in an app`}
       aria-label={gt`Work in an app`}
-      onClick={() => openDesktopControl(props)}
+      onClick={() =>
+        void import("../../../apps/web/src/rightPanelStore.ts").then(({ useRightPanelStore }) => {
+          useRightPanelStore
+            .getState()
+            .openFeature(
+              { environmentId: props.environmentId, threadId: props.threadId },
+              "aleph.computer",
+            );
+        })
+      }
     >
       <MonitorIcon className="size-3.5" />
     </button>
@@ -39,6 +47,16 @@ export const COMPUTER_USE_WEB_FEATURE = defineExperimentalWebFeature({
   rpcGroups: [ComputerUseRpcGroup],
   coordinator: Coordinator,
   chatHeaderAccessory: HeaderButton,
+  rightPanelSurfaces: [
+    {
+      id: "aleph.computer",
+      label: msg("Computer"),
+      description: msg("Work in another application from this chat."),
+      shortcut: "C",
+      icon: MonitorIcon,
+      load: () => import("./desktop/DesktopPanel.tsx"),
+    },
+  ],
   settings: [
     {
       id: "browser-use",

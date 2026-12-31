@@ -49,6 +49,7 @@ type TextGenerationOp =
   | "generatePrContent"
   | "generateBranchName"
   | "generateThreadTitle"
+  | "generateWorkspaceDraft"
   | "generateReviewGuide"
   | "generateTranscriptionPostProcessing";
 
@@ -179,6 +180,27 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    // Never reroute a private conversation to a fallback provider. The person
+    // confirmed these excerpts for the instance selected on the original thread.
+    generateWorkspaceDraft: Effect.fn("TextGeneration.generateWorkspaceDraft")(function* (input) {
+      const operation = "generateWorkspaceDraft";
+      const { instanceId } = input.modelSelection;
+      const unavailable = () =>
+        new TextGenerationError({
+          operation,
+          detail: "The chosen provider cannot draft this workspace.",
+        });
+      const settings = yield* serverSettings.getSettings.pipe(Effect.mapError(unavailable));
+      if (!resolveProjectProviderInstanceEnabled(settings, input.projectId, instanceId))
+        return yield* unavailable();
+      const instance = yield* registry.getInstance(instanceId);
+      if (!instance?.enabled || !instance.textGeneration.generateWorkspaceDraft)
+        return yield* unavailable();
+      return yield* installationGate.execute(
+        instanceId,
+        instance.textGeneration.generateWorkspaceDraft(input),
+      );
+    }),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
         "generateCommitMessage",

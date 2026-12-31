@@ -1,5 +1,6 @@
 // Stage the Linux app from a locked, built workspace. No additional npm resolution at release time.
 import fs from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { selectCliRuntimeExternalDependencies } from "../../scripts/lib/cli-external-packages.ts";
@@ -18,6 +19,10 @@ if (
   );
 }
 const root = path.resolve(import.meta.dirname, "../..");
+const releaseRevision = process.env.ALEPH_RELEASE_COMMIT ?? "HEAD";
+if (releaseRevision !== "HEAD" && !/^[0-9a-f]{40}$/.test(releaseRevision)) {
+  throw new Error("ALEPH_RELEASE_COMMIT must identify the published source commit");
+}
 const output = path.resolve(destination);
 const native = path.resolve(nativeDir);
 const app = path.join(output, "resources/app");
@@ -94,6 +99,21 @@ fs.writeFileSync(
 );
 copy(path.join(assets, "icon.png"), path.join(output, "aleph.png"));
 copyBinary(path.join(import.meta.dirname, "launch.sh"), path.join(output, "aleph"));
+// Bundle the optional marketplace server with the same package parser used in the UI.
+const storeDir = path.join(output, "resources", "store");
+fs.mkdirSync(storeDir, { recursive: true });
+const storeParser = "packages/tasks-web/src/marketplace/offers.ts";
+fs.writeFileSync(
+  path.join(storeDir, "offers.mjs"),
+  stripTypeScriptTypes(fs.readFileSync(path.join(root, storeParser), "utf8")),
+);
+const storeSource = fs.readFileSync(path.join(import.meta.dirname, "store.mjs"), "utf8");
+if (!storeSource.includes("../../" + storeParser)) throw Error("Store parser reference changed");
+fs.writeFileSync(
+  path.join(storeDir, "store.mjs"),
+  storeSource.replace("../../" + storeParser, "./offers.mjs"),
+);
+copyBinary(path.join(import.meta.dirname, "store.sh"), path.join(output, "aleph-store"));
 for (const name of ["LICENSE", "TRADEMARK.md", "third-party-licenses"])
   copy(path.join(root, name), path.join(app, name));
 copy(path.join(import.meta.dirname, "README.ru.md"), path.join(output, "README.ru.md"));
@@ -109,10 +129,14 @@ fs.writeFileSync(
       description: "Aleph by Lab One. Independent desktop fork of Up.computer based on T3 Code.",
       license: "MIT",
       repository: "https://github.com/ignatnovichenko/Aleph",
-      t3codeCommitHash: execFileSync("git", ["rev-parse", "HEAD"], {
-        cwd: root,
-        encoding: "utf8",
-      }).trim(),
+      t3codeCommitHash: execFileSync(
+        "git",
+        ["rev-parse", "--verify", `${releaseRevision}^{commit}`],
+        {
+          cwd: root,
+          encoding: "utf8",
+        },
+      ).trim(),
     },
     null,
     2,

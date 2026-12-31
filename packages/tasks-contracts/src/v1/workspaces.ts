@@ -74,6 +74,8 @@ export const WorkspaceStage = Schema.Struct({
   role: Schema.optional(Title),
   agentId: TaskAgentId,
   instruction: Instruction,
+  /** A request for fresh inputs at the start of each case, never historical attachments. */
+  inputs: Schema.optional(Note),
   checks: Instruction,
   skills: Note,
   skill: Schema.optional(WorkspaceSkill),
@@ -424,6 +426,31 @@ export const WorkspaceOffer = Schema.Struct({
   createdAt: IsoDateTime,
 });
 export type WorkspaceOffer = typeof WorkspaceOffer.Type;
+export const DraftFromChat = Schema.Struct({
+  projectId: ProjectId,
+  threadId: ThreadId,
+  instanceId: ProviderInstanceId,
+  model: TrimmedNonEmptyString.check(Schema.isMaxLength(300)),
+  excerpts: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(6000))).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(24),
+  ),
+});
+export type DraftFromChat = typeof DraftFromChat.Type;
+export const DraftOutline = Schema.Struct({
+  name: Title,
+  stages: Schema.Array(
+    Schema.Struct({
+      name: Title,
+      role: Title,
+      instruction: Instruction,
+      inputs: Note,
+      checks: Instruction,
+      stopWhen: Note,
+    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(24)),
+});
+export type DraftOutline = typeof DraftOutline.Type;
 export const WorkspaceDesign = Schema.Struct({
   name: Title,
   stages: Schema.Array(

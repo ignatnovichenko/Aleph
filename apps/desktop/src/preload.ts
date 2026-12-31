@@ -335,6 +335,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       }
     : {}),
   companyWork: (request) => ipcRenderer.invoke(IpcChannels.ALEPH_COMPANY_WORK, request),
+  alephLocalWindows: (includeTitles) =>
+    ipcRenderer.invoke(IpcChannels.ALEPH_LOCAL_WINDOWS, includeTitles),
   setAlephBar: (setup) => ipcRenderer.invoke(IpcChannels.ALEPH_BAR_SETUP, setup),
   onAlephBar: (listener) => {
     const invoke = (_event: Electron.IpcRendererEvent, command: Parameters<typeof listener>[0]) =>

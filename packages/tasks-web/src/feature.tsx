@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useSyncExternalStore } from "react";
 import {
   BotIcon,
+  LayersIcon,
   CalendarClockIcon,
   CalendarDaysIcon,
   ListTodoIcon,
@@ -240,6 +241,14 @@ export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
     },
   ],
   rightPanelSurfaces: [
+    {
+      id: "aleph.workspaces",
+      label: msg("Workspaces"),
+      description: msg("Open a process or edit a draft beside the chat."),
+      shortcut: "E",
+      icon: LayersIcon,
+      load: () => import("./workspaces/WorkspacePanel.tsx"),
+    },
     // The id stays "tasks" so open tabs, hidden choices and the K shortcut carry over.
     {
       id: "tasks",
@@ -303,6 +312,7 @@ export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
     },
   ],
   routes: [
+    { id: "work", path: "/work", load: () => import("./aleph/WorkRoute.tsx") },
     { id: "planner", path: "/planner", load: () => import("./ui/PlannerRoute.tsx") },
     { id: "tasks", path: "/tasks", load: () => import("./ui/TasksRoute.tsx") },
     { id: "workers", path: "/workers", load: () => import("./ui/AgentsRoute.tsx") },

@@ -1254,6 +1254,11 @@ export interface DesktopBridge {
   applyExcelSelection?: (token: string, changes: readonly ExcelChange[]) => Promise<ExcelReceipt>;
   releaseExcelSelection?: (token: string) => void;
   companyWork?: (request: CompanyWorkRequest) => Promise<CompanyWorkResponse>;
+  alephLocalWindows?: (includeTitles: boolean) => Promise<{
+    hyprland: boolean;
+    accessibility: boolean | null;
+    windows: ReadonlyArray<{ app: string; title: string }>;
+  }>;
   setAlephBar?: (setup: AlephBarSetup | null) => Promise<boolean | "launcher">;
   onAlephBar?: (listener: (command: AlephBarCommand) => void) => () => void;
   finishAlephBar?: (

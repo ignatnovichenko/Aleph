@@ -9,16 +9,15 @@ import { useScratchProject } from "../../../../apps/web/src/hooks/useScratchProj
 import { useSidebarProjectScope } from "../../../../apps/web/src/sidebarProjects/sidebarProjectScope.ts";
 import { randomUUID } from "../../../../apps/web/src/lib/utils.ts";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
-import { Input } from "../../../../apps/web/src/components/ui/input.tsx";
+import { Switch } from "../../../../apps/web/src/components/ui/switch.tsx";
+import { WorkspacePageContainer } from "../../../../apps/web/src/components/WorkspacePageContainer.tsx";
 import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogFooter,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../../../../apps/web/src/components/ui/dialog.tsx";
+  SettingsRow,
+  SettingsSection,
+} from "../../../../apps/web/src/components/settings/settingsLayout.tsx";
+import { WorkspaceViewLayout } from "../ui/WorkspaceViewLayout.tsx";
+import { Choice } from "../workspaces/Fields.tsx";
+import { ArrowLeftIcon, PencilIcon } from "lucide-react";
 import { pickerProjects, taskProjectsOf } from "../ui/taskProjects.ts";
 import { useSidebarProjectSnapshots } from "../ui/useWorkspaceData.ts";
 import { readTasksWebClient } from "../environmentApi.ts";
@@ -86,6 +85,7 @@ export function AlephStarter({
   );
   const [lead, setLead] = useState("");
   const [names, setNames] = useState(labels);
+  const [editing, rename] = useState<Role | null>(null);
   const [enabled, setEnabled] = useState({
     lead: true,
     analyst: true,
@@ -189,7 +189,6 @@ export function AlephStarter({
       botsChanged();
       await waitForThreadShell(scopeThreadRef(environmentId, selected.threadId));
       onChat(selected);
-      onClose();
     } catch {
       botsChanged();
       setFailure(true);
@@ -199,93 +198,109 @@ export function AlephStarter({
     }
   };
   return (
-    <Dialog
-      open
-      onOpenChange={(v) => {
-        if (!v && !busy) onClose();
+    <WorkspaceViewLayout
+      title={gt`Set up a lead agent`}
+      onNavigateBack={onClose}
+      navigateOnEscape={false}
+      inset={false}
+      leadingAction={{
+        icon: <ArrowLeftIcon className="size-4" />,
+        ariaLabel: gt`Back`,
+        onClick: onClose,
+        disabled: busy,
       }}
     >
-      <DialogPopup bottomStickOnMobile showCloseButton={!busy}>
-        <DialogHeader>
-          <DialogTitle>{gt`Set up a lead agent`}</DialogTitle>
-          <DialogDescription>{gt`Choose who you work with directly. Add only the specialists you need. You can change the team for each assignment.`}</DialogDescription>
-        </DialogHeader>
-        <DialogPanel className="space-y-4">
-          <fieldset className="space-y-3" disabled={busy || failure}>
-            <label className="block space-y-1.5 text-sm">
-              {gt`Working project`}
-              <select
-                className="block w-full rounded-md border bg-background p-2"
-                value={picked ?? ""}
-                onChange={(event) => {
-                  setPicked(projects.find((p) => p.id === event.target.value)?.id ?? null);
+      <WorkspacePageContainer className="max-w-2xl pt-10">
+        <p className="px-3 text-sm text-muted-foreground leading-relaxed">
+          {gt`Choose who you work with directly. Add only the specialists you need. You can change the team for each assignment.`}
+        </p>
+        <fieldset disabled={busy || failure} className="space-y-5">
+          <SettingsSection title={gt`Working project`} hideTitle>
+            <SettingsRow title={gt`Working project`}>
+              <Choice
+                quiet
+                label={gt`Working project`}
+                value={picked ?? "_scratch"}
+                options={[
+                  ...projects.map((p) => ({ id: p.id, name: p.name })),
+                  { id: "_scratch", name: gt`Personal scratch project` },
+                ]}
+                onChange={(value) => {
+                  setPicked(projects.find((p) => p.id === value)?.id ?? null);
                   setLead("");
                 }}
-              >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-                <option value="">{gt`Personal scratch project`}</option>
-              </select>
-            </label>
+              />
+            </SettingsRow>
             {existing.length > 0 && (
-              <label className="block space-y-1 text-sm">
-                {gt`Lead agent`}
-                <select
-                  className="block w-full rounded-md border bg-background p-2"
-                  value={lead}
-                  onChange={(event) => setLead(event.target.value)}
-                >
-                  <option value="">{gt`Create a lead agent`}</option>
-                  {existing.map((bot) => (
-                    <option key={bot.agent.id} value={bot.agent.id}>
-                      {bot.agent.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <SettingsRow title={gt`Lead agent`}>
+                <Choice
+                  quiet
+                  label={gt`Lead agent`}
+                  value={lead || "_new"}
+                  options={[
+                    { id: "_new", name: gt`Create a lead agent` },
+                    ...existing.map((b) => ({ id: b.agent.id, name: b.agent.name })),
+                  ]}
+                  onChange={(value) => setLead(value === "_new" ? "" : value)}
+                />
+              </SettingsRow>
             )}
-            <div className="divide-y divide-border/60">
-              {roles.map((role) =>
-                role === "lead" && lead ? null : (
-                  <div key={role} className="flex items-start gap-3 py-2.5">
-                    <div className="mt-1.5">
+          </SettingsSection>
+          <SettingsSection title={gt`Agents`} hideTitle>
+            {roles.map((role) =>
+              role === "lead" && lead ? null : (
+                <SettingsRow
+                  key={role}
+                  title={
+                    <span className="group/name flex min-w-0 items-center gap-3">
                       <BotAvatar
                         id={role}
                         appearance={{ ...looks[role], accessory: "none" }}
                         state="idle"
                         size={22}
                       />
-                    </div>
-                    <div className="min-w-0 flex-1 space-y-1">
-                      {enabled[role] ? (
-                        <Input
+                      {editing === role ? (
+                        <input
+                          autoFocus
+                          aria-label={labels[role]}
                           maxLength={54}
                           value={names[role]}
-                          aria-label={labels[role]}
+                          placeholder={labels[role]}
+                          className="min-w-0 flex-1 border-b bg-transparent text-sm outline-none"
+                          onFocus={(e) => e.target.select()}
+                          onBlur={() => rename(null)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+                          }}
                           onChange={(e) => setNames({ ...names, [role]: e.target.value })}
                         />
                       ) : (
-                        <span className="text-sm">{labels[role]}</span>
+                        <button
+                          className="flex min-w-0 items-center gap-2 text-start hover:text-foreground"
+                          aria-label={labels[role]}
+                          onClick={() => rename(role)}
+                        >
+                          <span className="truncate">{names[role] || labels[role]}</span>
+                          <PencilIcon className="size-3 shrink-0 text-muted-foreground" />
+                        </button>
                       )}
-                      <p className="text-xs text-muted-foreground">{purpose[role]}</p>
-                    </div>
-                    {role !== "lead" && (
-                      <input
-                        type="checkbox"
-                        className="mt-2 size-4 accent-foreground"
-                        aria-label={gt`Add ${{ name: labels[role] }}`}
-                        checked={enabled[role]}
-                        onChange={(e) => setEnabled({ ...enabled, [role]: e.target.checked })}
-                      />
-                    )}
-                  </div>
-                ),
-              )}
-            </div>
-          </fieldset>
+                    </span>
+                  }
+                  description={<span className="block ps-[34px]">{purpose[role]}</span>}
+                >
+                  {role !== "lead" && (
+                    <Switch
+                      aria-label={gt`Add ${{ name: labels[role] }}`}
+                      checked={enabled[role]}
+                      onCheckedChange={(on) => setEnabled({ ...enabled, [role]: on })}
+                    />
+                  )}
+                </SettingsRow>
+              ),
+            )}
+          </SettingsSection>
+        </fieldset>
+        <div className="flex flex-col gap-3 px-3">
           {!!included.length && (
             <p className="text-xs text-muted-foreground">
               {selection ? (
@@ -310,16 +325,13 @@ export function AlephStarter({
               className="text-sm"
             >{gt`Review the bot list before continuing. Created here: ${{ created }}. Nothing was retried.`}</p>
           )}
-        </DialogPanel>
-        <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={onClose}>{gt`Close`}</Button>
           {!failure && (
-            <Button disabled={busy || !allowed} onClick={() => void save()}>
+            <Button className="self-end" disabled={busy || !allowed} onClick={() => void save()}>
               {busy ? gt`Setting up…` : gt`Set up and open chat`}
             </Button>
           )}
-        </DialogFooter>
-      </DialogPopup>
-    </Dialog>
+        </div>
+      </WorkspacePageContainer>
+    </WorkspaceViewLayout>
   );
 }

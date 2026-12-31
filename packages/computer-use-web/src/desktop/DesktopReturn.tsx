@@ -24,7 +24,16 @@ export function useDesktopReturn(api: ComputerUseWebRpcClient | undefined, env: 
   const navigate = useNavigate();
   const turns = useRef(new Map<string, string>());
   const [results, setResults] = useState<Result[]>([]);
-  useEffect(() => () => turns.current.clear(), [env]);
+  // Retain the single latest quick-bar reply for "Use in workspace" even after
+  // the transient in-app notification has faded. Never cover another editor's actions.
+  const [barResult, setBarResult] = useState<Result | null>(null);
+  const [reading, setReading] = useState(false);
+  useEffect(() => {
+    const active = turns.current;
+    setResults([]);
+    setBarResult(null);
+    return () => active.clear();
+  }, [env]);
   const follow = useCallback(
     async ({ assignment, target }: Start, round?: number) => {
       if (!assignment || !api) return;
@@ -32,7 +41,10 @@ export function useDesktopReturn(api: ComputerUseWebRpcClient | undefined, env: 
       const { messageId } = assignment;
       turns.current.set(thread, messageId);
       setResults((old) => old.filter((item) => item.thread !== thread));
-      if (round !== undefined) window.desktopBridge?.finishAlephBar?.({ status: "sent", round });
+      if (round !== undefined) {
+        setBarResult(null);
+        window.desktopBridge?.finishAlephBar?.({ status: "sent", round });
+      }
       const expires = Date.now() + durationMinutes * 60_000;
       while (turns.current.get(thread) === messageId) {
         // A server-side wait wakes on completion. No model or screenshots.
@@ -48,8 +60,11 @@ export function useDesktopReturn(api: ComputerUseWebRpcClient | undefined, env: 
             status: reply.status === "active" ? "paused" : reply.status,
             ...(reply.text ? { text: reply.text } : {}),
           });
-        if (reply.status === "ready" || reply.status === "check")
-          setResults((old) => [...old, { app, thread, reply, round, request: assignment.request }]);
+        if (reply.status === "ready" || reply.status === "check") {
+          const result = { app, thread, reply, round, request: assignment.request };
+          if (round !== undefined) setBarResult(result);
+          setResults((old) => [...old, result]);
+        }
         return;
       }
     },
@@ -57,7 +72,13 @@ export function useDesktopReturn(api: ComputerUseWebRpcClient | undefined, env: 
   );
   const [visible, setVisible] = useState(false);
   const next = results[0];
+  useEffect(() => {
+    if (!next || visible || reading) return;
+    const timer = setTimeout(() => setResults((old) => old.filter((item) => item !== next)), 12000);
+    return () => clearTimeout(timer);
+  }, [next, visible, reading]);
   const dismiss = () => {
+    setReading(false);
     setResults((old) => old.slice(1));
     setVisible(false);
   };
@@ -73,6 +94,8 @@ export function useDesktopReturn(api: ComputerUseWebRpcClient | undefined, env: 
       });
       if (got) {
         setResults((old) => old.filter((item) => item !== entry));
+        setBarResult((old) => (old === entry ? null : old));
+        setReading(false);
         setVisible(false);
       }
       return got;
@@ -80,10 +103,12 @@ export function useDesktopReturn(api: ComputerUseWebRpcClient | undefined, env: 
     [env],
   );
   useEffect(() => {
-    if (!results.length) return;
+    if (!results.length && !barResult) return;
     return window.desktopBridge?.onAlephBar?.((command) => {
       if (command.kind !== "prepare") return;
-      const item = results.find((r) => r.round === command.round);
+      const item =
+        results.find((r) => r.round === command.round) ??
+        (barResult?.round === command.round ? barResult : null);
       if (!item) return;
       if (!prepare(item))
         void navigate({
@@ -92,9 +117,16 @@ export function useDesktopReturn(api: ComputerUseWebRpcClient | undefined, env: 
         });
       window.desktopBridge?.finishAlephBar?.("open");
     });
-  }, [results, prepare, navigate, env]);
+  }, [results, barResult, prepare, navigate, env]);
   const notice = next ? (
-    <section className="fixed end-4 bottom-4 z-40 w-96 max-w-[calc(100vw-2rem)] space-y-2 rounded-2xl border bg-popover p-3 text-sm text-popover-foreground shadow-md">
+    <section
+      key={next.thread}
+      onPointerEnter={() => setReading(true)}
+      onPointerLeave={() => setReading(false)}
+      onFocus={() => setReading(true)}
+      onBlur={() => setReading(false)}
+      className="fixed end-4 bottom-24 z-40 w-96 max-w-[calc(100vw-2rem)] space-y-2 rounded-2xl border bg-popover p-3 text-sm text-popover-foreground shadow-md"
+    >
       <div className="flex items-center gap-1">
         <button
           type="button"

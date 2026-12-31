@@ -119,7 +119,29 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface WorkspaceDraftRequest {
+  readonly cwd: string;
+  readonly projectId: ProjectId;
+  readonly modelSelection: ModelSelection;
+  /** Only the excerpts the owner reviewed for this operation. */
+  readonly excerpts: readonly string[];
+}
+export interface WorkspaceDraftResult {
+  readonly name: string;
+  readonly stages: readonly {
+    readonly name: string;
+    readonly role: string;
+    readonly instruction: string;
+    readonly inputs: string;
+    readonly checks: string;
+    readonly stopWhen: string;
+  }[];
+}
 export interface ProviderTextGeneration {
+  readonly generateWorkspaceDraft?: (
+    input: WorkspaceDraftRequest,
+  ) => Effect.Effect<WorkspaceDraftResult, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

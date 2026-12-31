@@ -65,10 +65,12 @@ export function Choice({
   value,
   options,
   onChange,
+  quiet = false,
 }: {
   readonly label: string;
   readonly value: string | null;
   readonly options: readonly { id: string; name: string }[];
+  readonly quiet?: boolean;
   readonly onChange: (id: string) => void;
 }) {
   const gt = useGT();
@@ -79,7 +81,12 @@ export function Choice({
         if (id) onChange(id);
       }}
     >
-      <SelectTrigger size="sm" aria-label={label} className="max-w-full">
+      <SelectTrigger
+        size="sm"
+        aria-label={label}
+        variant={quiet ? "ghost" : "default"}
+        className={quiet ? "max-w-44 min-w-0 truncate text-muted-foreground" : "max-w-full"}
+      >
         <SelectValue placeholder={label}>
           {value ? (options.find((o) => o.id === value)?.name ?? gt`Unavailable`) : null}
         </SelectValue>
@@ -146,10 +153,12 @@ export function Check({
 }
 
 export function FileButton({
+  compact = false,
   label,
   onPick,
 }: {
   readonly label: string;
+  readonly compact?: boolean;
   readonly onPick: (picks: readonly FilePick[]) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -169,9 +178,15 @@ export function FileButton({
           if (additions.length) onPick(additions);
         }}
       />
-      <Button size="sm" variant="outline" onClick={() => input.current?.click()}>
+      <Button
+        title={label}
+        aria-label={label}
+        size={compact ? "icon-sm" : "sm"}
+        variant={compact ? "ghost" : "outline"}
+        onClick={() => input.current?.click()}
+      >
         <PaperclipIcon />
-        {label}
+        {compact ? null : label}
       </Button>
     </>
   );

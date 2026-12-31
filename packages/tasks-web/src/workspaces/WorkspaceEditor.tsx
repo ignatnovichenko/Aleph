@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo, useRef } from "react";
 import { useGT } from "gt-react";
 import { DEFAULT_RUNTIME_MODE } from "@t3tools/contracts/providerPolicy";
 import {
@@ -10,18 +10,18 @@ import {
 import {
   ArrowDownIcon,
   ArrowUpIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   PlusIcon,
   XIcon,
+  CheckIcon,
+  CopyIcon,
+  PaperclipIcon,
 } from "lucide-react";
+import { BotAvatar } from "../bots/botData.tsx";
 import {
   resolveWorkspace,
-  type WorkspaceStage,
   type WorkspaceStep,
   type WorkspaceMethod,
   type WorkspaceFile,
-  type TaskAgentId,
 } from "@t3tools/tasks-contracts/v1";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { DialogFooter, DialogPanel } from "../../../../apps/web/src/components/ui/dialog.tsx";
@@ -41,9 +41,8 @@ import {
   validPick,
 } from "./Fields.tsx";
 
-type DraftStage = Omit<WorkspaceStage, "agentId"> & { agentId: TaskAgentId | null };
-type DraftStep = DraftStage | Extract<WorkspaceStep, { kind: "include" }>;
-type Row = { key: string; step: DraftStep; picks: readonly FilePick[] };
+import type { DraftStage, DraftRow as Row, WorkDraft } from "./drafts.ts";
+import { useDraftBackup } from "./useDraftBackup.ts";
 const fresh = (): Row => ({
   key: randomUUID(),
   picks: [],
@@ -61,6 +60,35 @@ const fresh = (): Row => ({
     templates: [],
   },
 });
+
+// Keep the method readable as a short document. Each paragraph edits in place.
+function StepNote({
+  label,
+  value,
+  onChange,
+  limit = 4000,
+  placeholder,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  limit?: number;
+  placeholder: string;
+}) {
+  return (
+    <label className="block">
+      <span className="block text-xs font-medium text-muted-foreground">{label}</span>
+      <textarea
+        className="-mx-1.5 mt-0.5 block max-h-56 min-h-7 w-[calc(100%+0.75rem)] resize-none rounded-md border border-transparent bg-transparent px-1.5 py-1 text-sm leading-relaxed outline-none transition-colors [field-sizing:content] placeholder:text-muted-foreground/75 hover:bg-muted/50 focus:border-border focus:bg-background focus:shadow-xs"
+        rows={Math.min(5, Math.max(1, Math.ceil(value.length / 52)))}
+        maxLength={limit}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+      />
+    </label>
+  );
+}
 
 function StageForm({
   project,
@@ -111,77 +139,57 @@ function StageForm({
     );
   };
   return (
-    <div className="space-y-3 pb-3 ps-1">
-      <Field
-        label={gt`Stage name`}
-        value={stage.name}
-        onChange={(name) => onChange({ name })}
-        rows={1}
-        limit={160}
-      />
-      <div className="space-y-1">
-        <Field
-          label={gt`Role (optional)`}
-          value={stage.role ?? ""}
-          onChange={(role) => onChange({ role })}
-          rows={1}
-          limit={160}
+    <div className="space-y-4 pb-3">
+      <div>
+        <input
+          aria-label={gt`Stage name`}
+          placeholder={gt`Stage name`}
+          maxLength={160}
+          value={stage.name}
+          className="-ms-1 w-full min-w-0 rounded-md px-1 py-1 text-[17px] font-semibold tracking-tight outline-none hover:bg-muted/50 focus:bg-muted/60 placeholder:font-normal placeholder:text-muted-foreground"
+          onChange={(event) => onChange({ name: event.target.value })}
         />
-        <Choice
-          label={gt`Choose a bot`}
-          options={options}
-          value={stage.agentId}
-          onChange={(id) => {
-            const bot = options.find((o) => o.id === id);
-            if (bot && bot.id !== stage.agentId)
-              onChange({ agentId: bot.id, skill: bot.exactSkill ? stage.skill : undefined });
-          }}
-        />
-        {stage.skill && options.length > 1 ? (
-          <p className="text-xs text-muted-foreground">{gt`Switching bots disconnects the skill unless the new bot can use the same verified project skill.`}</p>
-        ) : null}
-        {stage.agentId ? <AgentMode bot={roster.get(stage.agentId)} /> : null}
-        {project && member && config ? (
-          <ConnectionDetails
-            project={project}
-            bot={member}
-            model={config.modelSelection}
-            mode={mode}
-            entry={entry}
-            restriction={modes.find((option) => option.mode === mode)?.disabledReason}
+        <div className="mt-1 flex min-w-0 items-center gap-1">
+          {member && (
+            <BotAvatar id={member.agent.id} appearance={member.appearance} state="idle" size={18} />
+          )}
+          <Choice
+            quiet={!!member}
+            label={gt`Choose a bot`}
+            options={options}
+            value={stage.agentId}
+            onChange={(id) => {
+              const bot = options.find((o) => o.id === id);
+              if (bot && bot.id !== stage.agentId)
+                onChange({ agentId: bot.id, skill: bot.exactSkill ? stage.skill : undefined });
+            }}
           />
-        ) : null}
-        {project && member && (stage.skill || canConnectSkill(entry)) ? (
-          <WorkspaceSkillPicker
-            key={member.agent.id}
-            project={project}
-            bot={member}
-            current={stage.skill}
-            onPick={(skill) => onChange({ skill })}
-          />
-        ) : project && member && entry ? (
-          <p className="text-xs text-muted-foreground">{gt`Choose a bot using Codex or Claude Code to connect a skill.`}</p>
-        ) : null}
+        </div>
         {!roster.size ? (
           <p className="text-xs text-muted-foreground">{gt`Add an active bot in this project with local execution and a To Do trigger.`}</p>
         ) : null}
       </div>
-      <Field
+      <StepNote
         label={gt`Instructions`}
         value={stage.instruction}
         onChange={(instruction) => onChange({ instruction })}
-        rows={3}
         limit={6000}
         placeholder={gt`What should the bot deliver?`}
       />
-      <Field
+      <StepNote
+        label={gt`For each new case`}
+        value={stage.inputs ?? ""}
+        onChange={(inputs) => onChange({ inputs })}
+        placeholder={gt`Which information or documents do you need each time?`}
+      />
+      <StepNote
         label={gt`Required checks`}
         value={stage.checks}
         onChange={(checks) => onChange({ checks })}
         limit={6000}
         placeholder={gt`What evidence must accompany the result?`}
       />
-      <Field
+      <StepNote
         label={gt`When to stop and ask you`}
         value={stage.stopWhen}
         onChange={(stopWhen) => onChange({ stopWhen })}
@@ -196,8 +204,30 @@ function StageForm({
           onChange={(review) => onChange({ review })}
         />
       )}
-      <details className="group">
-        <summary className="cursor-pointer text-sm">{gt`Skills, tools and templates`}</summary>
+      <div className="space-y-2 border-t pt-4">
+        <FileButton
+          label={gt`Attach files to this step`}
+          onPick={(files) => onFiles([...picks, ...files])}
+        />
+        {stage.templates.map((f) => (
+          <FileLine
+            key={f.id}
+            name={f.name}
+            onRemove={() => onChange({ templates: stage.templates.filter((t) => t.id !== f.id) })}
+          />
+        ))}
+        {picks.map((f) => (
+          <FileLine
+            key={f.key}
+            name={f.file.name}
+            invalid={!validPick(f)}
+            onRemove={() => onFiles(picks.filter((t) => t !== f))}
+          />
+        ))}
+        <p className="text-xs text-muted-foreground">{gt`Only use blank forms or shared reference files here. Attach a client's documents when starting a case.`}</p>
+      </div>
+      <details className="group border-t pt-4">
+        <summary className="cursor-pointer text-sm">{gt`Role, skills and tools`}</summary>
         <div className="mt-2 space-y-2">
           <p className="text-xs text-muted-foreground">{gt`These instructions grant no new permissions. The bot keeps its existing access.`}</p>
           <Field
@@ -218,26 +248,40 @@ function StageForm({
             value={stage.example}
             onChange={(example) => onChange({ example })}
           />
-          <FileButton
-            label={gt`Add shared templates`}
-            onPick={(files) => onFiles([...picks, ...files])}
+
+          <Field
+            label={gt`Role (optional)`}
+            value={stage.role ?? ""}
+            onChange={(role) => onChange({ role })}
+            rows={1}
+            limit={160}
           />
-          {stage.templates.map((f) => (
-            <FileLine
-              key={f.id}
-              name={f.name}
-              onRemove={() => onChange({ templates: stage.templates.filter((t) => t.id !== f.id) })}
+
+          {stage.skill && options.length > 1 ? (
+            <p className="text-xs text-muted-foreground">{gt`Switching bots disconnects the skill unless the new bot can use the same verified project skill.`}</p>
+          ) : null}
+          {stage.agentId ? <AgentMode bot={roster.get(stage.agentId)} /> : null}
+          {project && member && config ? (
+            <ConnectionDetails
+              project={project}
+              bot={member}
+              model={config.modelSelection}
+              mode={mode}
+              entry={entry}
+              restriction={modes.find((option) => option.mode === mode)?.disabledReason}
             />
-          ))}
-          {picks.map((f) => (
-            <FileLine
-              key={f.key}
-              name={f.file.name}
-              invalid={!validPick(f)}
-              onRemove={() => onFiles(picks.filter((t) => t !== f))}
+          ) : null}
+          {project && member && (stage.skill || canConnectSkill(entry)) ? (
+            <WorkspaceSkillPicker
+              key={member.agent.id}
+              project={project}
+              bot={member}
+              current={stage.skill}
+              onPick={(skill) => onChange({ skill })}
             />
-          ))}
-          <p className="text-xs text-muted-foreground">{gt`Only use blank forms or shared reference files here. Attach a client's documents when starting a case.`}</p>
+          ) : project && member && entry ? (
+            <p className="text-xs text-muted-foreground">{gt`Choose a bot using Codex or Claude Code to connect a skill.`}</p>
+          ) : null}
         </div>
       </details>
     </div>
@@ -245,6 +289,9 @@ function StageForm({
 }
 
 export function WorkspaceEditor({
+  draftScope,
+  openedDraft,
+  onSavedDraft,
   project,
   original,
   starter,
@@ -255,6 +302,9 @@ export function WorkspaceEditor({
   save,
 }: {
   readonly project: TasksWebProject | null;
+  readonly draftScope: string | null;
+  readonly openedDraft: WorkDraft | null;
+  readonly onSavedDraft: () => void;
   readonly original: WorkspaceMethod | null;
   readonly starter: WorkspaceStarter | null;
   readonly methods: readonly WorkspaceMethod[];
@@ -264,19 +314,38 @@ export function WorkspaceEditor({
   readonly save: (
     picks: readonly FilePick[],
     compose: (files: readonly WorkspaceFile[]) => WorkspaceMethod,
+    draft: WorkDraft | null,
   ) => void;
 }) {
   const gt = useGT();
-  const [id] = useState(() => original?.id ?? randomUUID());
-  const [name, setName] = useState(original?.name ?? starter?.name ?? "");
+  const [id] = useState(() => openedDraft?.id ?? original?.id ?? randomUUID());
+  const [name, setName] = useState(openedDraft?.name ?? original?.name ?? starter?.name ?? "");
   const [rows, setRows] = useState<Row[]>(
     () =>
+      (openedDraft ? [...openedDraft.rows] : undefined) ??
       (original ?? starter)?.steps.map((step) => ({ key: randomUUID(), step, picks: [] })) ?? [
         fresh(),
       ],
   );
   const [open, setOpen] = useState<string | null>(() => rows[0]?.key ?? null);
   const [including, setIncluding] = useState(false);
+  const [remove, setRemove] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const lock = useRef(false);
+  const version = openedDraft?.baseVersion ?? original?.version ?? 0;
+  const draft = useMemo(
+    () => ({
+      id,
+      name,
+      rows,
+      revision: openedDraft?.revision ?? 0,
+      baseVersion: version,
+      fromChat: !!openedDraft?.fromChat,
+    }),
+    [id, name, rows, openedDraft, version],
+  );
+  const backup = useDraftBackup(draftScope, openedDraft, draft);
+  const outdated = version > 0 && methods.find((m) => m.id === id)?.version !== version;
   const choices = methods.filter((m) => m.id !== id);
   const options = choices.filter((m) => {
     const linked = resolveWorkspace(methods, m.id);
@@ -314,7 +383,7 @@ export function WorkspaceEditor({
       names.length === new Set(names).size
     );
   };
-  const complete = rows.length > 0 && !!name.trim() && rows.every(valid);
+  const complete = rows.length > 0 && !!name.trim() && rows.every(valid) && !outdated;
   const compose = (uploads: readonly WorkspaceFile[]): WorkspaceMethod => {
     let cursor = 0;
     const steps = rows.map(({ step, picks }): WorkspaceStep => {
@@ -329,140 +398,293 @@ export function WorkspaceEditor({
         templates: [...step.templates, ...picks.map(() => uploads[cursor++]!)],
       };
     });
-    return { name: name.trim(), id, version: original?.version ?? 0, steps };
+    return { name: name.trim(), id, version, steps };
+  };
+  const focused = rows.find((row) => row.key === open) ?? rows[0];
+  const index = focused ? rows.indexOf(focused) : -1;
+  const step = focused?.step;
+  const nested = step?.kind === "include" ? methods.find((m) => m.id === step.id) : null;
+  const stateText = {
+    saved: gt`Draft saved on this device`,
+    saving: gt`Saving…`,
+    changed: gt`Draft`,
+    invalid: gt`Check the size and name of each attached file.`,
+    failed: gt`Could not save this draft on this device. Check available storage.`,
+    conflict: gt`This draft changed in another window. Reopen it before making more changes.`,
+  };
+  const failed =
+    backup.state === "failed" || backup.state === "conflict" || backup.state === "invalid";
+  const finish = async (publish: boolean) => {
+    if (lock.current || busy || saving || (publish && !complete)) return;
+    lock.current = true;
+    setSaving(true);
+    try {
+      const local = openedDraft || !publish ? await backup.flush() : null;
+      if (!local && (openedDraft || !publish)) return;
+      if (!publish) {
+        onSavedDraft();
+        return;
+      }
+      save(
+        rows.flatMap((r) => r.picks),
+        compose,
+        local,
+      );
+    } finally {
+      setSaving(false);
+      lock.current = false;
+    }
   };
   return (
     <>
-      <DialogPanel className="space-y-3 text-sm">
-        <p className="text-xs text-muted-foreground">{gt`This shared method applies to new cases, including those started from a parent workspace. Saving it starts no tasks.`}</p>
-        <Field label={gt`Workspace name`} value={name} onChange={setName} limit={160} rows={1} />
-        <ol className="divide-y border-y">
-          {rows.map(({ key, step, picks }, index) => {
-            const showing = open === key;
-            const nested = step.kind === "include" ? methods.find((m) => m.id === step.id) : null;
-            return (
-              <li key={key} className="space-y-2 py-2">
-                <div className="flex items-center gap-1">
-                  <Button
-                    className="min-w-0 flex-1 justify-start"
-                    variant="ghost"
-                    size="sm"
-                    aria-expanded={showing}
-                    onClick={() => setOpen(showing ? null : key)}
-                  >
-                    {showing ? <ChevronDownIcon /> : <ChevronRightIcon />}
-                    <span className="tabular-nums text-muted-foreground">{index + 1}.</span>
-                    <bdi className="truncate">
-                      {step.kind === "include"
-                        ? (nested?.name ?? gt`Unavailable`)
-                        : step.name || gt`New stage`}
-                    </bdi>
+      <DialogPanel className="@container space-y-4 text-sm">
+        <fieldset disabled={busy || saving} className="min-w-0 space-y-5">
+          <div className="space-y-1">
+            <input
+              aria-label={gt`Workspace name`}
+              placeholder={gt`Workspace name`}
+              className="w-full min-w-0 rounded-sm bg-transparent py-1 text-[21px] font-semibold tracking-tight outline-none placeholder:text-muted-foreground/70 focus-visible:ring-1 focus-visible:ring-border"
+              maxLength={160}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
+              {openedDraft?.fromChat
+                ? gt`Check for client details before publishing. Original messages and attachments are not linked to this process.`
+                : gt`This shared method applies to new cases, including those started from a parent workspace. Saving it starts no tasks.`}
+            </p>
+          </div>
+          <div className="grid min-w-0 gap-5 @xl:grid-cols-[minmax(160px,0.82fr)_minmax(0,1.8fr)]">
+            <aside className="min-w-0">
+              <div className="@xl:sticky @xl:top-1">
+                <ol className="space-y-1">
+                  {rows.map((row, i) => {
+                    const st = row.step;
+                    const who =
+                      st.kind === "stage" && st.agentId ? roster.get(st.agentId) : undefined;
+                    const title =
+                      st.kind === "include"
+                        ? (methods.find((m) => m.id === st.id)?.name ?? gt`Unavailable`)
+                        : st.name || gt`New stage`;
+                    return (
+                      <li key={row.key}>
+                        <button
+                          type="button"
+                          aria-current={row.key === focused?.key ? "step" : undefined}
+                          className={
+                            "flex w-full items-start gap-2 rounded-lg px-2.5 py-2.5 text-start " +
+                            (row.key === focused?.key ? "bg-muted" : "hover:bg-muted/60")
+                          }
+                          onClick={() => {
+                            setOpen(row.key);
+                            setRemove(null);
+                          }}
+                        >
+                          <span className="w-4 shrink-0 pt-0.5 text-xs tabular-nums text-muted-foreground">
+                            {i + 1}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="line-clamp-2 text-[13px] font-medium leading-5 wrap-anywhere">
+                              {title}
+                            </span>
+                            <span className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+                              {who ? (
+                                <BotAvatar
+                                  id={who.agent.id}
+                                  appearance={who.appearance}
+                                  state="idle"
+                                  size={14}
+                                />
+                              ) : null}
+                              <span className="truncate">
+                                {who?.agent.name ||
+                                  (st.kind === "include"
+                                    ? gt`Nested workspace`
+                                    : st.role || gt`Choose a bot`)}
+                              </span>
+                              {valid(row) ? <CheckIcon className="size-3 shrink-0" /> : null}
+                              {row.picks.length || (st.kind === "stage" && st.templates.length) ? (
+                                <PaperclipIcon className="size-3 shrink-0" />
+                              ) : null}
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+                <div className="mt-2 flex flex-wrap gap-1 @xl:flex-col @xl:items-start">
+                  <Button size="sm" variant="ghost" onClick={() => append(fresh())}>
+                    <PlusIcon />
+                    {gt`Add stage`}
                   </Button>
-                  {!showing && !valid({ key, step, picks }) ? (
-                    <span className="text-xs text-destructive">{gt`Incomplete`}</span>
+                  {options.length ? (
+                    including ? (
+                      <Choice
+                        label={gt`Choose a workspace`}
+                        options={options}
+                        value={null}
+                        onChange={(value) =>
+                          append({
+                            key: randomUUID(),
+                            picks: [],
+                            step: { kind: "include", id: value },
+                          })
+                        }
+                      />
+                    ) : (
+                      <Button size="sm" variant="ghost" onClick={() => setIncluding(true)}>
+                        <PlusIcon />
+                        {gt`Include workspace`}
+                      </Button>
+                    )
                   ) : null}
+                </div>
+              </div>
+            </aside>
+            {focused && step ? (
+              <div
+                key={focused.key}
+                className="min-w-0 space-y-1 border-t pt-3 @xl:border-t-0 @xl:border-s @xl:pt-0 @xl:ps-5"
+              >
+                <div className="flex items-center gap-1">
+                  <span className="me-auto text-xs text-muted-foreground">
+                    {index + 1} / {rows.length}
+                  </span>
                   <Button
-                    size="icon-sm"
                     variant="ghost"
+                    size="icon-sm"
+                    title={gt`Move up`}
                     aria-label={gt`Move up`}
-                    disabled={index === 0}
+                    disabled={index <= 0}
                     onClick={() => move(index, -1)}
                   >
                     <ArrowUpIcon />
                   </Button>
                   <Button
-                    size="icon-sm"
                     variant="ghost"
+                    size="icon-sm"
+                    title={gt`Move down`}
                     aria-label={gt`Move down`}
-                    disabled={index === rows.length - 1}
+                    disabled={index >= rows.length - 1}
                     onClick={() => move(index, 1)}
                   >
                     <ArrowDownIcon />
                   </Button>
                   <Button
-                    size="icon-sm"
                     variant="ghost"
+                    size="icon-sm"
+                    title={gt`Duplicate step`}
+                    aria-label={gt`Duplicate step`}
+                    onClick={() => {
+                      const key = randomUUID();
+                      const copy: Row = {
+                        key,
+                        step: step.kind === "stage" ? { ...step, templates: [] } : step,
+                        picks: [],
+                      };
+                      setRows([...rows.slice(0, index + 1), copy, ...rows.slice(index + 1)]);
+                      setOpen(key);
+                    }}
+                  >
+                    <CopyIcon />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
                     aria-label={gt`Remove step`}
-                    onClick={() => setRows(rows.filter((r) => r.key !== key))}
+                    title={gt`Remove step`}
+                    onClick={() => setRemove(focused.key)}
                   >
                     <XIcon />
                   </Button>
                 </div>
-                {showing ? (
-                  step.kind === "include" ? (
-                    <div className="space-y-2 pb-2">
-                      <Choice
-                        label={gt`Nested workspace`}
-                        value={step.id}
-                        options={options}
-                        onChange={(next) => edit(key, { step: { kind: "include", id: next } })}
-                      />
-                      <p className="text-xs text-muted-foreground">{gt`New cases use the latest saved version. Cases already running keep their original steps.`}</p>
-                      {nested ? (
-                        <p className="text-xs wrap-anywhere">
-                          {nested.steps
-                            .map((s) =>
-                              s.kind === "stage"
-                                ? s.name
-                                : methods.find((m) => m.id === s.id)?.name,
-                            )
-                            .join(" → ")}
-                        </p>
-                      ) : null}
-                    </div>
-                  ) : (
-                    <StageForm
-                      project={project}
-                      stage={step}
-                      picks={picks}
-                      roster={roster}
-                      onChange={(delta) => edit(key, { step: { ...step, ...delta } })}
-                      onFiles={(next) => edit(key, { picks: next })}
+                {remove === focused.key && (
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setRemove(null)}
+                    >{gt`Cancel`}</Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-destructive"
+                      onClick={() => {
+                        setRows(rows.filter((r) => r !== focused));
+                        setOpen(rows[index + 1]?.key ?? rows[index - 1]?.key ?? null);
+                        setRemove(null);
+                      }}
+                    >{gt`Remove step`}</Button>
+                  </div>
+                )}
+                {step.kind === "include" ? (
+                  <div className="space-y-2 pb-2">
+                    <Choice
+                      label={gt`Nested workspace`}
+                      value={step.id}
+                      options={options}
+                      onChange={(next) =>
+                        edit(focused.key, { step: { kind: "include", id: next } })
+                      }
                     />
-                  )
-                ) : null}
-              </li>
-            );
-          })}
-        </ol>
-        <div className="flex flex-wrap gap-1.5">
-          <Button size="sm" variant="outline" onClick={() => append(fresh())}>
-            <PlusIcon />
-            {gt`Add stage`}
-          </Button>
-          {options.length ? (
-            including ? (
-              <Choice
-                label={gt`Choose a workspace`}
-                options={options}
-                value={null}
-                onChange={(value) =>
-                  append({ key: randomUUID(), picks: [], step: { kind: "include", id: value } })
-                }
-              />
-            ) : (
-              <Button size="sm" variant="outline" onClick={() => setIncluding(true)}>
-                <PlusIcon />
-                {gt`Include workspace`}
-              </Button>
-            )
-          ) : null}
-        </div>
-        {!complete ? (
+                    <p className="text-xs text-muted-foreground">{gt`New cases use the latest saved version. Cases already running keep their original steps.`}</p>
+                    {nested && (
+                      <p className="text-xs wrap-anywhere">
+                        {nested.steps
+                          .map((s) =>
+                            s.kind === "stage" ? s.name : methods.find((m) => m.id === s.id)?.name,
+                          )
+                          .join(" → ")}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <StageForm
+                    project={project}
+                    stage={step}
+                    picks={focused.picks}
+                    roster={roster}
+                    onChange={(delta) => edit(focused.key, { step: { ...step, ...delta } })}
+                    onFiles={(picks) => edit(focused.key, { picks })}
+                  />
+                )}
+              </div>
+            ) : null}
+          </div>
+        </fieldset>
+        {outdated ? (
+          <p
+            role="alert"
+            className="text-sm text-destructive"
+          >{gt`The workspace, bot or case changed. Review the current version.`}</p>
+        ) : !complete ? (
           <p className="text-xs text-muted-foreground">{gt`Name the workspace and add a stage or another workspace. Each stage needs a name, bot, instructions, checks and unique file names.`}</p>
         ) : null}
       </DialogPanel>
-      <DialogFooter>
-        <Button variant="outline" disabled={busy} onClick={back}>{gt`Cancel`}</Button>
-        <Button
-          disabled={busy || !complete}
-          onClick={() =>
-            save(
-              rows.flatMap((r) => r.picks),
-              compose,
-            )
-          }
-        >
+      <DialogFooter className="flex-wrap gap-y-2">
+        {(openedDraft || failed) && (
+          <span
+            role="status"
+            className={
+              "me-auto self-center text-xs " +
+              (failed ? "text-destructive" : "text-muted-foreground")
+            }
+          >
+            {stateText[backup.state]}
+          </span>
+        )}
+        {!openedDraft && (
+          <Button variant="ghost" disabled={busy || saving} onClick={back}>{gt`Cancel`}</Button>
+        )}
+        {draftScope && (
+          <Button
+            variant="outline"
+            disabled={busy || saving}
+            onClick={() => void finish(false)}
+          >{gt`Save draft`}</Button>
+        )}
+        <Button disabled={busy || saving || !complete || failed} onClick={() => void finish(true)}>
           {busy ? gt`Saving…` : gt`Save workspace`}
         </Button>
       </DialogFooter>

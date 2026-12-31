@@ -29,7 +29,6 @@ type Shared = {
   environmentId: EnvironmentId;
   projectId: ProjectId;
   open: (row: Row) => void;
-  close: () => void;
 };
 type Props = Shared & { items: readonly Row[]; search: string };
 const read = (key: string) => {
@@ -307,7 +306,6 @@ function Message({
   projectId,
   open,
   back,
-  close,
   showLatest,
 }: Shared & { row: Row; back: () => void; showLatest: (() => void) | undefined }) {
   const gt = useGT(),
@@ -375,7 +373,6 @@ function Message({
   const discuss = () => {
     const drafts = useComposerDraftStore.getState();
     if (id && existing) {
-      close();
       void navigate({
         to: "/$environmentId/$threadId",
         params: { environmentId, threadId: ThreadId.make(id) },
@@ -383,7 +380,6 @@ function Message({
       return;
     }
     if (id && validDraft) {
-      close();
       void navigate({ to: "/draft/$draftId", params: { draftId: DraftId.make(id) } });
       return;
     }
@@ -417,7 +413,6 @@ function Message({
     drafts.setRuntimeMode(draftId, "approval-required");
     drafts.setPrompt(draftId, message);
     save(key, draftId);
-    close();
     void navigate({ to: "/draft/$draftId", params: { draftId } });
   };
   const e = row.team?.brief;

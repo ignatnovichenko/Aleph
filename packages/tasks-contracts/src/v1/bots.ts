@@ -46,6 +46,8 @@ import {
   WorkspaceCheckRequest,
   WorkspaceCheckReply,
   WorkspaceProposal,
+  DraftFromChat,
+  DraftOutline,
   WorkspaceOfferInput,
   StandingWorkspaceRequest,
   StandingReport,
@@ -596,6 +598,7 @@ export const BOTS_RPC_METHODS = {
   answerTeam: `${BOTS_RPC_NAMESPACE}.answerTeam`,
   workspaces: `${BOTS_RPC_NAMESPACE}.workspaces`,
   workspaceCase: `${BOTS_RPC_NAMESPACE}.workspaceCase`,
+  draftFromChat: `${BOTS_RPC_NAMESPACE}.draftFromChat`,
   saveWorkspace: `${BOTS_RPC_NAMESPACE}.saveWorkspace`,
   startWorkspace: `${BOTS_RPC_NAMESPACE}.startWorkspace`,
   decideWorkspace: `${BOTS_RPC_NAMESPACE}.decideWorkspace`,
@@ -710,6 +713,11 @@ export const BotsRpcGroup = RpcGroup.make(
   Rpc.make(BOTS_RPC_METHODS.workspaceCase, {
     payload: WorkspaceLookup,
     success: WorkspaceCase,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.draftFromChat, {
+    payload: DraftFromChat,
+    success: DraftOutline,
     error: TaskError,
   }),
   Rpc.make(BOTS_RPC_METHODS.saveWorkspace, { payload: WorkspaceSave, error: TaskError }),

@@ -29,7 +29,7 @@ import {
   type WorkIntake,
 } from "../../../../apps/web/src/lib/alephDesktop.ts";
 import { ArchiveIcon, PlusIcon, SettingsIcon, StarIcon, MonitorIcon } from "lucide-react";
-import { useWorkTabs, type WorkTab } from "../aleph/WorkTabs.tsx";
+import { useWorkTabs, workPage } from "../aleph/WorkTabs.tsx";
 import { useGT, useMessages } from "gt-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -149,7 +149,6 @@ import {
   type BotSectionList,
 } from "./botData.tsx";
 import { useCanAddReadyBots } from "./addReadyBots.ts";
-import { AlephStarter } from "./AlephStarter.tsx";
 import { ReadyBotsCard, useReadyBotsClosed } from "./ReadyBotsCard.tsx";
 import { BOT_CHATS_STORAGE_KEY, BotChats } from "./rememberedBotChats.ts";
 
@@ -244,7 +243,6 @@ function openBotChat(
   });
 }
 
-const WorkCenter = lazy(() => import("../aleph/WorkCenter.tsx"));
 const AlephIntake = lazy(() => import("../aleph/AlephIntake.tsx"));
 export function SidebarBots() {
   const { lists, rememberedCount } = useBotLists();
@@ -420,22 +418,26 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
   const isActive = useIsBotActive();
   const readyBots = useOffersReadyBots(lists, createOn);
   const tabs = useWorkTabs();
-  const [screen, setScreen] = useState<WorkTab | null>(null);
+  const screen = useLocation({
+    select: (location) => {
+      const view = (location.search as Record<string, unknown>).view;
+      return location.pathname === "/work" && typeof view === "string" ? view : null;
+    },
+  });
+  const [workOpen, setWorkOpen] = useLocalStorage("aleph:sidebar-work-open", true, Schema.Boolean);
   const localBots = lists[0]!.bots;
   const lead = localBots.find(
     (bot) => bot.lead?.selected && bot.agent.enabled && !bot.agent.archivedAt,
   );
   const openLead = () => {
-    setScreen(null);
     if (lead) openBotChat(navigate, createOn, lead);
-    else setSetupOn(createOn);
+    else void navigate(workPage(createOn, "setup"));
   };
   const [intake, setIntake] = useState<WorkIntake | null>(null);
   useEffect(() => {
     if (intake) return;
     return onWorkIntake((input) => setIntake(input));
   }, [intake]);
-  const [setupOn, setSetupOn] = useState<EnvironmentId | null>(null);
   const allowSetup = useExperimentalFeatureRpcPermission(createOn, BOTS_RPC_METHODS.setLead);
   const [open, setOpen] = useLocalStorage(BOTS_OPEN_STORAGE_KEY, true, Schema.Boolean);
   const botArchive = useBotArchive();
@@ -453,88 +455,74 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
   };
   return (
     <Collapsible open={open}>
-      <div className={cn(SIDEBAR_MENU_SCOPE, "mb-3")}>
-        <SidebarMenu>
-          {(lead || (allowSetup && canWrite)) && (
-            <SidebarMenuItem>
-              <button
-                className={cn(
-                  SIDEBAR_LIST_ROW,
-                  lead && isActive(createOn, lead)
-                    ? SIDEBAR_LIST_ROW_ACTIVE
-                    : SIDEBAR_LIST_ROW_REST,
-                )}
-                onClick={openLead}
-                title={lead ? lead.agent.name : gt`Set up a lead agent`}
-                aria-label={gt`Lead agent`}
-              >
-                <span className={SIDEBAR_BOT_FACE_SLOT}>
-                  {lead ? (
-                    <BotAvatar
-                      id={lead.agent.id}
-                      appearance={lead.appearance}
-                      state="idle"
-                      size={18}
-                    />
-                  ) : (
-                    <StarIcon className="size-4" />
-                  )}
-                </span>
-                <span className="min-w-0 flex-1 truncate font-medium [[data-sidebar-compact=true]_&]:hidden">
-                  {lead ? gt`Lead agent` : gt`Set up a lead agent`}
-                </span>
-                {lead && (
-                  <span className="max-w-[35%] truncate text-xs text-sidebar-muted-foreground [[data-sidebar-compact=true]_&]:hidden">
-                    {lead.agent.name}
-                  </span>
-                )}
-              </button>
-            </SidebarMenuItem>
-          )}
-          {tabs.map(({ key, title, Icon }) => (
-            <SidebarMenuItem key={key}>
-              <button
-                title={title}
-                aria-label={title}
-                className={cn(
-                  SIDEBAR_LIST_ROW,
-                  screen === key ? SIDEBAR_LIST_ROW_ACTIVE : SIDEBAR_LIST_ROW_REST,
-                )}
-                onClick={() => setScreen(key)}
-              >
-                <span className={SIDEBAR_BOT_FACE_SLOT}>
-                  <Icon className="size-[17px] stroke-[1.65]" />
-                </span>
-                <span className="truncate [[data-sidebar-compact=true]_&]:hidden">{title}</span>
-              </button>
-            </SidebarMenuItem>
-          ))}
-        </SidebarMenu>
+      <div className={cn(SIDEBAR_SECTION_GAP, "mb-3")}>
+        <SidebarSectionHeader
+          title={gt`Work center`}
+          open={workOpen}
+          onToggle={() => setWorkOpen(!workOpen)}
+        />
+        {workOpen && (
+          <div className={cn(SIDEBAR_SECTION_HEADER_GAP, SIDEBAR_MENU_SCOPE)}>
+            <SidebarMenu>
+              {(lead || (allowSetup && canWrite)) && (
+                <SidebarMenuItem>
+                  <button
+                    className={cn(
+                      SIDEBAR_LIST_ROW,
+                      (lead && isActive(createOn, lead)) || screen === "setup"
+                        ? SIDEBAR_LIST_ROW_ACTIVE
+                        : SIDEBAR_LIST_ROW_REST,
+                    )}
+                    onClick={openLead}
+                    title={lead ? lead.agent.name : gt`Set up a lead agent`}
+                    aria-label={gt`Lead agent`}
+                  >
+                    <span className={SIDEBAR_BOT_FACE_SLOT}>
+                      {lead ? (
+                        <BotAvatar
+                          id={lead.agent.id}
+                          appearance={lead.appearance}
+                          state="idle"
+                          size={18}
+                        />
+                      ) : (
+                        <StarIcon className="size-4" />
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-medium [[data-sidebar-compact=true]_&]:hidden">
+                      {lead ? gt`Lead agent` : gt`Set up a lead agent`}
+                    </span>
+                    {lead && (
+                      <span className="max-w-[35%] truncate text-xs text-sidebar-muted-foreground [[data-sidebar-compact=true]_&]:hidden">
+                        {lead.agent.name}
+                      </span>
+                    )}
+                  </button>
+                </SidebarMenuItem>
+              )}
+              {tabs.map(({ key, title, Icon }) => (
+                <SidebarMenuItem key={key}>
+                  <button
+                    title={title}
+                    aria-label={title}
+                    className={cn(
+                      SIDEBAR_LIST_ROW,
+                      screen === key ? SIDEBAR_LIST_ROW_ACTIVE : SIDEBAR_LIST_ROW_REST,
+                    )}
+                    aria-current={screen === key ? "page" : undefined}
+                    onClick={() => void navigate(workPage(createOn, key))}
+                  >
+                    <span className={SIDEBAR_BOT_FACE_SLOT}>
+                      <Icon className="size-[17px] stroke-[1.65]" />
+                    </span>
+                    <span className="truncate [[data-sidebar-compact=true]_&]:hidden">{title}</span>
+                  </button>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </div>
+        )}
       </div>
-      {screen && (
-        <Suspense fallback={null}>
-          <WorkCenter
-            initial={screen}
-            key={createOn}
-            environmentId={createOn}
-            bots={localBots}
-            close={() => setScreen(null)}
-            setup={openLead}
-            chat={(bot) => {
-              setScreen(null);
-              openBotChat(navigate, createOn, bot);
-            }}
-            settings={(bot) => {
-              setScreen(null);
-              void navigate(botPage(createOn, { bot: bot.agent.id }));
-            }}
-            create={() => {
-              setScreen(null);
-              create();
-            }}
-          />
-        </Suspense>
-      )}
       <div className={SIDEBAR_SECTION_GAP}>
         <SidebarSectionHeader
           title={gt`Bots`}
@@ -603,14 +591,6 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
           </SidebarMenu>
         </div>
       </CollapsiblePanel>
-      {setupOn && (
-        <AlephStarter
-          key={setupOn}
-          environmentId={setupOn}
-          onClose={() => setSetupOn(null)}
-          onChat={(bot) => openBotChat(navigate, setupOn, bot)}
-        />
-      )}
       {intake && (
         <Suspense fallback={null}>
           <AlephIntake input={intake} onClose={() => setIntake(null)} />

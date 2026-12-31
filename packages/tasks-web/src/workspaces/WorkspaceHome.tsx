@@ -1,3 +1,4 @@
+import { WorkspaceViewLayout } from "../ui/WorkspaceViewLayout.tsx";
 import { useEffect, useRef, useState } from "react";
 import { useGT } from "gt-react";
 import {
@@ -40,6 +41,8 @@ import { useOpenTask } from "../ui/openTask.ts";
 import { useFloatingActions } from "../ui/FloatingActions.tsx";
 import type { TasksWebProject } from "../ui/shared.ts";
 import { useBots } from "../bots/botData.tsx";
+import { DraftList } from "./DraftList.tsx";
+import { useDraftScope, removeWorkDraft, type WorkDraft } from "./drafts.ts";
 import { WorkspaceEditor } from "./WorkspaceEditor.tsx";
 import { ImportTemplate, WorkspaceTemplate } from "./WorkspaceTemplate.tsx";
 import type { TemplateOrigin } from "./WorkspaceTransfer.ts";
@@ -62,7 +65,12 @@ export type View =
   | { kind: "setup"; source: WorkspaceCase }
   | { kind: "starters" }
   | { kind: "template"; origin: TemplateOrigin }
-  | { kind: "edit"; original: WorkspaceMethod | null; starter?: WorkspaceStarter | null }
+  | {
+      kind: "edit";
+      original: WorkspaceMethod | null;
+      starter?: WorkspaceStarter | null;
+      draft?: WorkDraft;
+    }
   | {
       kind: "start";
       method: WorkspaceMethod;
@@ -129,6 +137,7 @@ export function WorkspaceButton({
 }
 
 export function WorkspaceHome({
+  page = false,
   project,
   projects,
   initial,
@@ -137,6 +146,7 @@ export function WorkspaceHome({
 }: {
   readonly project: TasksWebProject;
   readonly projects: readonly TasksWebProject[];
+  readonly page?: boolean | "panel";
   readonly initial: View;
   readonly choose: (id: string) => void;
   readonly close: () => void;
@@ -148,10 +158,9 @@ export function WorkspaceHome({
   const { environments } = useEnvironments();
   const options = projects.map((p) => ({
     id: keyOf(p),
-    name: [
-      p.name,
-      environments.find((e) => e.environmentId === p.environmentId)?.label ?? p.environmentId,
-    ].join(" · "),
+    name: [p.name, environments.find((e) => e.environmentId === p.environmentId)?.label]
+      .filter(Boolean)
+      .join(" · "),
   }));
   const access = useTasksWebAccess(environmentId);
   const canRead =
@@ -182,6 +191,7 @@ export function WorkspaceHome({
       .filter((b) => b.projectId === projectId && canRunWorkspaceStage(b.agent, projectId))
       .map((b) => [b.agent.id, b]),
   );
+  const scope = useDraftScope(environmentId, projectId);
   const [view, setView] = useState<View>(initial);
   const [index, setIndex] = useState<WorkspaceIndex | null>(
     initial.kind === "start" || initial.kind === "template" ? { methods: [], cases: [] } : null,
@@ -216,7 +226,7 @@ export function WorkspaceHome({
   // Up's task stream drives this view. A form retains its own reviewed snapshot
   // while open, and the server rechecks all versions on save or start.
   useEffect(() => {
-    if (!canRead || editing) return;
+    if (!canRead || (editing && !(view.kind === "edit" && !index))) return;
     let disposed = false,
       loading = false,
       again = false;
@@ -286,7 +296,7 @@ export function WorkspaceHome({
       clearTimeout(timer);
       unsubscribe();
     };
-  }, [caseId, ruleId, editing, canRead, canStand, projectId, client, refresh]);
+  }, [caseId, ruleId, editing, canRead, canStand, projectId, client, refresh, view.kind, !!index]);
 
   const go = (next: View) => {
     setError(null);
@@ -439,13 +449,428 @@ export function WorkspaceHome({
                   : view.kind === "starters"
                     ? gt`New workspace`
                     : view.kind === "edit"
-                      ? view.original
-                        ? gt`Edit workspace`
-                        : gt`New workspace`
+                      ? view.draft
+                        ? gt`Draft`
+                        : view.original
+                          ? gt`Edit workspace`
+                          : gt`New workspace`
                       : gt`Workspaces`;
   const cases =
     index?.cases.toSorted((a, b) => Number(b.phase === "review") - Number(a.phase === "review")) ??
     [];
+  const contents = (
+    <>
+      {" "}
+      {!canRead ? (
+        <DialogPanel>{gt`Workspaces are unavailable on this computer.`}</DialogPanel>
+      ) : view.kind === "chat" ? (
+        canChat ? (
+          <WorkspaceConversation
+            key={JSON.stringify([project.environmentId, project.id, view.id, view.caseId])}
+            project={project}
+            methodId={view.id}
+            caseId={view.caseId ?? null}
+            initialQuestion={view.questionId}
+            roster={roster}
+            busy={busy}
+            setBusy={(value) => {
+              pending.current = value;
+              setBusy(value);
+            }}
+            open={(id) => {
+              if (!pending.current) {
+                close();
+                open(environmentId, id);
+              }
+            }}
+          />
+        ) : (
+          <DialogPanel>{gt`Workspaces are unavailable on this computer.`}</DialogPanel>
+        )
+      ) : view.kind === "setup" ? (
+        <StandingSetup
+          source={view.source}
+          roster={roster}
+          busy={busy || !canStand || readError}
+          cancel={() => go({ kind: "case", id: view.source.id })}
+          send={updateProcess}
+        />
+      ) : view.kind === "process" ? (
+        canStand && report?.rule.id === view.id ? (
+          <StandingDetail
+            key={view.id}
+            report={report}
+            busy={busy || readError}
+            send={updateProcess}
+            open={(id) => go({ kind: "case", id })}
+          />
+        ) : (
+          <DialogPanel>
+            {canStand
+              ? readError
+                ? null
+                : gt`Loading workspaces…`
+              : gt`Workspaces are unavailable on this computer.`}
+          </DialogPanel>
+        )
+      ) : view.kind === "case" ? (
+        record?.id === view.id ? (
+          <WorkspaceCaseView
+            key={change}
+            busy={busy}
+            record={record}
+            canWrite={canDecide && !readError}
+            chat={
+              canChat ? () => go({ kind: "chat", id: record.method.id, caseId: record.id }) : null
+            }
+            comparisons={
+              <CaseRows
+                project={project}
+                record={record}
+                canWrite={canDecide && !readError && !busy}
+                refresh={() => setRefresh((r) => r + 1)}
+              />
+            }
+            desktop={
+              <WorkspaceDesktop
+                key={JSON.stringify([record.taskId, record.revision])}
+                project={project}
+                record={record}
+                bots={bots.enabled && bots.loaded && !bots.failed ? bots.bots : []}
+                busy={busy}
+                close={close}
+                refresh={() => setRefresh((r) => r + 1)}
+              />
+            }
+            repeat={canStart && !readError ? () => void repeat(record) : null}
+            setup={
+              canStand && !readError && record.phase === "done"
+                ? () => go({ kind: "setup", source: record })
+                : null
+            }
+            intake={
+              canStand && record.intake
+                ? () => go({ kind: "process", id: record.intake!.id })
+                : null
+            }
+            back={back}
+            open={(id) => {
+              if (!pending.current) {
+                close();
+                open(environmentId, id);
+              }
+            }}
+            decide={(action, note, picks, partial, shareQuote) => {
+              if (canDecide && !readError)
+                void mutate(() =>
+                  upload(environmentId, picks, active, (files) =>
+                    client.bots.decideWorkspace({
+                      projectId,
+                      id: record.id,
+                      taskId: record.taskId,
+                      revision: record.revision,
+                      action,
+                      shareQuote,
+                      ...(partial ? { partial } : {}),
+                      note,
+                      files,
+                    }),
+                  ),
+                );
+            }}
+          />
+        ) : (
+          <DialogPanel>
+            {readError ? (
+              <Button variant="outline" onClick={back}>{gt`Back to workspaces`}</Button>
+            ) : (
+              gt`Loading case…`
+            )}
+          </DialogPanel>
+        )
+      ) : !index ? (
+        <DialogPanel>{readError ? null : gt`Loading workspaces…`}</DialogPanel>
+      ) : view.kind === "method" ? (
+        <WorkspaceMethodDetail
+          index={index}
+          methodId={view.id}
+          roster={roster}
+          chat={canChat ? () => go({ kind: "chat", id: view.id }) : null}
+          busy={busy || readError}
+          back={back}
+          open={canStand ? (id) => go({ kind: "process", id }) : null}
+          edit={canSave ? (original) => go({ kind: "edit", original }) : null}
+          start={canStart ? (method, stages) => go({ kind: "start", method, stages }) : null}
+          send={canGrant ? updateAccess : null}
+        />
+      ) : view.kind === "template" ? (
+        <WorkspaceTemplate
+          project={project}
+          origin={view.origin}
+          roster={roster}
+          busy={busy || !canSave}
+          back={back}
+          save={(draft) => {
+            if (canSave) void mutate(() => client.bots.saveWorkspace({ projectId, ...draft }));
+          }}
+        />
+      ) : view.kind === "starters" ? (
+        <WorkspaceStarters
+          methods={index.methods}
+          open={(starter) => go({ kind: "edit", original: null, starter })}
+        />
+      ) : view.kind === "edit" ? (
+        <WorkspaceEditor
+          draftScope={scope}
+          openedDraft={view.draft ?? null}
+          onSavedDraft={page === true ? close : back}
+          project={index.nativeSkills ? project : null}
+          original={view.original}
+          starter={view.starter ?? null}
+          methods={index.methods}
+          roster={roster}
+          busy={busy || !canSave}
+          back={back}
+          save={(files, compose, draft) => {
+            if (canSave)
+              void mutate(async () => {
+                await upload(environmentId, files, active, (attachments) =>
+                  client.bots.saveWorkspace({ projectId, method: compose(attachments) }),
+                );
+                // A newer local edit in another window must survive publication.
+                if (scope && draft)
+                  await removeWorkDraft(scope, draft.id, draft.revision).catch(() => undefined);
+              });
+          }}
+        />
+      ) : view.kind === "start" ? (
+        <WorkspaceStart
+          project={project}
+          method={view.method}
+          offer={view.offer ?? null}
+          seed={view.seed}
+          repeated={view.repeated ?? null}
+          stages={view.stages}
+          roster={roster}
+          busy={busy || !canStart}
+          back={back}
+          start={(files, compose) => {
+            if (canStart)
+              void mutate(() =>
+                upload(environmentId, files, active, (attachments) =>
+                  client.bots.startWorkspace({ projectId, ...compose(attachments) }),
+                ),
+              );
+          }}
+        />
+      ) : (
+        <DialogPanel className="space-y-5 text-sm">
+          {canSave && (
+            <DraftList
+              environmentId={environmentId}
+              projectId={projectId}
+              onOpen={(draft) => go({ kind: "edit", original: null, draft })}
+            />
+          )}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="me-auto font-medium">{gt`Library`}</h3>
+              {canSave && index.portable ? (
+                <ImportTemplate
+                  disabled={readError}
+                  open={(draft) => go({ kind: "template", origin: { kind: "file", draft } })}
+                />
+              ) : null}
+              {canSave ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={readError}
+                  onClick={() => go({ kind: "starters" })}
+                >
+                  <PlusIcon />
+                  {gt`New workspace`}
+                </Button>
+              ) : null}
+            </div>
+            {!index.methods.length ? (
+              <p className="text-muted-foreground">{gt`Build a repeatable service from steps, bots and checks. Start a case with its own files and approvals each time.`}</p>
+            ) : null}
+            <ul className="divide-y">
+              {index.methods.map((method) => {
+                const path = resolveWorkspace(index.methods, method.id);
+                const ready = path.ok && path.stages.every((s) => roster.has(s.agentId));
+                return (
+                  <li key={method.id} className="flex items-center gap-1 py-2">
+                    <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        className="text-start font-medium wrap-anywhere hover:underline focus-visible:outline-ring"
+                        onClick={() => go({ kind: "method", id: method.id })}
+                      >
+                        <bdi>{method.name}</bdi>{" "}
+                        {method.version > 1 && (
+                          <span className="text-xs text-muted-foreground">v{method.version}</span>
+                        )}
+                      </button>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {path.ok
+                          ? path.stages.map((stage) => stage.name).join(" → ")
+                          : gt`Check nested workspaces`}
+                      </p>
+                      {!ready && bots.loaded ? (
+                        <p className="text-xs text-destructive">{gt`Check stage assignments`}</p>
+                      ) : null}
+                    </div>
+                    {canChat ? (
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={gt`Open discussion`}
+                        title={gt`Open discussion`}
+                        disabled={readError}
+                        onClick={() => go({ kind: "chat", id: method.id })}
+                      >
+                        <MessageCircleIcon />
+                      </Button>
+                    ) : null}
+                    {canSave && index.portable ? (
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={gt`Export template`}
+                        title={gt`Export template`}
+                        disabled={readError || !path.ok}
+                        onClick={() =>
+                          go({
+                            kind: "template",
+                            origin: { kind: "export", method, methods: index.methods },
+                          })
+                        }
+                      >
+                        <FileDownIcon />
+                      </Button>
+                    ) : null}
+                    {canSave ? (
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={gt`Edit workspace`}
+                        disabled={readError}
+                        onClick={() => go({ kind: "edit", original: method })}
+                      >
+                        <PencilIcon />
+                      </Button>
+                    ) : null}
+                    {canStart ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!ready || readError}
+                        onClick={() => {
+                          if (path.ok) go({ kind: "start", method, stages: path.stages });
+                        }}
+                      >{gt`New case`}</Button>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          {canStand ? (
+            <StandingList rules={index.standing ?? []} open={(id) => go({ kind: "process", id })} />
+          ) : null}
+          {cases.length ? (
+            <div>
+              <h3 className="font-medium">{gt`Cases`}</h3>
+              <ul className="divide-y">
+                {cases.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-2 rounded-md p-2 text-start hover:bg-accent focus-visible:outline-ring"
+                      onClick={() => go({ kind: "case", id: item.id })}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <bdi className="block truncate">{item.name}</bdi>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {item.method.name} · v{item.method.version} ·{" "}
+                          {new Date(item.updatedAt).toLocaleString()}
+                        </span>
+                      </span>
+                      <span
+                        className={
+                          item.phase === "review"
+                            ? "text-xs font-medium"
+                            : "text-xs text-muted-foreground"
+                        }
+                      >
+                        {label(item.phase)} · {item.current + 1}/{item.count}
+                      </span>
+                      <ChevronRightIcon className="size-4 text-muted-foreground" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </DialogPanel>
+      )}
+    </>
+  );
+  if (page) {
+    const leave = () => {
+      if (busy) return;
+      if (view.kind === "chat" && view.caseId) go({ kind: "case", id: view.caseId });
+      else if (view.kind === "chat" && !view.id.startsWith("@"))
+        go({ kind: "method", id: view.id });
+      else if (view.kind === "edit" && view.original) go({ kind: "method", id: view.original.id });
+      else if (view.kind !== initial.kind && view.kind !== "library" && initial.kind === "library")
+        back();
+      else close();
+    };
+    return (
+      <WorkspaceViewLayout
+        variant={page === "panel" ? "panel" : "page"}
+        header={page !== "panel" || view.kind !== "library"}
+        title={title}
+        inset={false}
+        navigateOnEscape={false}
+        leadingAction={{
+          icon: <ArrowLeftIcon className="size-4" />,
+          ariaLabel: gt`Back`,
+          onClick: leave,
+          disabled: busy,
+        }}
+        onNavigateBack={leave}
+        toolbar={
+          <div className="no-drag flex flex-1 items-center justify-end gap-1 text-[13px] text-muted-foreground">
+            <span className="truncate">{project.name}</span>
+            {!editing && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={gt`Refresh`}
+                disabled={busy}
+                onClick={() => setRefresh((r) => r + 1)}
+              >
+                <RefreshCwIcon />
+              </Button>
+            )}
+          </div>
+        }
+      >
+        <div className="mx-auto flex h-full min-h-0 w-full max-w-3xl flex-1 flex-col pt-2 [&_[data-slot=dialog-footer]]:rounded-none [&_[data-slot=dialog-footer]]:bg-transparent [&_[data-slot=dialog-footer]]:border-border/60">
+          {error || readError ? (
+            <p role="alert" className="px-6 py-2 text-sm text-destructive">
+              {error ?? gt`Could not update this view. Refresh before continuing.`}
+            </p>
+          ) : null}
+          {contents}
+        </div>
+      </WorkspaceViewLayout>
+    );
+  }
   return (
     <Dialog
       open
@@ -506,349 +931,7 @@ export function WorkspaceHome({
             </p>
           ) : null}
         </DialogHeader>
-        {!canRead ? (
-          <DialogPanel>{gt`Workspaces are unavailable on this computer.`}</DialogPanel>
-        ) : view.kind === "chat" ? (
-          canChat ? (
-            <WorkspaceConversation
-              key={JSON.stringify([project.environmentId, project.id, view.id, view.caseId])}
-              project={project}
-              methodId={view.id}
-              caseId={view.caseId ?? null}
-              initialQuestion={view.questionId}
-              roster={roster}
-              busy={busy}
-              setBusy={(value) => {
-                pending.current = value;
-                setBusy(value);
-              }}
-              open={(id) => {
-                if (!pending.current) {
-                  close();
-                  open(environmentId, id);
-                }
-              }}
-            />
-          ) : (
-            <DialogPanel>{gt`Workspaces are unavailable on this computer.`}</DialogPanel>
-          )
-        ) : view.kind === "setup" ? (
-          <StandingSetup
-            source={view.source}
-            roster={roster}
-            busy={busy || !canStand || readError}
-            cancel={() => go({ kind: "case", id: view.source.id })}
-            send={updateProcess}
-          />
-        ) : view.kind === "process" ? (
-          canStand && report?.rule.id === view.id ? (
-            <StandingDetail
-              key={view.id}
-              report={report}
-              busy={busy || readError}
-              send={updateProcess}
-              open={(id) => go({ kind: "case", id })}
-            />
-          ) : (
-            <DialogPanel>
-              {canStand
-                ? readError
-                  ? null
-                  : gt`Loading workspaces…`
-                : gt`Workspaces are unavailable on this computer.`}
-            </DialogPanel>
-          )
-        ) : view.kind === "case" ? (
-          record?.id === view.id ? (
-            <WorkspaceCaseView
-              key={change}
-              busy={busy}
-              record={record}
-              canWrite={canDecide && !readError}
-              chat={
-                canChat ? () => go({ kind: "chat", id: record.method.id, caseId: record.id }) : null
-              }
-              comparisons={
-                <CaseRows
-                  project={project}
-                  record={record}
-                  canWrite={canDecide && !readError && !busy}
-                  refresh={() => setRefresh((r) => r + 1)}
-                />
-              }
-              desktop={
-                <WorkspaceDesktop
-                  key={JSON.stringify([record.taskId, record.revision])}
-                  project={project}
-                  record={record}
-                  bots={bots.enabled && bots.loaded && !bots.failed ? bots.bots : []}
-                  busy={busy}
-                  close={close}
-                  refresh={() => setRefresh((r) => r + 1)}
-                />
-              }
-              repeat={canStart && !readError ? () => void repeat(record) : null}
-              setup={
-                canStand && !readError && record.phase === "done"
-                  ? () => go({ kind: "setup", source: record })
-                  : null
-              }
-              intake={
-                canStand && record.intake
-                  ? () => go({ kind: "process", id: record.intake!.id })
-                  : null
-              }
-              back={back}
-              open={(id) => {
-                if (!pending.current) {
-                  close();
-                  open(environmentId, id);
-                }
-              }}
-              decide={(action, note, picks, partial, shareQuote) => {
-                if (canDecide && !readError)
-                  void mutate(() =>
-                    upload(environmentId, picks, active, (files) =>
-                      client.bots.decideWorkspace({
-                        projectId,
-                        id: record.id,
-                        taskId: record.taskId,
-                        revision: record.revision,
-                        action,
-                        shareQuote,
-                        ...(partial ? { partial } : {}),
-                        note,
-                        files,
-                      }),
-                    ),
-                  );
-              }}
-            />
-          ) : (
-            <DialogPanel>
-              {readError ? (
-                <Button variant="outline" onClick={back}>{gt`Back to workspaces`}</Button>
-              ) : (
-                gt`Loading case…`
-              )}
-            </DialogPanel>
-          )
-        ) : !index ? (
-          <DialogPanel>{readError ? null : gt`Loading workspaces…`}</DialogPanel>
-        ) : view.kind === "method" ? (
-          <WorkspaceMethodDetail
-            index={index}
-            methodId={view.id}
-            roster={roster}
-            chat={canChat ? () => go({ kind: "chat", id: view.id }) : null}
-            busy={busy || readError}
-            back={back}
-            open={canStand ? (id) => go({ kind: "process", id }) : null}
-            edit={canSave ? (original) => go({ kind: "edit", original }) : null}
-            start={canStart ? (method, stages) => go({ kind: "start", method, stages }) : null}
-            send={canGrant ? updateAccess : null}
-          />
-        ) : view.kind === "template" ? (
-          <WorkspaceTemplate
-            project={project}
-            origin={view.origin}
-            roster={roster}
-            busy={busy || !canSave}
-            back={back}
-            save={(draft) => {
-              if (canSave) void mutate(() => client.bots.saveWorkspace({ projectId, ...draft }));
-            }}
-          />
-        ) : view.kind === "starters" ? (
-          <WorkspaceStarters
-            methods={index.methods}
-            open={(starter) => go({ kind: "edit", original: null, starter })}
-          />
-        ) : view.kind === "edit" ? (
-          <WorkspaceEditor
-            project={index.nativeSkills ? project : null}
-            original={view.original}
-            starter={view.starter ?? null}
-            methods={index.methods}
-            roster={roster}
-            busy={busy || !canSave}
-            back={back}
-            save={(files, compose) => {
-              if (canSave)
-                void mutate(() =>
-                  upload(environmentId, files, active, (attachments) =>
-                    client.bots.saveWorkspace({ projectId, method: compose(attachments) }),
-                  ),
-                );
-            }}
-          />
-        ) : view.kind === "start" ? (
-          <WorkspaceStart
-            project={project}
-            method={view.method}
-            offer={view.offer ?? null}
-            seed={view.seed}
-            repeated={view.repeated ?? null}
-            stages={view.stages}
-            roster={roster}
-            busy={busy || !canStart}
-            back={back}
-            start={(files, compose) => {
-              if (canStart)
-                void mutate(() =>
-                  upload(environmentId, files, active, (attachments) =>
-                    client.bots.startWorkspace({ projectId, ...compose(attachments) }),
-                  ),
-                );
-            }}
-          />
-        ) : (
-          <DialogPanel className="space-y-5 text-sm">
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="me-auto font-medium">{gt`Library`}</h3>
-                {canSave && index.portable ? (
-                  <ImportTemplate
-                    disabled={readError}
-                    open={(draft) => go({ kind: "template", origin: { kind: "file", draft } })}
-                  />
-                ) : null}
-                {canSave ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={readError}
-                    onClick={() => go({ kind: "starters" })}
-                  >
-                    <PlusIcon />
-                    {gt`New workspace`}
-                  </Button>
-                ) : null}
-              </div>
-              {!index.methods.length ? (
-                <p className="text-muted-foreground">{gt`Build a repeatable service from steps, bots and checks. Start a case with its own files and approvals each time.`}</p>
-              ) : null}
-              <ul className="divide-y">
-                {index.methods.map((method) => {
-                  const path = resolveWorkspace(index.methods, method.id);
-                  const ready = path.ok && path.stages.every((s) => roster.has(s.agentId));
-                  return (
-                    <li key={method.id} className="flex items-center gap-1 py-2">
-                      <div className="min-w-0 flex-1">
-                        <button
-                          type="button"
-                          className="text-start font-medium wrap-anywhere hover:underline focus-visible:outline-ring"
-                          onClick={() => go({ kind: "method", id: method.id })}
-                        >
-                          <bdi>{method.name}</bdi>{" "}
-                          <span className="text-xs text-muted-foreground">v{method.version}</span>
-                        </button>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {path.ok
-                            ? path.stages.map((stage) => stage.name).join(" → ")
-                            : gt`Check nested workspaces`}
-                        </p>
-                        {!ready && bots.loaded ? (
-                          <p className="text-xs text-destructive">{gt`Check stage assignments`}</p>
-                        ) : null}
-                      </div>
-                      {canChat ? (
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={gt`Open discussion`}
-                          title={gt`Open discussion`}
-                          disabled={readError}
-                          onClick={() => go({ kind: "chat", id: method.id })}
-                        >
-                          <MessageCircleIcon />
-                        </Button>
-                      ) : null}
-                      {canSave && index.portable ? (
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={gt`Export template`}
-                          title={gt`Export template`}
-                          disabled={readError || !path.ok}
-                          onClick={() =>
-                            go({
-                              kind: "template",
-                              origin: { kind: "export", method, methods: index.methods },
-                            })
-                          }
-                        >
-                          <FileDownIcon />
-                        </Button>
-                      ) : null}
-                      {canSave ? (
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={gt`Edit workspace`}
-                          disabled={readError}
-                          onClick={() => go({ kind: "edit", original: method })}
-                        >
-                          <PencilIcon />
-                        </Button>
-                      ) : null}
-                      {canStart ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={!ready || readError}
-                          onClick={() => {
-                            if (path.ok) go({ kind: "start", method, stages: path.stages });
-                          }}
-                        >{gt`New case`}</Button>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-            {canStand ? (
-              <StandingList
-                rules={index.standing ?? []}
-                open={(id) => go({ kind: "process", id })}
-              />
-            ) : null}
-            {cases.length ? (
-              <div>
-                <h3 className="font-medium">{gt`Cases`}</h3>
-                <ul className="divide-y">
-                  {cases.map((item) => (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        className="flex w-full items-center gap-2 rounded-md p-2 text-start hover:bg-accent focus-visible:outline-ring"
-                        onClick={() => go({ kind: "case", id: item.id })}
-                      >
-                        <span className="min-w-0 flex-1">
-                          <bdi className="block truncate">{item.name}</bdi>
-                          <span className="block truncate text-xs text-muted-foreground">
-                            {item.method.name} · v{item.method.version} ·{" "}
-                            {new Date(item.updatedAt).toLocaleString()}
-                          </span>
-                        </span>
-                        <span
-                          className={
-                            item.phase === "review"
-                              ? "text-xs font-medium"
-                              : "text-xs text-muted-foreground"
-                          }
-                        >
-                          {label(item.phase)} · {item.current + 1}/{item.count}
-                        </span>
-                        <ChevronRightIcon className="size-4 text-muted-foreground" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </DialogPanel>
-        )}
+        {contents}
       </DialogPopup>
     </Dialog>
   );

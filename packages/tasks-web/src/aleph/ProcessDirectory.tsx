@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/extensionApi.ts";
 import { useGT, useMessages } from "gt-react";
 import {
   PlusIcon,
@@ -17,11 +18,13 @@ import {
 } from "lucide-react";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  BOTS_RPC_METHODS,
   type Bot,
   type LeadScope,
   type LeadDirection,
   resolveWorkspace,
 } from "@t3tools/tasks-contracts/v1";
+import { DraftList } from "../workspaces/DraftList.tsx";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { BotAvatar, useBotStatus } from "../bots/botData.tsx";
 import { useTasksWebAccess } from "../environmentApi.ts";
@@ -34,6 +37,7 @@ import { useLanes, ShortDate } from "./WorkBoard.tsx";
 export type DirectoryTab = "analytics" | "agents" | "workspaces" | "teams";
 type Props = {
   page: DirectoryTab;
+  projectId: import("@t3tools/contracts/baseSchemas").ProjectId;
   environmentId: EnvironmentId;
   data: Overview;
   rows: readonly Row[];
@@ -180,6 +184,9 @@ export default function ProcessDirectory(props: Props) {
   const gt = useGT();
   const access = useTasksWebAccess(props.environmentId);
   const lanes = useLanes();
+  const canCreate =
+    useExperimentalFeatureRpcPermission(props.environmentId, BOTS_RPC_METHODS.saveWorkspace) &&
+    access.canMutateAgents;
   const methods = data.workspace?.methods ?? [];
   const plans = methods.map((method) => ({ method, plan: resolveWorkspace(methods, method.id) }));
   const agents = new Map<string, Bot>(bots.map((b) => [b.agent.id, b]));
@@ -249,7 +256,15 @@ export default function ProcessDirectory(props: Props) {
   const empty = <p className="py-4 text-sm text-muted-foreground">{gt`No matches`}</p>;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
-      <div className="mx-auto max-w-[1080px] space-y-6">
+      <div className="mx-auto max-w-[1080px] space-y-6 pt-5">
+        {page === "workspaces" && access.canMutateAgents && data.workspace && (
+          <DraftList
+            environmentId={props.environmentId}
+            projectId={props.projectId}
+            filter={search}
+            onOpen={(draft) => workspace({ kind: "edit", original: null, draft })}
+          />
+        )}
         {overview && (
           <>
             <div className="grid gap-3 rounded-xl bg-muted/50 px-5 py-5 sm:grid-cols-3">
@@ -365,12 +380,18 @@ export default function ProcessDirectory(props: Props) {
         )}
         {(overview || page === "workspaces") && (
           <div>
-            <div className="flex items-center gap-2 border-b pb-3">
+            <div className="flex flex-wrap items-center gap-2 border-b pb-3">
               <h3 className="flex-1 text-sm font-medium">{gt`Workspaces`}</h3>
               {data.workspace && (
                 <Button size="sm" variant="outline" onClick={() => workspace({ kind: "library" })}>
                   <LayersIcon />
                   {gt`Workspace library`}
+                </Button>
+              )}
+              {canCreate && page === "workspaces" && data.workspace && (
+                <Button size="sm" onClick={() => workspace({ kind: "starters" })}>
+                  <PlusIcon />
+                  {gt`New workspace`}
                 </Button>
               )}
             </div>

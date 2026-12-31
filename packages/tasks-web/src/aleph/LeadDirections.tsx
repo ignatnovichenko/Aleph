@@ -1,3 +1,4 @@
+import { WorkspaceViewLayout } from "../ui/WorkspaceViewLayout.tsx";
 import { useEffect, useRef, useState } from "react";
 import { useGT } from "gt-react";
 import { ArrowLeftIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
@@ -44,6 +45,7 @@ import { CompanyInbox } from "./CompanyInbox.tsx";
 import { DayOverview } from "./DayOverview.tsx";
 
 interface Props {
+  readonly page?: boolean;
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
   readonly initialId?: string | undefined;
@@ -74,6 +76,7 @@ export function LeadDirections(props: Props) {
 /** Only explicitly confirming a launch in the separate review can issue tasks.
  * Neither opening this view nor saving a brief starts work. */
 function DirectionsForSession({
+  page = false,
   environmentId,
   bot,
   initialId,
@@ -300,6 +303,281 @@ function DirectionsForSession({
     openChat();
   };
 
+  const contents = (
+    <>
+      {" "}
+      {stale ? (
+        <DialogPanel>
+          <p
+            role="alert"
+            className="text-sm"
+          >{gt`The selection changed. Reopen this menu to review it.`}</p>
+        </DialogPanel>
+      ) : !snapshot || (error && mutable && screen.kind !== "launch") ? (
+        <DialogPanel>
+          {error ? (
+            <div role="alert" className="space-y-3">
+              <p className="text-sm">{gt`Could not load directions.`}</p>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setError(false);
+                  setRefresh((n) => n + 1);
+                }}
+              >{gt`Retry`}</Button>
+            </div>
+          ) : (
+            <span className="text-sm text-muted-foreground" role="status">{gt`Loading…`}</span>
+          )}
+        </DialogPanel>
+      ) : screen.kind === "launch" ? (
+        <DirectionLaunch
+          scope={scope}
+          environmentId={environmentId}
+          original={screen.original}
+          current={current}
+          snapshot={snapshot}
+          specialists={specialists}
+          canLaunch={canLaunch && !error}
+          busy={busy}
+          onLaunch={launch}
+          onBack={() => setScreen({ kind: "show", id: screen.original.id })}
+        />
+      ) : screen.kind === "edit" ? (
+        <DirectionForm
+          seed={draftSeed}
+          environmentId={environmentId}
+          scope={scope}
+          specialists={specialists}
+          snapshot={snapshot}
+          original={screen.original}
+          reviewing={screen.reviewing}
+          busy={busy}
+          onReview={(reviewing) => setScreen({ ...screen, reviewing })}
+          onBack={() => {
+            setDraftSeed(undefined);
+            return setScreen(
+              screen.original ? { kind: "show", id: screen.original.id } : { kind: "index" },
+            );
+          }}
+          onSave={(brief) =>
+            save({
+              ...scope,
+              id: screen.id,
+              expectedVersion: screen.original?.version ?? 0,
+              action: "assign",
+              brief,
+            })
+          }
+        />
+      ) : screen.kind === "release" || screen.kind === "archive" ? (
+        <>
+          <DialogPanel>
+            <h3 dir="auto" className="font-medium wrap-anywhere">
+              {screen.original.brief.goal}
+            </h3>
+            <p className="text-sm text-muted-foreground">
+              {screen.kind === "release"
+                ? gt`You take over from the lead. The brief leaves its next work context. Tasks keep running and earlier messages stay in the chat.`
+                : gt`This direction leaves the active list. Tasks and chats stay in Up. Nothing will be stopped or marked done.`}
+            </p>
+            {screen.original.brief.team && screen.original.assigned ? (
+              <p className="text-sm">{gt`No further assignments will start for this version. Stop running tasks separately in Tasks.`}</p>
+            ) : null}
+          </DialogPanel>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => setScreen({ kind: "show", id: screen.original.id })}
+            >{gt`Cancel`}</Button>
+            <Button
+              disabled={busy}
+              onClick={() =>
+                void save({
+                  ...scope,
+                  id: screen.original.id,
+                  expectedVersion: screen.original.version,
+                  action: screen.kind,
+                })
+              }
+            >
+              {title}
+            </Button>
+          </DialogFooter>
+        </>
+      ) : current && review ? (
+        <>
+          <DialogPanel>
+            <div>
+              <span className="text-xs text-muted-foreground">
+                {current.proposed
+                  ? gt`Lead’s proposal`
+                  : current.assigned
+                    ? gt`With your lead`
+                    : gt`With you`}
+              </span>
+              <h3 className="text-base font-medium wrap-anywhere" dir="auto">
+                {current.brief.goal}
+              </h3>
+            </div>
+            {progress ? (
+              <RepeatChanged
+                key={progress.run.id + "-refresh"}
+                original={current}
+                review={review}
+                work={progress}
+                scope={scope}
+                specialists={specialists}
+                environmentId={environmentId}
+                reload={() => setRefresh((n) => n + 1)}
+                onClose={onClose}
+              />
+            ) : null}
+            {progress ? (
+              <DirectionProgress
+                reloadDirection={() => setRefresh((n) => n + 1)}
+                key={progress.run.id}
+                review={progress}
+                specialists={specialists}
+                environmentId={environmentId}
+                scope={scope}
+                onClose={onClose}
+                onOpenChat={() => {
+                  onClose();
+                  openChat();
+                }}
+              />
+            ) : null}
+            {canLaunch &&
+            (current.assigned || current.proposed) &&
+            current.brief.team &&
+            !current.run ? (
+              <div className="space-y-1">
+                <Button
+                  disabled={
+                    (!!current.proposed && !!current.brief.preparation?.conflicts.length) ||
+                    !!review.changed ||
+                    !prepareTeam(current.brief.team, specialists)
+                  }
+                  onClick={() => setScreen({ kind: "launch", original: current })}
+                >{gt`Review team launch`}</Button>
+                {review.changed ? (
+                  <p className="text-xs text-muted-foreground">{gt`Linked tasks changed. Edit this direction and review the current work before starting.`}</p>
+                ) : null}
+              </div>
+            ) : null}
+            <BriefDetails direction={current.brief} />
+            {!progress ? <TeamDetails team={current.brief.team} specialists={specialists} /> : null}
+            <ScopeReview
+              snapshot={snapshot}
+              environmentId={environmentId}
+              canWrite={current.assigned && canWrite}
+              onClose={onClose}
+              preview={false}
+              review={review}
+            />
+          </DialogPanel>
+          {canWrite ? (
+            <DialogFooter className="flex-wrap">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  setScreen({ kind: current.assigned ? "release" : "archive", original: current })
+                }
+              >
+                {current.assigned ? gt`Take back` : gt`Archive direction`}
+              </Button>
+              <Button
+                size="sm"
+                variant={current.assigned ? "outline" : "default"}
+                onClick={() => edit(current)}
+              >
+                {current.proposed
+                  ? gt`Edit proposal`
+                  : current.assigned
+                    ? gt`Edit direction`
+                    : gt`Hand over`}
+              </Button>
+              {current.assigned && !progress ? (
+                <Button size="sm" onClick={() => discuss(current)}>{gt`Discuss with lead`}</Button>
+              ) : null}
+            </DialogFooter>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <DialogPanel>
+            {canWrite && (
+              <CompanyInbox
+                environmentId={environmentId}
+                projectId={scope.projectId}
+                onDraft={(draft) => {
+                  setDraftSeed(draft);
+                  edit(null);
+                }}
+              />
+            )}
+            <DayOverview
+              environmentId={environmentId}
+              sessionId={sessionId}
+              scope={scope}
+              snapshot={snapshot}
+              onClose={onClose}
+              onPick={(item) => setScreen({ kind: "show", id: item.id })}
+            />
+          </DialogPanel>
+          <DialogFooter>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={gt`Refresh`}
+              onClick={() => setRefresh((n) => n + 1)}
+            >
+              <RefreshCwIcon />
+            </Button>
+            {canWrite ? (
+              <Button onClick={() => edit(null)}>
+                <PlusIcon />
+                {gt`New direction`}
+              </Button>
+            ) : null}
+          </DialogFooter>
+        </>
+      )}
+    </>
+  );
+  if (page) {
+    const leave = () => {
+      if (busy) return;
+      if (screen.kind === "show" && !initialId) setScreen({ kind: "index" });
+      else onClose();
+    };
+    return (
+      <WorkspaceViewLayout
+        title={title}
+        inset={false}
+        navigateOnEscape={false}
+        leadingAction={{
+          icon: <ArrowLeftIcon className="size-4" />,
+          ariaLabel: gt`Back`,
+          onClick: leave,
+          disabled: busy,
+        }}
+        onNavigateBack={leave}
+        toolbar={
+          <div className="no-drag flex flex-1 items-center justify-end gap-1 text-[13px] text-muted-foreground">
+            <span className="truncate">{bot.agent.name}</span>
+          </div>
+        }
+      >
+        <div className="mx-auto flex h-full min-h-0 w-full max-w-3xl flex-1 flex-col pt-2 [&_[data-slot=dialog-footer]]:rounded-none [&_[data-slot=dialog-footer]]:bg-transparent [&_[data-slot=dialog-footer]]:border-border/60">
+          {contents}
+        </div>
+      </WorkspaceViewLayout>
+    );
+  }
   return (
     <Dialog
       open
@@ -332,251 +610,7 @@ function DirectionsForSession({
             ) : null}
           </DialogDescription>
         </DialogHeader>
-        {stale ? (
-          <DialogPanel>
-            <p
-              role="alert"
-              className="text-sm"
-            >{gt`The selection changed. Reopen this menu to review it.`}</p>
-          </DialogPanel>
-        ) : !snapshot || (error && mutable && screen.kind !== "launch") ? (
-          <DialogPanel>
-            {error ? (
-              <div role="alert" className="space-y-3">
-                <p className="text-sm">{gt`Could not load directions.`}</p>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setError(false);
-                    setRefresh((n) => n + 1);
-                  }}
-                >{gt`Retry`}</Button>
-              </div>
-            ) : (
-              <span className="text-sm text-muted-foreground" role="status">{gt`Loading…`}</span>
-            )}
-          </DialogPanel>
-        ) : screen.kind === "launch" ? (
-          <DirectionLaunch
-            scope={scope}
-            environmentId={environmentId}
-            original={screen.original}
-            current={current}
-            snapshot={snapshot}
-            specialists={specialists}
-            canLaunch={canLaunch && !error}
-            busy={busy}
-            onLaunch={launch}
-            onBack={() => setScreen({ kind: "show", id: screen.original.id })}
-          />
-        ) : screen.kind === "edit" ? (
-          <DirectionForm
-            seed={draftSeed}
-            environmentId={environmentId}
-            scope={scope}
-            specialists={specialists}
-            snapshot={snapshot}
-            original={screen.original}
-            reviewing={screen.reviewing}
-            busy={busy}
-            onReview={(reviewing) => setScreen({ ...screen, reviewing })}
-            onBack={() => {
-              setDraftSeed(undefined);
-              return setScreen(
-                screen.original ? { kind: "show", id: screen.original.id } : { kind: "index" },
-              );
-            }}
-            onSave={(brief) =>
-              save({
-                ...scope,
-                id: screen.id,
-                expectedVersion: screen.original?.version ?? 0,
-                action: "assign",
-                brief,
-              })
-            }
-          />
-        ) : screen.kind === "release" || screen.kind === "archive" ? (
-          <>
-            <DialogPanel>
-              <h3 dir="auto" className="font-medium wrap-anywhere">
-                {screen.original.brief.goal}
-              </h3>
-              <p className="text-sm text-muted-foreground">
-                {screen.kind === "release"
-                  ? gt`You take over from the lead. The brief leaves its next work context. Tasks keep running and earlier messages stay in the chat.`
-                  : gt`This direction leaves the active list. Tasks and chats stay in Up. Nothing will be stopped or marked done.`}
-              </p>
-              {screen.original.brief.team && screen.original.assigned ? (
-                <p className="text-sm">{gt`No further assignments will start for this version. Stop running tasks separately in Tasks.`}</p>
-              ) : null}
-            </DialogPanel>
-            <DialogFooter>
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => setScreen({ kind: "show", id: screen.original.id })}
-              >{gt`Cancel`}</Button>
-              <Button
-                disabled={busy}
-                onClick={() =>
-                  void save({
-                    ...scope,
-                    id: screen.original.id,
-                    expectedVersion: screen.original.version,
-                    action: screen.kind,
-                  })
-                }
-              >
-                {title}
-              </Button>
-            </DialogFooter>
-          </>
-        ) : current && review ? (
-          <>
-            <DialogPanel>
-              <div>
-                <span className="text-xs text-muted-foreground">
-                  {current.proposed
-                    ? gt`Lead’s proposal`
-                    : current.assigned
-                      ? gt`With your lead`
-                      : gt`With you`}
-                </span>
-                <h3 className="text-base font-medium wrap-anywhere" dir="auto">
-                  {current.brief.goal}
-                </h3>
-              </div>
-              {progress ? (
-                <RepeatChanged
-                  key={progress.run.id + "-refresh"}
-                  original={current}
-                  review={review}
-                  work={progress}
-                  scope={scope}
-                  specialists={specialists}
-                  environmentId={environmentId}
-                  reload={() => setRefresh((n) => n + 1)}
-                  onClose={onClose}
-                />
-              ) : null}
-              {progress ? (
-                <DirectionProgress
-                  reloadDirection={() => setRefresh((n) => n + 1)}
-                  key={progress.run.id}
-                  review={progress}
-                  specialists={specialists}
-                  environmentId={environmentId}
-                  scope={scope}
-                  onClose={onClose}
-                  onOpenChat={() => {
-                    onClose();
-                    openChat();
-                  }}
-                />
-              ) : null}
-              {canLaunch &&
-              (current.assigned || current.proposed) &&
-              current.brief.team &&
-              !current.run ? (
-                <div className="space-y-1">
-                  <Button
-                    disabled={
-                      (!!current.proposed && !!current.brief.preparation?.conflicts.length) ||
-                      !!review.changed ||
-                      !prepareTeam(current.brief.team, specialists)
-                    }
-                    onClick={() => setScreen({ kind: "launch", original: current })}
-                  >{gt`Review team launch`}</Button>
-                  {review.changed ? (
-                    <p className="text-xs text-muted-foreground">{gt`Linked tasks changed. Edit this direction and review the current work before starting.`}</p>
-                  ) : null}
-                </div>
-              ) : null}
-              <BriefDetails direction={current.brief} />
-              {!progress ? (
-                <TeamDetails team={current.brief.team} specialists={specialists} />
-              ) : null}
-              <ScopeReview
-                snapshot={snapshot}
-                environmentId={environmentId}
-                canWrite={current.assigned && canWrite}
-                onClose={onClose}
-                preview={false}
-                review={review}
-              />
-            </DialogPanel>
-            {canWrite ? (
-              <DialogFooter className="flex-wrap">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    setScreen({ kind: current.assigned ? "release" : "archive", original: current })
-                  }
-                >
-                  {current.assigned ? gt`Take back` : gt`Archive direction`}
-                </Button>
-                <Button
-                  size="sm"
-                  variant={current.assigned ? "outline" : "default"}
-                  onClick={() => edit(current)}
-                >
-                  {current.proposed
-                    ? gt`Edit proposal`
-                    : current.assigned
-                      ? gt`Edit direction`
-                      : gt`Hand over`}
-                </Button>
-                {current.assigned && !progress ? (
-                  <Button
-                    size="sm"
-                    onClick={() => discuss(current)}
-                  >{gt`Discuss with lead`}</Button>
-                ) : null}
-              </DialogFooter>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <DialogPanel>
-              {canWrite && (
-                <CompanyInbox
-                  environmentId={environmentId}
-                  projectId={scope.projectId}
-                  onDraft={(draft) => {
-                    setDraftSeed(draft);
-                    edit(null);
-                  }}
-                />
-              )}
-              <DayOverview
-                environmentId={environmentId}
-                sessionId={sessionId}
-                scope={scope}
-                snapshot={snapshot}
-                onClose={onClose}
-                onPick={(item) => setScreen({ kind: "show", id: item.id })}
-              />
-            </DialogPanel>
-            <DialogFooter>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={gt`Refresh`}
-                onClick={() => setRefresh((n) => n + 1)}
-              >
-                <RefreshCwIcon />
-              </Button>
-              {canWrite ? (
-                <Button onClick={() => edit(null)}>
-                  <PlusIcon />
-                  {gt`New direction`}
-                </Button>
-              ) : null}
-            </DialogFooter>
-          </>
-        )}
+        {contents}
       </DialogPopup>
     </Dialog>
   );

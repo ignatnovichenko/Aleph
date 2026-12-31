@@ -71,6 +71,7 @@ function describe(record: WorkspaceCase) {
     step: stage.name,
     role: stage.role,
     instruction: stage.instruction,
+    ...(stage.inputs ? { materialsForThisCase: stage.inputs } : {}),
     mandatoryChecks: stage.checks,
     stopWhen: stage.stopWhen,
     guidance: { skills: stage.skills, tools: stage.tools, example: stage.example },

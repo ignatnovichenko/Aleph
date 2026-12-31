@@ -17,7 +17,9 @@ import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { AssistantMessageMarkdown } from "./AssistantMessageMarkdown";
-import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { beginCapture } from "../../lib/alephCapture";
+import { GitForkIcon, LayoutGridIcon, ReplyIcon, LayersIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -305,6 +307,14 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
+      {ctx.threadRef &&
+        !copyStreaming &&
+        !message.streaming &&
+        message.text?.trim() &&
+        (!projectedItem ||
+          (projectedItem.visibility === "local" && projectedItem.item.status === "completed")) && (
+          <SaveWorkspaceButton message={message} />
+        )}
       {!copyStreaming && message.text?.trim() && (
         <ReadAloudButton
           id={`${ctx.routeThreadKey}:${message.id}`}
@@ -322,6 +332,37 @@ function AssistantMessageMeta({
         </SharedTooltipTrigger>
       )}
     </div>
+  );
+}
+
+function SaveWorkspaceButton({ message }: { message: ChatMessage }) {
+  const { threadRef } = use(TimelineRowCtx);
+  const gt = useGT();
+  const navigate = useNavigate();
+  if (!threadRef) return null;
+  const save = () => {
+    const capture = beginCapture(threadRef, message.id, message.text);
+    if (capture)
+      void navigate({
+        to: "/work",
+        search: { environment: threadRef.environmentId, view: "workspaces", capture },
+      } as never);
+  };
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          onClick={save}
+          aria-label={gt`Save as workspace`}
+        />
+      }
+      label={gt`Save as workspace`}
+    >
+      <LayersIcon className="size-3.5" />
+    </SharedTooltipTrigger>
   );
 }
 

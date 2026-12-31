@@ -147,7 +147,7 @@ export default function WorkBoard(props: Props) {
     }
   };
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="@container flex min-h-0 flex-1 flex-col">
       {failed && (
         <p
           role="alert"
@@ -163,7 +163,7 @@ export default function WorkBoard(props: Props) {
           }}
         />
       ) : null}
-      <div className="flex min-h-0 flex-1 gap-2.5 overflow-x-auto px-4 pb-4">
+      <div className="flex min-h-0 flex-1 gap-2 overflow-x-auto px-3 pb-4 @4xl:gap-2.5 @4xl:px-4">
         {(Object.keys(lanes) as Lane[]).map((lane) => {
           const col = rows.filter((r) => r.lane === lane),
             setting = lanes[lane];
@@ -182,13 +182,15 @@ export default function WorkBoard(props: Props) {
                 setDrag(null);
               }}
               className={
-                "flex min-w-[178px] flex-1 flex-col overflow-hidden rounded-xl border border-transparent " +
+                "flex min-w-[143px] @4xl:min-w-[158px] flex-1 flex-col overflow-hidden rounded-xl border border-transparent " +
                 (canDrop ? "border-primary/20 bg-primary/5" : "bg-foreground/[0.03]")
               }
             >
-              <header className="flex h-11 shrink-0 items-center gap-2 px-3 text-[13px] font-medium">
-                <span className={"size-2 rounded-full " + setting.dot} />
-                {setting.title}
+              <header className="flex h-11 shrink-0 items-center gap-1.5 px-2.5 text-[13px] font-medium @4xl:gap-2 @4xl:px-3">
+                <span className={"size-2 shrink-0 rounded-full " + setting.dot} />
+                <span className="truncate" title={setting.title}>
+                  {setting.title}
+                </span>
                 <span className="text-xs tabular-nums text-muted-foreground">{col.length}</span>
                 {lane === "waiting" && access.canMutateTasks && !picker && !props.assignTo && (
                   <Button
@@ -222,7 +224,7 @@ export default function WorkBoard(props: Props) {
                       className="group relative overflow-hidden rounded-[10px] border border-foreground/[0.07] bg-background shadow-xs transition-shadow hover:shadow-sm"
                     >
                       <button
-                        className="block w-full space-y-2.5 px-3 py-3 text-start outline-offset-[-3px]"
+                        className="block w-full space-y-2 px-2 py-2.5 @4xl:space-y-2.5 @4xl:p-3 text-start outline-offset-[-3px]"
                         onClick={() => open(row)}
                       >
                         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">

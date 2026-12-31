@@ -1,5 +1,7 @@
 import { useMemo, useState, useEffect, lazy, Suspense } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import type { ChatCapture } from "../../../../apps/web/src/lib/alephCapture.ts";
+import { CaptureFromChat } from "../workspaces/CaptureFromChat.tsx";
 import { useGT } from "gt-react";
 import { ArrowLeftIcon, SearchIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -10,11 +12,9 @@ import {
   type LeadDirection,
 } from "@t3tools/tasks-contracts/v1";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
-import {
-  Dialog,
-  DialogTitle,
-  DialogPopup,
-} from "../../../../apps/web/src/components/ui/dialog.tsx";
+import { WorkspaceViewLayout } from "../ui/WorkspaceViewLayout.tsx";
+import { Choice } from "../workspaces/Fields.tsx";
+import { useSidebarProjectScope } from "../../../../apps/web/src/sidebarProjects/sidebarProjectScope.ts";
 import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/extensionApi.ts";
 import { useEnvironmentSessionId } from "../../../../apps/web/src/state/session.ts";
 import { readTasksWebClient, useTasksWebAccess } from "../environmentApi.ts";
@@ -29,6 +29,7 @@ import WorkBoard from "./WorkBoard.tsx";
 import ProcessDirectory from "./ProcessDirectory.tsx";
 import { useWorkTabs, type WorkTab } from "./WorkTabs.tsx";
 
+const Store = lazy(() => import("../marketplace/Store.tsx"));
 const Direction = lazy(() =>
   import("./LeadDirections.tsx").then((m) => ({ default: m.LeadDirections })),
 );
@@ -39,11 +40,12 @@ type Props = {
   environmentId: EnvironmentId;
   bots: readonly Bot[];
   initial: WorkTab;
+  changeTab: (tab: WorkTab) => void;
   close: () => void;
   chat: (b: Bot) => void;
   settings: (b: Bot) => void;
   create: () => void;
-  setup: () => void;
+  capture: ChatCapture | null;
 };
 type Project = ReturnType<typeof taskProjectsOf>[number];
 
@@ -54,11 +56,19 @@ export default function WorkCenter(props: Props) {
   const projects = taskProjectsOf(useSidebarProjectSnapshots(false)).filter(
     (p) => p.environmentId === environmentId,
   );
-  const [selected, select] = useState<ProjectId | undefined>(
-    () => bots.find((b) => b.lead?.selected)?.projectId ?? bots[0]?.projectId,
-  );
-  const [tab, setTab] = useState<WorkTab>(props.initial);
-  const project = projects.find((p) => p.id === selected) ?? projects[0];
+  const projectScope = useSidebarProjectScope();
+  const active = projectScope?.find((s) => s.environmentId === environmentId)?.projectId;
+  const [override, setOverride] = useState<{ active: ProjectId | undefined; id: ProjectId }>();
+  const select = (id: ProjectId) => setOverride({ active, id });
+  const selected =
+    props.capture?.projectId ??
+    (override && active === override.active ? override.id : active) ??
+    bots.find((b) => b.lead?.selected)?.projectId ??
+    bots[0]?.projectId;
+  const tab = props.initial;
+  const [nextAgent, setNextAgent] = useState<string>();
+  const project =
+    projects.find((p) => p.id === selected) ?? (props.capture ? undefined : projects[0]);
   const access = useTasksWebAccess(environmentId);
   const lead =
     project &&
@@ -71,25 +81,18 @@ export default function WorkCenter(props: Props) {
     );
   if (!project || !access.canReadAgents || !access.canReadTasks)
     return (
-      <Dialog
-        open
-        onOpenChange={(v) => {
-          if (!v) close();
-        }}
-      >
-        <DialogPopup className="p-6">
-          <DialogTitle>{gt`Work center`}</DialogTitle>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {!project
-              ? gt`Add a project to see its agents and tasks.`
-              : gt`You need access to tasks and agents on this computer.`}
-          </p>
-        </DialogPopup>
-      </Dialog>
+      <WorkspaceViewLayout title={gt`Work center`} onNavigateBack={close}>
+        <p className="pt-6 text-sm text-muted-foreground">
+          {!project
+            ? gt`Add a project to see its agents and tasks.`
+            : gt`You need access to tasks and agents on this computer.`}
+        </p>
+      </WorkspaceViewLayout>
     );
   return (
     <ForProject
       key={JSON.stringify([
+        tab,
         session,
         environmentId,
         project.id,
@@ -103,7 +106,8 @@ export default function WorkCenter(props: Props) {
       lead={lead}
       select={select}
       tab={tab}
-      setTab={setTab}
+      assignment={nextAgent}
+      setAssignment={setNextAgent}
     />
   );
 }
@@ -113,21 +117,24 @@ function ForProject({
   select,
   lead,
   tab,
-  setTab,
+  changeTab,
+  assignment,
+  setAssignment,
   environmentId,
   bots,
   close,
   chat,
   settings,
   create,
-  setup,
+  capture,
 }: Props & {
   project: Project;
   projects: readonly Project[];
   select: (id: ProjectId) => void;
   lead: Bot | undefined;
   tab: WorkTab;
-  setTab: (t: WorkTab) => void;
+  assignment: string | undefined;
+  setAssignment: (agent?: string) => void;
 }) {
   const gt = useGT(),
     tabs = useWorkTabs(),
@@ -142,9 +149,10 @@ function ForProject({
   const [query, search] = useState("");
   const [cycle, reload] = useState(0);
   const [view, setView] = useState<View | null>(null);
+  const [capturing, setCapturing] = useState(!!capture);
   const [team, setTeam] = useState<string | null>(null);
   const [auth, setAuth] = useState<LeadDirection | null>(null);
-  const [assignment, setAssignment] = useState<string>();
+
   const tasks = useOpenTask();
   const urgent = useUrgentRequests(environmentId, project.id, bots);
   const access = useTasksWebAccess(environmentId);
@@ -157,7 +165,7 @@ function ForProject({
     BOTS_RPC_METHODS.teamPermits,
   );
   const canGrant = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.grantTeam);
-  const hidden = !!view || team !== null || !!auth;
+  const hidden = capturing || !!view || team !== null || !!auth;
   const refresh = () => reload((i) => i + 1);
   useEffect(() => {
     if (hidden) return;
@@ -265,7 +273,6 @@ function ForProject({
       setTeam(t.id);
       return;
     }
-    close();
     if (t.kind === "bot")
       void navigate({
         to: "/$environmentId/$threadId",
@@ -273,17 +280,24 @@ function ForProject({
       });
     else tasks.open(environmentId, t.task.id);
   };
-  const selectTab = (key: WorkTab) => {
-    search("");
-    setAuth(null);
-    setAssignment(undefined);
-    setTab(key);
-  };
   const showTeam = (id?: string) => setTeam(id ?? "");
+  if (capture && capturing)
+    return (
+      <CaptureFromChat
+        capture={capture}
+        bots={bots}
+        back={close}
+        open={(draft) => {
+          setCapturing(false);
+          setView({ kind: "edit", original: null, draft });
+        }}
+      />
+    );
   if (view)
     return (
       <Suspense fallback={null}>
         <Workspace
+          page
           project={project}
           projects={[project]}
           choose={() => {}}
@@ -296,6 +310,7 @@ function ForProject({
     return (
       <Suspense fallback={null}>
         <Direction
+          page
           environmentId={environmentId}
           bot={lead}
           initialId={team || undefined}
@@ -306,40 +321,27 @@ function ForProject({
     );
   const chosen = tabs.find((t) => t.key === tab);
   return (
-    <Dialog
-      open
-      onOpenChange={(v) => {
-        if (!v) close();
-      }}
-    >
-      <DialogPopup
-        bottomStickOnMobile={false}
-        showCloseButton={false}
-        className="flex h-[min(90dvh,950px)] w-[min(96vw,1450px)] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl bg-background"
-      >
-        <div className="flex h-[56px] shrink-0 items-center gap-2 border-b px-4">
-          <DialogTitle className="min-w-0 flex-1 truncate text-base font-semibold">
-            {auth ? gt`Team permissions` : chosen?.title}
-          </DialogTitle>
-          {!auth && (
-            <select
-              aria-label={gt`Project`}
-              className="max-w-[35%] truncate rounded-md bg-muted/50 px-2 py-1.5 text-xs"
-              value={project.id}
-              onChange={(e) => {
-                const p = projects.find((p) => p.id === e.target.value);
-                if (p) select(p.id);
-              }}
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          )}
-          {!auth && (
-            <div className="flex w-[min(26vw,245px)] items-center gap-1.5 rounded-md bg-muted/60 px-2 py-1.5">
+    <WorkspaceViewLayout
+      inset={false}
+      title={auth ? gt`Team permissions` : (chosen?.title ?? gt`Work center`)}
+      onNavigateBack={auth ? () => setAuth(null) : close}
+      navigateOnEscape={false}
+      toolbar={
+        !auth && (
+          <div className="no-drag flex min-w-0 flex-1 items-center justify-end gap-1">
+            {projects.length > 1 && (
+              <Choice
+                label={gt`Project`}
+                value={project.id}
+                quiet
+                onChange={(id) => {
+                  const found = projects.find((p) => p.id === id);
+                  if (found) select(found.id);
+                }}
+                options={projects.map((p) => ({ id: p.id, name: p.name }))}
+              />
+            )}
+            <label className="flex min-w-0 w-36 items-center gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1.5 focus-within:ring-1 focus-within:ring-ring/40">
               <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
               <input
                 type="search"
@@ -349,123 +351,111 @@ function ForProject({
                 placeholder={gt`Search`}
                 className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
               />
-            </div>
-          )}
-          {!auth && (
+            </label>
             <Button size="icon-sm" variant="ghost" aria-label={gt`Refresh`} onClick={refresh}>
               <RefreshCwIcon />
             </Button>
-          )}
-          <Button size="icon-sm" variant="ghost" aria-label={gt`Close`} onClick={close}>
-            <XIcon />
-          </Button>
-        </div>
-        {auth && scope ? (
-          <div className="overflow-y-auto p-5">
-            <Button size="sm" variant="ghost" onClick={() => setAuth(null)}>
-              <ArrowLeftIcon />
-              {gt`Teams`}
+            <Button size="icon-sm" variant="ghost" aria-label={gt`Close`} onClick={close}>
+              <XIcon />
             </Button>
-            <PermitEditor
-              scope={scope}
-              environmentId={environmentId}
-              bots={bots}
-              direction={auth}
-              reload={refresh}
-              onClose={() => setAuth(null)}
-              onOpen={showTeam}
-            />
           </div>
-        ) : (
-          <>
-            <nav
-              className="flex shrink-0 gap-1 overflow-x-auto px-4 py-3"
-              aria-label={gt`Work center`}
+        )
+      }
+    >
+      {auth && scope ? (
+        <div className="overflow-y-auto p-5">
+          <Button size="sm" variant="ghost" onClick={() => setAuth(null)}>
+            <ArrowLeftIcon />
+            {gt`Teams`}
+          </Button>
+          <PermitEditor
+            scope={scope}
+            environmentId={environmentId}
+            bots={bots}
+            direction={auth}
+            reload={refresh}
+            onClose={() => setAuth(null)}
+            onOpen={showTeam}
+          />
+        </div>
+      ) : (
+        <>
+          {(error || !!data?.issues.length) && (
+            <div
+              className="mx-4 mb-2 flex items-center justify-between gap-2 rounded-lg bg-muted px-3 py-1 text-[13px]"
+              role="alert"
             >
-              <Button variant="ghost" size="sm" onClick={() => (lead ? chat(lead) : setup())}>
-                {lead ? gt`Lead agent` : gt`Set up a lead agent`}
-              </Button>
-              {tabs.map(({ key, Icon, title }) => (
-                <button
-                  key={key}
-                  aria-pressed={tab === key}
-                  className={
-                    "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium " +
-                    (tab === key
-                      ? "bg-muted text-foreground"
-                      : "text-muted-foreground hover:bg-muted/60")
-                  }
-                  onClick={() => selectTab(key)}
-                >
-                  <Icon className="size-4 stroke-[1.65]" />
-                  {title}
-                  {key === "inbox" && inbox.length > 0 && (
-                    <span className="rounded-full bg-primary px-1.5 text-xs text-primary-foreground">
-                      {inbox.length}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </nav>
-            {(error || !!data?.issues.length) && (
-              <div
-                className="mx-4 mb-2 flex items-center justify-between gap-2 rounded-lg bg-muted px-3 py-1 text-[13px]"
-                role="alert"
-              >
-                <p>{gt`Some project data is unavailable. Refresh before making a decision.`}</p>
-                <Button variant="ghost" size="sm" onClick={refresh}>{gt`Retry`}</Button>
-              </div>
-            )}
-            {tab === "inbox" ? (
-              <RequestInbox
-                environmentId={environmentId}
-                projectId={project.id}
+              <p>{gt`Some project data is unavailable. Refresh before making a decision.`}</p>
+              <Button variant="ghost" size="sm" onClick={refresh}>{gt`Retry`}</Button>
+            </div>
+          )}
+          {tab === "inbox" ? (
+            <RequestInbox
+              environmentId={environmentId}
+              projectId={project.id}
+              search={query}
+              items={inbox.filter((r) => matches(r, query))}
+              open={open}
+            />
+          ) : !data ? (
+            <div className="p-6 text-sm text-muted-foreground">{!error && gt`Loading…`}</div>
+          ) : tab === "store" ? (
+            <Suspense fallback={null}>
+              <Store
                 search={query}
-                items={inbox.filter((r) => matches(r, query))}
-                open={open}
-                close={close}
-              />
-            ) : !data ? (
-              <div className="p-6 text-sm text-muted-foreground">{!error && gt`Loading…`}</div>
-            ) : tab === "board" ? (
-              <WorkBoard
-                environmentId={environmentId}
-                projectId={project.id}
-                rows={rows.filter((r) => matches(r, query))}
-                bots={bots}
-                search={query}
-                refresh={refresh}
-                open={open}
-                assignTo={assignment}
-                onAssigned={() => setAssignment(undefined)}
-              />
-            ) : (
-              <ProcessDirectory
-                page={tab}
-                search={query}
-                data={data}
-                rows={rows}
-                bots={bots}
-                scope={scope}
-                environmentId={environmentId}
-                permissions={canGrant && permissions && access.canMutateTasks}
-                workspace={setView}
-                team={showTeam}
-                grant={setAuth}
-                chat={chat}
-                open={open}
-                settings={settings}
-                create={create}
-                refresh={refresh}
-                assign={(b) => {
-                  selectTab("board");
-                  setAssignment(b.agent.id);
+                context={{
+                  environmentId,
+                  projectId: project.id,
+                  projectName: project.name,
+                  scope,
+                  bots,
+                  teams: data.teams,
+                  index: data.workspace,
+                  open: setView,
+                  chat,
+                  team: showTeam,
                 }}
               />
-            )}
-          </>
-        )}
-      </DialogPopup>
-    </Dialog>
+            </Suspense>
+          ) : tab === "board" ? (
+            <WorkBoard
+              environmentId={environmentId}
+              projectId={project.id}
+              rows={rows.filter((r) => matches(r, query))}
+              bots={bots}
+              search={query}
+              refresh={refresh}
+              open={open}
+              assignTo={assignment}
+              onAssigned={() => setAssignment(undefined)}
+            />
+          ) : (
+            <ProcessDirectory
+              page={tab}
+              projectId={project.id}
+              search={query}
+              data={data}
+              rows={rows}
+              bots={bots}
+              scope={scope}
+              environmentId={environmentId}
+              permissions={canGrant && permissions && access.canMutateTasks}
+              workspace={setView}
+              team={showTeam}
+              grant={setAuth}
+              chat={chat}
+              open={open}
+              settings={settings}
+              create={create}
+              refresh={refresh}
+              assign={(b) => {
+                setAssignment(b.agent.id);
+                changeTab("board");
+              }}
+            />
+          )}
+        </>
+      )}
+    </WorkspaceViewLayout>
   );
 }

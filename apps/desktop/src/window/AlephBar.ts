@@ -3,12 +3,13 @@ import { BrowserWindow, globalShortcut, screen } from "electron";
 import { dirname, join } from "node:path";
 import type { AlephBarCommand, AlephBarSetup } from "@t3tools/contracts/ipc";
 import {
+  ALEPH_LOCAL_WINDOWS,
   ALEPH_BAR_SETUP,
   ALEPH_BAR_EVENT,
   ALEPH_BAR_FINISHED,
   ALEPH_BAR_PRIVATE,
 } from "../ipc/channels.ts";
-import { hyprlandFocus, isHyprland, primarySelection } from "./HyprlandTarget.ts";
+import { hyprlandFocus, isHyprland, primarySelection, desktopTargets } from "./HyprlandTarget.ts";
 import { setQuickLauncher } from "./QuickLauncher.ts";
 import { makeGuideOutline } from "./GuideOutline.ts";
 import { activeWindow, type ActiveWindow } from "../snapShot/ActiveWindow.ts";
@@ -255,6 +256,10 @@ export function bindAlephBar(
     bar.show();
     bar.focus();
   };
+  owner.ipc.handle(ALEPH_LOCAL_WINDOWS, (event, includeTitles: unknown) => {
+    if (event.senderFrame !== owner.mainFrame) throw new Error("Untrusted window");
+    return desktopTargets(includeTitles === true);
+  });
   owner.ipc.handle(ALEPH_BAR_SETUP, (event, value: unknown) => {
     if (event.senderFrame !== owner.mainFrame) return false;
     disable();
