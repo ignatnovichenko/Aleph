@@ -49,6 +49,10 @@ import {
 } from "../../../../apps/server/src/extensionApi.ts";
 import { retryOperational } from "../retryOperational.ts";
 import { makeCorrectRun, type CorrectRun } from "./TaskRunCorrections.ts";
+import { ServerConfig } from "../../../../apps/server/src/config.ts";
+import { makeDutyRuntime } from "./DutyRuntime.ts";
+import { TaskError as DutyError } from "@t3tools/tasks-contracts/v1";
+import { dutyBrief } from "./Duty.ts";
 import { addressedAgent, addressedTask, makeTaskPreparations } from "./TaskPreparations.ts";
 import {
   currentQuestion,
@@ -608,6 +612,23 @@ const make = Effect.gen(function* () {
     addressedTask(input.task.id)
       ? preparations.offer({ kind: "change", input })
       : Queue.offer(jobs, { type: "task", input }).pipe(Effect.asVoid);
+  const host = Option.getOrNull(yield* Effect.serviceOption(ServerConfig));
+  const duties = makeDutyRuntime(
+    sql,
+    repository,
+    {
+      scheduleTaskChanged,
+      stopRun: (input) =>
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the public Up stopRun API returns unknown, narrow it at this boundary.
+        stopRun(input).pipe(
+          Effect.mapError(
+            (cause) => new DutyError({ message: "Unable to interrupt this assignment.", cause }),
+          ),
+        ),
+    },
+    crypto.uuidV4(),
+    host?.settingsPath,
+  );
   const consumeResult = makeTaskAgentResultConsumer({
     repository,
     scheduleTaskChanged,
@@ -1859,6 +1880,7 @@ const make = Effect.gen(function* () {
         ),
       { discard: true, concurrency: 1 },
     );
+    yield* duties.tick;
   });
 
   /**
@@ -2002,11 +2024,19 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    const duty = yield* duties.admit(task, agent);
+    if (duty === "wait") return;
     const timestamp = yield* now;
     const settings = yield* runPromptSettings(task);
     const threadId = ThreadId.make(
       yield* randomId(
-        workspace ? "task-agent-workspace" : coordinated ? "task-agent-team" : "task-agent",
+        duty
+          ? `task-agent-${workspace ? "workspace" : "team"}-${duty.lease ? "desk" : "duty"}`
+          : workspace
+            ? "task-agent-workspace"
+            : coordinated
+              ? "task-agent-team"
+              : "task-agent",
       ),
     );
     const runId = TaskAgentRunId.make(yield* randomId("task-agent-run"));
@@ -2111,6 +2141,8 @@ const make = Effect.gen(function* () {
         worktreePath: null,
         sidebarHidden: true,
       });
+      if (duty && !(yield* duties.bind(duty, run, agent.name)))
+        return yield* stopActiveRun(run, "stop-requested");
       const delivery = workspace
         ? yield* workspaceFiles.deliver(sql, startedTask, agent, threadId)
         : null;
@@ -2142,7 +2174,10 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(yield* randomId("task-agent-turn-start")),
         threadId,
         messageId: taskAgentRunMessageId(run.id),
-        text: delivery ? workspacePrompt(body, delivery.skill) : body,
+        text: [
+          delivery ? workspacePrompt(body, delivery.skill) : body,
+          ...(duty ? [dutyBrief(duty)] : []),
+        ].join("\n\n"),
         attachments: delivery?.attachments ?? [],
         modelSelection,
         mode: "auto",
@@ -2188,7 +2223,7 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-  });
+  }, Effect.scoped);
 
   const startMatchingAgents = Effect.fn("TaskAgentService.startMatchingAgents")(function* (
     agents: ReadonlyArray<TaskAgent>,

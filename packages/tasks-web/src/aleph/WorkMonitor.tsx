@@ -47,22 +47,27 @@ function Activity({ row, onOpen }: { row: Row; onOpen: () => void }) {
     lanes = useLanes();
   const who = row.bot;
   const task = row.task;
-  const hint = row.request
-    ? gt`Open conversation`
-    : row.team?.run?.queuePausedAt
-      ? gt`Queue paused`
-      : row.team?.run?.budgetHold
-        ? gt`Budget paused`
-        : row.lane === "blocked" && task?.latestRunStatus === "failed"
-          ? gt`Run failed`
-          : row.process?.phase === "changed"
-            ? gt`Sources changed`
-            : row.members?.length
-              ? gt`Parallel work` + " · " + row.members.length
-              : row.discussion
-                ? row.discussion.names.join(", ")
-                : (row.team?.brief.team?.name ??
-                  (row.task?.audience === "person" ? gt`My task` : ""));
+  const hint =
+    row.duty?.status === "held"
+      ? gt`Review handover`
+      : row.duty?.status === "queued" && row.duty.needsScreen
+        ? gt`Waiting for a desktop`
+        : row.request
+          ? gt`Open conversation`
+          : row.team?.run?.queuePausedAt
+            ? gt`Queue paused`
+            : row.team?.run?.budgetHold
+              ? gt`Budget paused`
+              : row.lane === "blocked" && task?.latestRunStatus === "failed"
+                ? gt`Run failed`
+                : row.process?.phase === "changed"
+                  ? gt`Sources changed`
+                  : row.members?.length
+                    ? gt`Parallel work` + " · " + row.members.length
+                    : row.discussion
+                      ? row.discussion.names.join(", ")
+                      : (row.team?.brief.team?.name ??
+                        (row.task?.audience === "person" ? gt`My task` : ""));
   const stage = row.process;
   const deadline = row.lane !== "done" ? row.team?.brief.deadline : null;
   const caption = [stage?.method.name, row.step, hint]
@@ -351,6 +356,11 @@ export function WorkMonitor({
       <span className="text-xs font-normal tabular-nums text-muted-foreground">{n}</span>
     </button>
   );
+  const duty = d.data.activity ?? [];
+  const running = duty.filter((a) => a.status === "active");
+  const waitingForDesk = duty.filter((a) => a.status === "queued" && a.needsScreen && !a.screen);
+  const desktops = duty.filter((a) => a.screen);
+  const held = duty.filter((a) => a.status === "held");
   const group = (lane: Lane) => work.filter((row) => row.lane === lane);
   // One short mark per agent or process. Large directories use the same
   // proportions in three spans so the header stays cheap when the team grows.
@@ -358,7 +368,7 @@ export function WorkMonitor({
     const total = parts.reduce((sum, [n]) => sum + n, 0);
     return (
       <span
-        className="mt-2 flex h-[3px] gap-0.5 overflow-hidden rounded-sm bg-transparent"
+        className="mt-2.5 flex h-[4px] gap-0.5 overflow-hidden rounded-sm bg-transparent"
         aria-hidden
         title={parts
           .filter(([n]) => n)
@@ -381,7 +391,7 @@ export function WorkMonitor({
   return (
     <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="mx-auto w-full max-w-[1320px] px-4 pb-7 @3xl:px-6">
-        <div className="mb-4 grid grid-cols-2 gap-1 border-y py-2 @2xl:grid-cols-4">
+        <div className="mb-3 mt-2 grid grid-cols-2 gap-1 rounded-2xl bg-foreground/[0.036] p-1.5 @2xl:grid-cols-4">
           {kinds.map(({ name, id, icon: Icon }) => {
             const total = sources[id].length,
               busy = sources[id].filter((r) => r.live).length,
@@ -395,8 +405,10 @@ export function WorkMonitor({
                 aria-pressed={id === section}
                 onClick={() => openSection(id)}
                 className={
-                  "min-w-0 rounded-lg px-3 py-2.5 text-start hover:bg-muted/70 " +
-                  (id === section ? "bg-muted/80" : "")
+                  "min-w-0 rounded-[11px] px-3.5 py-3 text-start transition-colors " +
+                  (id === section
+                    ? "bg-background shadow-xs ring-1 ring-black/[0.05] dark:bg-white/10"
+                    : "hover:bg-foreground/5")
                 }
               >
                 <span className="flex items-center gap-2 text-[13px]">
@@ -419,7 +431,7 @@ export function WorkMonitor({
           <button
             type="button"
             onClick={() => d.navigate("inbox")}
-            className="group min-w-0 rounded-lg px-3 py-2.5 text-start hover:bg-muted/70"
+            className="group min-w-0 rounded-[11px] px-3.5 py-3 text-start hover:bg-foreground/5"
           >
             <span className="flex items-center gap-2 text-[13px]">
               <InboxIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -444,6 +456,43 @@ export function WorkMonitor({
             ])}
           </button>
         </div>
+        {duty.length > 0 && (
+          <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-1.5 pb-3 text-xs text-muted-foreground">
+            <button
+              type="button"
+              className="group inline-flex items-center gap-1.5 font-medium text-foreground hover:text-primary"
+              onClick={() => d.navigate("screens")}
+            >
+              <MonitorIcon className="size-4" />
+              {gt`Desktops`}
+              <span className="tabular-nums">{desktops.length}</span>
+              <ArrowUpRightIcon className="size-3.5 text-muted-foreground group-hover:text-primary" />
+            </button>
+            {running.length > 0 && (
+              <span>
+                {gt`Active assignments`} · {running.length}
+              </span>
+            )}
+            {waitingForDesk.length > 0 && (
+              <span>
+                {gt`Waiting for a desktop`} · {waitingForDesk.length}
+              </span>
+            )}
+            {held.length > 0 && (
+              <button
+                type="button"
+                className="ms-auto flex items-center gap-1.5 rounded-md bg-orange-500/[0.08] px-2 py-1 font-medium text-orange-700 hover:bg-orange-500/15 dark:text-orange-300"
+                onClick={() => {
+                  select("");
+                  setMode("action");
+                }}
+              >
+                {gt`Review handover`} · {held.length}
+                <ChevronRightIcon className="size-3" />
+              </button>
+            )}
+          </div>
+        )}
         <div className="grid min-w-0 gap-5 @3xl:grid-cols-[minmax(0,1.9fr)_minmax(235px,1fr)] @3xl:gap-6">
           <aside className="min-w-0 @3xl:col-start-2 @3xl:row-start-1 @3xl:border-s @3xl:ps-5">
             <div className="mb-1 flex min-h-10 items-center justify-between gap-2 border-b">
@@ -536,15 +585,17 @@ export function WorkMonitor({
                   : gt`Show available` + " · " + (current.length - highlight.length)}
               </button>
             )}
-            <button
-              type="button"
-              className="mt-3 flex w-full items-center gap-2 border-t px-2 pt-3 text-start text-[13px] text-muted-foreground hover:text-foreground"
-              onClick={() => d.navigate("screens")}
-            >
-              <MonitorIcon className="size-4" />
-              {gt`Desktops`}
-              <ArrowUpRightIcon className="ms-auto size-3.5" />
-            </button>
+            {!duty.length && (
+              <button
+                type="button"
+                className="mt-3 flex w-full items-center gap-2 border-t px-2 pt-3 text-start text-[13px] text-muted-foreground hover:text-foreground"
+                onClick={() => d.navigate("screens")}
+              >
+                <MonitorIcon className="size-4" />
+                {gt`Desktops`}
+                <ArrowUpRightIcon className="ms-auto size-3.5" />
+              </button>
+            )}
           </aside>
           <main
             key={selected?.key ?? section}

@@ -2,6 +2,7 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/base
 import type {
   Bot,
   DirectionTask,
+  DutyActivity,
   LeadDirection,
   LeadScope,
   TeamPermit,
@@ -19,6 +20,7 @@ export type Destination =
   | { kind: "task"; task: DirectionTask }
   | { kind: "bot"; bot: Bot; threadId: ThreadId };
 export type Row = {
+  duty?: DutyActivity;
   key: string;
   request?: "approval" | "input" | "plan" | "draft" | undefined;
   title: string;
@@ -40,6 +42,7 @@ export type Row = {
   stamp: string;
 };
 export type Overview = {
+  activity?: readonly DutyActivity[];
   tasks: readonly DirectionTask[];
   workspace: WorkspaceIndex | null;
   teams: readonly LeadDirection[];
@@ -100,10 +103,17 @@ export async function overview(
   permissions: boolean,
   cancelled: () => boolean,
   delta?: TaskDelta,
+  staff = false,
 ): Promise<Overview> {
   const client = readTasksWebClient(environmentId);
   const issues: ("workspaces" | "teams" | "permits")[] = [];
-  const [tasks, workspace, teams, permits] = await Promise.all([
+  const [activity, tasks, workspace, teams, permits] = await Promise.all([
+    staff
+      ? client.bots
+          .staff({ projectId, summary: true })
+          .then((snapshot) => snapshot.activity ?? [])
+          .catch(() => [])
+      : [],
     loadTasks(environmentId, projectId, cancelled, delta),
     workspaces
       ? client.bots.workspaces({ projectId }).catch(() => {
@@ -124,7 +134,7 @@ export async function overview(
         })
       : [],
   ]);
-  return { tasks, workspace, teams, permits, issues };
+  return { activity, tasks, workspace, teams, permits, issues };
 }
 export function taskLane(task: DirectionTask): Lane {
   const status = task.status
@@ -365,6 +375,16 @@ export function buildRows(data: Overview, bots: readonly Bot[]) {
       target: { kind: "task", task },
     });
   }
+  const duties = new Map(data.activity?.map((d) => [d.taskId, d]));
+  if (duties.size)
+    for (const item of ret) {
+      const paused = item.members?.map((t) => duties.get(t.id)).find((d) => d?.status === "held");
+      const duty = paused ?? (item.task && duties.get(item.task.id));
+      if (!duty) continue;
+      item.duty = duty;
+      if (duty.status === "held") item.lane = "blocked";
+      else if (duty.status === "queued" && item.lane !== "running") item.lane = "waiting";
+    }
   return ret.sort((a, b) => b.stamp.localeCompare(a.stamp));
 }
 export function matches(row: Row, search: string) {

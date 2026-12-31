@@ -1,3 +1,4 @@
+import { useStationNames } from "../aleph/Station.tsx";
 import { useState } from "react";
 import { useGT } from "gt-react";
 import { stageWarning, useProjectConnections } from "../bots/ConnectionDetails.tsx";
@@ -52,7 +53,8 @@ export function WorkspaceStart({
     compose: (files: readonly WorkspaceFile[]) => CaseInput,
   ) => void;
 }) {
-  const gt = useGT();
+  const gt = useGT(),
+    apps = useStationNames();
   const connections = useProjectConnections(project);
   const [id] = useState(randomUUID);
   const [name, setName] = useState(offer?.name ?? seed?.name ?? "");
@@ -232,6 +234,9 @@ export function WorkspaceStart({
                       {stage.specialists.map((p) => (
                         <div key={p.agentId}>
                           <bdi>{p.agentName}</bdi> · {p.instruction}
+                          <div className="text-xs text-muted-foreground">
+                            {apps[p.station ?? stage.station ?? "none"]}
+                          </div>
                           <AgentMode bot={reviewed.get(p.agentId)} />
                         </div>
                       ))}
@@ -239,6 +244,14 @@ export function WorkspaceStart({
                       <div>
                         {gt`Combines the results`} · {bot?.agent.name}
                       </div>
+                    </div>
+                  )}
+                  {stage.station && stage.station !== "none" && (
+                    <div className="text-xs text-muted-foreground">
+                      {stage.specialists?.length
+                        ? gt`Coordinator desktop`
+                        : gt`Desktop for this step`}{" "}
+                      · {apps[stage.station]}
                     </div>
                   )}
                   {stage.inputs?.trim() && (

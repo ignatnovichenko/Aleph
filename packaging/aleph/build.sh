@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export VITE_ALEPH_DISTRIBUTION=1 T3CODE_WEB_SOURCEMAP=0
-export APP_VERSION="${APP_VERSION:-0.1.0}"
+export APP_VERSION="${APP_VERSION:-0.2.0}"
 build=$(mktemp -d "${TMPDIR:-/tmp}/aleph-build.XXXXXXXX")
 trap 'rm -rf -- "$build"' EXIT
 export CARGO_TARGET_DIR="$build/target"

@@ -561,6 +561,8 @@ export function createComputerUseService(
             "Separate screens require the built-in Linux executor in the assigned chat.",
           );
         }
+        // Never reconstruct potentially irreversible display input after failure.
+        if (screen?.worker && tool.mode === "action") screen.touched = true;
         const targetClient = screen?.client ?? client;
         const targetActions = screen?.actions ?? desktopActions;
         status = "starting";
@@ -668,11 +670,12 @@ export function createComputerUseService(
               args: policy.sanitizedArgs,
             });
           const route = screens.route(input.thread, version);
+          if (route?.worker?.supervised) input.supervised = true;
           return desk.run(
             {
               ...input,
               tool,
-              requireApproval: policy.requiresApproval,
+              requireApproval: input.supervised || policy.requiresApproval,
               ...(route ? { separateScreen: route.name } : {}),
             },
             (outerSignal, permit) =>
@@ -719,7 +722,9 @@ export const ComputerUseServiceLive = Layer.effect(
         }),
     );
     yield* registerTurnNote(({ threadId, messageId, createdBy }) =>
-      createdBy === "user" ? live.assignmentNote?.(threadId, messageId) : undefined,
+      createdBy === "user" || /^task-agent-(?:team|workspace)-desk-/.test(threadId)
+        ? live.assignmentNote?.(threadId, messageId)
+        : undefined,
     );
     return live;
   }),

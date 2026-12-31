@@ -1,3 +1,4 @@
+import { StationChoice } from "../aleph/Station.tsx";
 import { useState, useMemo, useRef } from "react";
 import { useGT } from "gt-react";
 import { DEFAULT_RUNTIME_MODE } from "@t3tools/contracts/providerPolicy";
@@ -218,7 +219,15 @@ function StageForm({
         {group.map((role, i) => (
           <div key={role.agentId} className="space-y-1.5 border-t pt-2">
             <div className="flex items-center justify-between text-sm">
-              <span>{role.agentName}</span>
+              <span className="min-w-0 flex-1 truncate">{role.agentName}</span>
+              <StationChoice
+                label={gt`Desktop app` + " · " + role.agentName}
+                value={role.station ?? stage.station ?? "none"}
+                quiet
+                onChange={(station) =>
+                  onChange({ specialists: group.map((a, j) => (j === i ? { ...a, station } : a)) })
+                }
+              />
               <Button
                 size="xs"
                 variant="ghost"
@@ -291,6 +300,23 @@ function StageForm({
           />
         ))}
         <p className="text-xs text-muted-foreground">{gt`Only use blank forms or shared reference files here. Attach a client's documents when starting a case.`}</p>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+        <div className="max-w-sm text-[13px]">
+          <div className="font-medium">
+            {group.length ? gt`Coordinator desktop` : gt`Desktop for this step`}
+          </div>
+          <div className="text-xs leading-relaxed text-muted-foreground">
+            {stage.station && stage.station !== "none"
+              ? gt`Each selected app gets a temporary Linux desktop. Save results outside the temporary profile.`
+              : gt`Allocate a screen only for work inside an app.`}
+          </div>
+        </div>
+        <StationChoice
+          label={gt`Desktop for this step`}
+          value={stage.station ?? "none"}
+          onChange={(station) => onChange({ station })}
+        />
       </div>
       <details className="group border-t pt-4">
         <summary className="cursor-pointer text-sm">{gt`Role, skills and tools`}</summary>

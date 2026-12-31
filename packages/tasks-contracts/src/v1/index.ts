@@ -2,6 +2,7 @@ export * from "./agents.ts";
 export * from "./artifacts.ts";
 export * from "./teamPermits.ts";
 export * from "./bots.ts";
+export * from "./workforce.ts";
 export * from "./telegram.ts";
 export * from "./leadDirections.ts";
 export * from "./teamDecisions.ts";

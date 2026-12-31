@@ -1,3 +1,10 @@
+import {
+  desktopCapacity,
+  provideDesktops,
+  workerScreen,
+  type DesktopDemand,
+  type DesktopLease,
+} from "../../../../apps/server/src/agentDesktops.ts";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -8,7 +15,13 @@ import { McpComputerUseClient } from "./McpComputerUseClient.ts";
 import { ComputerUseLanes } from "./ComputerUseLanes.ts";
 import { DesktopActions } from "./OpenSkydive.ts";
 
-type Packet = { ok: boolean; env?: Record<string, string>; apps?: ScreenApp[]; frame?: string };
+type Packet = {
+  ok: boolean;
+  env?: Record<string, string>;
+  apps?: ScreenApp[];
+  target?: { role: string; label: string };
+  frame?: string;
+};
 const failure = () =>
   new Error(
     "The separate display is unavailable. Check Xvfb, GTK, D-Bus and application dependencies.",
@@ -105,6 +118,9 @@ type Screen = {
   lanes: ComputerUseLanes;
   helper: ReturnType<typeof startHelper>;
   manual: boolean;
+  worker?: { taskId: string; agentId: string; supervised: boolean };
+  touched?: boolean;
+  transferring?: boolean;
   client: McpComputerUseClient;
   actions: DesktopActions;
 };
@@ -116,9 +132,23 @@ export class VirtualScreens {
   private readonly file: string;
   private locked = false;
   private stopped = false;
-  private readonly interrupt:(thread:string)=>void;
-  constructor(settingsPath:string,interrupt:(thread:string)=>void){
-    this.interrupt=interrupt;
+  private readonly unbind: () => void;
+  private reserved = 0;
+  private readonly transfers = new Set<string>();
+  private readonly interrupt: (thread: string) => void;
+  constructor(settingsPath: string, interrupt: (thread: string) => void) {
+    this.interrupt = interrupt;
+    this.unbind = provideDesktops(settingsPath, {
+      capacity: () => this.capacity(),
+      reserve: (previous) => this.reserve(previous),
+      has: (thread) => this.active.has(thread),
+      touched: (thread) => this.active.get(thread)?.touched ?? false,
+      pause: (thread) => this.take(thread),
+      finish: (thread) => {
+        const live = this.active.get(thread);
+        if (live?.worker) live.helper.stop();
+      },
+    });
     this.file = join(dirname(settingsPath), "virtual-displays.json");
     try {
       if (fs.existsSync(this.file)) {
@@ -129,6 +159,83 @@ export class VirtualScreens {
     } catch {
       this.locked = true;
     }
+  }
+  private capacity() {
+    return desktopCapacity(
+      this.active.size,
+      this.reserved + this.starting.size,
+      available() && !this.locked && !this.stopped,
+    );
+  }
+  // Acquire before claiming a task so a queue for displays cannot occupy
+  // any provider, MCP connection, or task-agent turn.
+  private reserve(previous: string | null): DesktopLease | undefined {
+    if (!available() || this.stopped || this.locked) return;
+    if (previous) {
+      if (!this.active.get(previous)?.worker || this.transfers.has(previous)) return;
+      this.transfers.add(previous);
+    } else {
+      if (!this.capacity().remaining) return;
+      this.reserved++;
+    }
+    let fresh = true;
+    const release = () => {
+      if (!fresh) return;
+      fresh = false;
+      if (previous) this.transfers.delete(previous);
+      else this.reserved--;
+    };
+    return {
+      release,
+      open: async (target: DesktopDemand) => {
+        if (!fresh || target.previous !== previous || !workerScreen(target.thread)) throw blocked();
+        release();
+        const { thread, name, app, taskId, agentId, supervised } = target;
+        const worker = { taskId, agentId, supervised };
+        if (previous) {
+          const row = this.active.get(previous);
+          if (!row?.worker || row.transferring || this.active.has(thread) || this.stopped)
+            throw blocked();
+          row.transferring = true;
+          try {
+            row.manual = true;
+            this.bump(previous);
+            row.actions.reset();
+            await row.client.stop();
+            if (this.active.get(previous) !== row || this.stopped) throw blocked();
+            // The old holder remains permanently barred from all displays.
+            this.active.delete(previous);
+            this.bump(thread);
+            row.thread = thread;
+            row.name = name;
+            row.worker = worker;
+            row.manual = false;
+            row.touched = false;
+            row.lanes = new ComputerUseLanes();
+            row.actions = new DesktopActions(row.client);
+            this.active.set(thread, row);
+          } finally {
+            row.transferring = false;
+          }
+          return;
+        }
+        await this.create({ kind: "create", thread, name }, worker);
+        const row = this.active.get(thread);
+        if (!row) throw failure();
+        try {
+          if (!row.apps.includes(app))
+            throw new Error("Requested application is missing on this machine.");
+          const version = this.version(thread);
+          await row.helper.send({ kind: "launch", id: row.id, app });
+          if (this.active.get(thread) !== row || version !== this.version(thread)) throw blocked();
+          row.manual = false;
+          this.bump(thread);
+        } catch (e) {
+          row.helper.stop();
+          throw e;
+        }
+      },
+    };
   }
   private persist(thread: string, bind: boolean) {
     if (this.locked) throw blocked();
@@ -152,30 +259,46 @@ export class VirtualScreens {
   }
   route(thread: string | undefined, version: number) {
     if (this.locked || this.stopped || version !== this.version(thread)) throw blocked();
-    if (!thread || !this.bound.has(thread)) return undefined;
+    if (!thread || (!this.bound.has(thread) && !workerScreen(thread))) return undefined;
     const screen = this.active.get(thread);
     if (!screen || screen.manual) throw blocked();
     return screen;
   }
   note(thread: string) {
-    if (!this.bound.has(thread)) return undefined;
+    if (!this.bound.has(thread) && !workerScreen(thread)) return undefined;
+    if (thread.includes("-duty-") && workerScreen(thread))
+      return "No computer display has been allocated to this task. Do not control a desktop.";
     const live = this.active.get(thread);
     return live && !live.manual
       ? "The owner assigned this chat a separate Linux screen. For screen actions use the computer-use tools only. Use list_apps to identify the actual target. The shell, ordinary browser tools and other chats DO NOT use this screen. Never fall back to those tools to control it."
       : "Your separate Linux screen is paused or disconnected. Do not try another display or use a different tool to continue. Wait for the owner.";
   }
-  private async create(action: Extract<ScreenAction, { kind: "create" }>) {
+  private async create(
+    action: Extract<ScreenAction, { kind: "create" }>,
+    worker?: Screen["worker"],
+  ) {
     const { thread, name } = action;
-    if (!available() || this.stopped || this.starting.has(thread) || this.active.has(thread))
+    if (
+      !available() ||
+      this.stopped ||
+      this.starting.has(thread) ||
+      this.active.has(thread) ||
+      (!worker && !this.capacity().remaining)
+    )
       throw failure();
-    this.persist(thread, true);
+    if (worker) this.bump(thread);
+    else {
+      if (workerScreen(thread)) throw blocked();
+      this.persist(thread, true);
+    }
     this.starting.add(thread);
     const id = randomUUID();
     const helper = startHelper(() => {
-      const old = this.active.get(thread);
-      if (old?.id === id) {
-        this.active.delete(thread);
-        this.bump(thread);
+      // A replacement may own this same helper by the time Xvfb exits.
+      const old = [...this.active.values()].find((s) => s.id === id);
+      if (old) {
+        this.active.delete(old.thread);
+        this.bump(old.thread);
         void old.client.stop().catch(() => undefined);
       }
     });
@@ -195,6 +318,7 @@ export class VirtualScreens {
         name,
         id,
         apps: data.apps ?? [],
+        ...(worker ? { worker } : {}),
         helper,
         lanes: new ComputerUseLanes(),
         manual: true,
@@ -210,6 +334,7 @@ export class VirtualScreens {
   }
   async request(action: ScreenAction): Promise<Screens> {
     let frame: string | undefined;
+    let target: Packet["target"];
     if (action.kind === "create") await this.create(action);
     else if (action.kind === "release") {
       if (
@@ -221,7 +346,7 @@ export class VirtualScreens {
       this.persist(action.thread, false);
     } else if (action.kind !== "list") {
       const row = [...this.active.values()].find((s) => s.id === action.id);
-      if (!row) throw failure();
+      if (!row || row.transferring) throw failure();
       if (action.kind === "close") row.helper.stop();
       else if (action.kind === "resume" || action.kind === "take") {
         row.manual = action.kind === "take";
@@ -229,16 +354,24 @@ export class VirtualScreens {
         row.actions.reset();
         if (row.manual) await row.client.stop();
       } else {
-        if (action.kind !== "frame" && !row.manual) throw blocked();
+        if (action.kind !== "frame" && action.kind !== "preview") {
+          if (!row.manual) throw blocked();
+          row.touched = true;
+        }
         const generation = this.version(row.thread);
         const packet = await row.helper.send(action);
         if (this.version(row.thread) !== generation) throw blocked();
         frame = packet.frame;
+        target = packet.target;
       }
     }
     return {
       supported: available() && !this.locked,
-      items: [...this.active.values()].map(({ id, thread, name, apps, manual }) => ({
+      ...(action.kind === "frame" || action.kind === "preview"
+        ? {}
+        : { capacity: this.capacity() }),
+      items: [...this.active.values()].map(({ id, thread, name, apps, manual, worker }) => ({
+        ...(worker ? { worker } : {}),
         id,
         thread,
         name,
@@ -247,6 +380,7 @@ export class VirtualScreens {
       })),
       detached: [...this.bound].filter((t) => !this.active.has(t) && !this.starting.has(t)),
       ...(frame ? { frame } : {}),
+      ...(target ? { target } : {}),
     };
   }
   async take(thread: string) {
@@ -265,6 +399,7 @@ export class VirtualScreens {
   }
   close() {
     this.stopped = true;
+    this.unbind();
     for (const row of this.active.values()) row.helper.stop();
   }
 }

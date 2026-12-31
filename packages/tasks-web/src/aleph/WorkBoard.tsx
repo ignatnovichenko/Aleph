@@ -16,6 +16,9 @@ import {
   CalendarClockIcon,
   PlusIcon,
   MessageSquareIcon,
+  MonitorIcon,
+  ArrowUpIcon,
+  ArrowRightLeftIcon,
 } from "lucide-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type Bot, PERSON_DONE_STATUS, PERSON_OPEN_STATUS } from "@t3tools/tasks-contracts/v1";
@@ -113,6 +116,36 @@ export function StatusMark({ lane }: { lane: Lane }) {
   return <Icon aria-hidden className={"size-4 shrink-0 " + color} strokeWidth={2} />;
 }
 
+function StepMarks({ detail, lane }: { detail: string; lane: Lane }) {
+  const [a = 0, b = 0] = detail.split("/").map(Number);
+  if (!a || b < 2) return <span className="shrink-0 tabular-nums">{detail}</span>;
+  const size = Math.min(b, 9);
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5 tabular-nums">
+      <span className="flex items-center gap-0.5" aria-hidden>
+        {Array.from({ length: size }, (_, i) => (
+          <span
+            key={i}
+            className={
+              "h-[5px] w-[5px] rounded-full " +
+              (lane === "done"
+                ? "bg-emerald-500/80"
+                : i < Math.ceil((size * a) / b) - 1
+                  ? "bg-foreground/50"
+                  : i === Math.ceil((size * a) / b) - 1
+                    ? lane === "blocked"
+                      ? "bg-orange-500"
+                      : "bg-primary"
+                    : "bg-foreground/12")
+            }
+          />
+        ))}
+      </span>
+      {detail}
+    </span>
+  );
+}
+
 function Summary({ row, list }: { row: Row; list: boolean }) {
   const gt = useGT(),
     origin = useOrigin();
@@ -137,27 +170,60 @@ function Summary({ row, list }: { row: Row; list: boolean }) {
         ? row.discussion.completed + "/" + row.discussion.participants.length
         : null;
   const reason =
-    step?.phase === "changed"
-      ? gt`Sources changed`
-      : run?.budgetHold
-        ? gt`Budget paused`
-        : run?.queuePausedAt
-          ? gt`Queue paused`
-          : run?.phase === "stale"
-            ? gt`Sources changed`
-            : run?.phase === "coordinator" && row.lane !== "done"
-              ? gt`Final review`
-              : task?.latestRunStatus === "failed" && row.lane === "blocked"
-                ? gt`Run failed`
-                : "";
+    row.duty?.status === "held"
+      ? gt`Review handover`
+      : row.duty?.status === "stopping"
+        ? gt`Stopping`
+        : step?.phase === "changed"
+          ? gt`Sources changed`
+          : run?.budgetHold
+            ? gt`Budget paused`
+            : run?.queuePausedAt
+              ? gt`Queue paused`
+              : run?.phase === "stale"
+                ? gt`Sources changed`
+                : run?.phase === "coordinator" && row.lane !== "done"
+                  ? gt`Final review`
+                  : task?.latestRunStatus === "failed" && row.lane === "blocked"
+                    ? gt`Run failed`
+                    : "";
   const category = step
     ? step.method.name
     : row.discussion
       ? gt`Conversation`
       : (row.team?.brief.team?.name ?? (src !== owner ? src : ""));
-  const sub = reason || row.step || (category !== title ? category : "");
+  const sub =
+    reason ||
+    row.step ||
+    (row.duty?.status === "queued" && row.duty.needsScreen
+      ? gt`Waiting for a desktop`
+      : category !== title
+        ? category
+        : "");
   return (
     <>
+      {!list && (row.duty?.priority || row.duty?.screen || row.duty?.resumed) && (
+        <span className="mb-2 flex flex-wrap items-center gap-2 text-[11px] leading-4 text-muted-foreground">
+          {row.duty.priority && (
+            <span className="inline-flex items-center gap-0.5 font-medium text-amber-700 dark:text-amber-300">
+              <ArrowUpIcon className="size-3" />
+              {gt`High priority`}
+            </span>
+          )}
+          {row.duty.resumed && (
+            <span className="inline-flex items-center gap-1">
+              <ArrowRightLeftIcon className="size-3" />
+              {gt`Resumed`}
+            </span>
+          )}
+          {row.duty.screen && (
+            <span className="inline-flex items-center gap-1">
+              <MonitorIcon className="size-3" />
+              {gt`Desktop`}
+            </span>
+          )}
+        </span>
+      )}
       <span
         className={
           list
@@ -177,9 +243,16 @@ function Summary({ row, list }: { row: Row; list: boolean }) {
               : "mt-1 flex min-w-0 items-center gap-1.5 text-[12px] leading-5 text-muted-foreground"
           }
         >
-          {detail && <span className="shrink-0 tabular-nums">{detail}</span>}
+          {detail &&
+            (list ? (
+              <span className="shrink-0 tabular-nums">{detail}</span>
+            ) : (
+              <StepMarks detail={detail} lane={row.lane} />
+            ))}
           <span
-            className={"truncate " + (reason ? "text-orange-700 dark:text-orange-300" : "")}
+            className={
+              "truncate " + (reason ? "font-medium text-orange-700 dark:text-orange-300" : "")
+            }
             title={category || sub}
           >
             {sub}
@@ -348,7 +421,7 @@ export default function WorkBoard(props: Props) {
           className={
             list
               ? "flex-1 overflow-y-auto px-4 pb-8 @3xl:px-6"
-              : "flex min-h-0 flex-1 snap-x gap-3 overflow-x-auto px-4 pt-1 pb-4 @4xl:gap-4 @4xl:px-5"
+              : "flex min-h-0 flex-1 snap-x gap-3 overflow-x-auto px-4 pt-2 pb-4 [scrollbar-width:thin] @4xl:px-5"
           }
         >
           {columns.map(({ lane, col }) => {
@@ -382,14 +455,14 @@ export default function WorkBoard(props: Props) {
                 className={
                   (list
                     ? "mb-3"
-                    : "flex min-h-0 min-w-[min(248px,84cqw)] max-w-[380px] flex-1 snap-start scroll-ms-4 flex-col rounded-xl") +
+                    : "flex min-h-0 min-w-[min(84cqw,clamp(204px,calc(25cqw-19px),244px))] max-w-[410px] flex-1 snap-start scroll-ms-4 flex-col rounded-2xl bg-linear-to-b from-foreground/[0.043] via-foreground/[0.022] to-transparent dark:from-white/[0.06] dark:via-white/[0.025]") +
                   (canDrop ? " bg-primary/5 outline outline-dashed outline-primary/30" : "")
                 }
               >
                 <div
                   className={
-                    "flex h-10 shrink-0 items-center gap-2 text-[13px] font-medium " +
-                    (list ? "sticky top-0 z-[1] border-b bg-background px-2" : "px-1.5")
+                    "flex h-11 shrink-0 items-center gap-2 text-[13px] font-medium " +
+                    (list ? "sticky top-0 z-[1] border-b bg-background px-2" : "ps-3.5 pe-2")
                   }
                 >
                   <StatusMark lane={lane} />
@@ -409,7 +482,7 @@ export default function WorkBoard(props: Props) {
                   ) : (
                     <h2>{label}</h2>
                   )}
-                  <span className="text-xs font-normal tabular-nums text-muted-foreground">
+                  <span className="inline-flex h-[19px] min-w-[19px] items-center justify-center rounded-md bg-foreground/5 px-1 text-[11px] font-medium tabular-nums text-muted-foreground">
                     {col.length}
                   </span>
                   {lane === "waiting" && access.canMutateTasks && (
@@ -430,7 +503,7 @@ export default function WorkBoard(props: Props) {
                     className={
                       list
                         ? "divide-y divide-border/60"
-                        : "min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-1 pt-0.5 pb-3 [scrollbar-width:thin]"
+                        : "min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-2 pt-0.5 pb-3 [scrollbar-width:thin]"
                     }
                   >
                     {col.map((row) => {
@@ -451,7 +524,7 @@ export default function WorkBoard(props: Props) {
                             "group relative flex min-w-0 items-start transition-colors " +
                             (list
                               ? "rounded-md hover:bg-muted/70"
-                              : "rounded-[11px] border border-foreground/[0.095] bg-background shadow-[0_1px_2px_0_rgba(0,0,0,0.045)] hover:border-foreground/20 hover:bg-muted/40 dark:bg-white/[0.032] dark:hover:bg-white/[0.06]") +
+                              : "rounded-[11px] bg-background shadow-[0_1px_2px_#0000000c,0_3px_8px_#00000004] ring-1 ring-foreground/[0.075] transition-shadow hover:shadow-[0_3px_10px_#00000010] hover:ring-foreground/15 dark:bg-white/[0.04] dark:ring-white/[0.08] dark:hover:bg-white/[0.065]") +
                             (drag?.key === row.key ? " opacity-50" : "")
                           }
                         >
@@ -480,7 +553,7 @@ export default function WorkBoard(props: Props) {
                               "min-w-0 flex-1 text-start outline-offset-[-3px] " +
                               (list
                                 ? "flex min-h-11 items-center gap-3 px-2 py-2"
-                                : "block p-[13px]") +
+                                : "block w-full px-3.5 py-3") +
                               (canMove ? " ps-9" : "")
                             }
                             title={[row.title, row.process?.method.name, row.step]

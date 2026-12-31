@@ -5,6 +5,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
+import { StaffQuery, StaffSnapshot, StaffAction } from "./workforce.ts";
 import { TeamPermit, GrantTeam, RevokeTeam, DispatchTeam, TeamTicket } from "./teamPermits.ts";
 import { RefreshDirection } from "./changedSources.ts";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -608,6 +609,8 @@ export const BOTS_RPC_METHODS = {
   workspaceAccess: `${BOTS_RPC_NAMESPACE}.workspaceAccess`,
   workspaceChat: `${BOTS_RPC_NAMESPACE}.workspaceChat`,
   standingWorkspace: `${BOTS_RPC_NAMESPACE}.standingWorkspace`,
+  staff: `${BOTS_RPC_NAMESPACE}.staff`,
+  changeStaff: `${BOTS_RPC_NAMESPACE}.changeStaff`,
   setLead: `${BOTS_RPC_NAMESPACE}.setLead`,
   setOrder: `${BOTS_RPC_NAMESPACE}.setOrder`,
 } as const;
@@ -753,6 +756,12 @@ export const BotsRpcGroup = RpcGroup.make(
     success: Schema.NullOr(WorkspaceProposal),
     error: TaskError,
   }),
+  Rpc.make(BOTS_RPC_METHODS.staff, {
+    payload: StaffQuery,
+    success: StaffSnapshot,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.changeStaff, { payload: StaffAction, error: TaskError }),
   Rpc.make(BOTS_RPC_METHODS.setLead, { payload: BotLeadChange, error: TaskError }),
   Rpc.make(BOTS_RPC_METHODS.setOrder, { payload: BotOrderInput, error: TaskError }),
   Rpc.make(BOTS_RPC_METHODS.memory, {

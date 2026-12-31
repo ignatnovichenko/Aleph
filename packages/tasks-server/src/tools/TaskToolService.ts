@@ -913,11 +913,15 @@ const make = Effect.gen(function* () {
       const full = verbose === true;
       // The server assigns this thread ID at task start. The prefix only
       // narrows the lookup, it cannot authorize access to any task.
-      if (context.threadId?.startsWith("task-agent-workspace")) {
+      if (
+        context.threadId?.startsWith("task-agent-workspace") ||
+        context.threadId?.match(/^task-agent-team-(desk|duty)-/)
+      ) {
         const run = yield* repository.findLatestAgentRunByThreadId({ threadId: context.threadId });
         if (
           Option.isNone(run) ||
-          !run.value.taskId.startsWith("aleph-case:") ||
+          (!run.value.taskId.startsWith("aleph-case:") &&
+            !run.value.taskId.startsWith("aleph-duty:")) ||
           run.value.completedAt !== null
         ) {
           return { isError: true, text: "This case stage is no longer active." };

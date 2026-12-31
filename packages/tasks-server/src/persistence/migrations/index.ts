@@ -25,6 +25,7 @@ import { AlephWorkspaceOffersMigration } from "./060_AlephWorkspaceOffers.ts";
 import { AlephTeamPermitsMigration } from "./062_AlephTeamPermits.ts";
 import { AlephTelegramMigration } from "./061_AlephTelegram.ts";
 import { AlephStandingWorkspacesMigration } from "./063_AlephStandingWorkspaces.ts";
+import { AlephStaffMigration } from "./066_AlephStaff.ts";
 import { AlephWorkspaceChatMigration } from "./065_AlephWorkspaceChat.ts";
 import { AlephTeamRunsMigration } from "./055_AlephTeamRuns.ts";
 import { AlephDirectionsMigration } from "./054_AlephDirections.ts";
@@ -192,5 +193,6 @@ export const TASK_MIGRATION_CONTRIBUTION = {
     { version: 63, name: "AlephStandingWorkspaces", run: AlephStandingWorkspacesMigration },
     { version: 64, name: "AlephConsultations", run: AlephConsultationsMigration },
     { version: 65, name: "AlephWorkspaceChat", run: AlephWorkspaceChatMigration },
+    { version: 66, name: "AlephStaff", run: AlephStaffMigration },
   ],
 } as const;

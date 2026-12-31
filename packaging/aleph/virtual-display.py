@@ -149,11 +149,14 @@ def run(root):
             for code in seq:
                 test.XTestFakeKeyEvent(display, code, pressed, 0)
         x11.XFlush(display)
-    def grab():
+    def grab(preview=False):
         pix = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), 0, 0, WIDTH, HEIGHT)
         if pix is None:
             raise ValueError()
-        ok, data = pix.save_to_bufferv("jpeg", ["quality"], ["78"])
+        if preview:
+            from gi.repository import GdkPixbuf
+            pix = pix.scale_simple(416, 260, GdkPixbuf.InterpType.BILINEAR)
+        ok, data = pix.save_to_bufferv("jpeg", ["quality"], ["65" if preview else "78"])
         if not ok:
             raise ValueError()
         return base64.b64encode(data).decode("ascii")
@@ -175,10 +178,47 @@ def run(root):
                 active.maximize()
             return False
         GLib.timeout_add(100, fit)
+    # Resolve only the control a person demonstrated. No text value, window
+    # title, URL, clipboard, document body, or raw key event goes into a lesson.
+    def control(x, y):
+        try:
+            gi.require_version("Atspi", "2.0")
+            from gi.repository import Atspi
+            Atspi.set_timeout(90, 150)
+            desktop = Atspi.get_desktop(0)
+            for i in range(min(desktop.get_child_count(), 30)):
+                app = desktop.get_child_at_index(i)
+                for j in range(min(app.get_child_count(), 8)):
+                    node = app.get_child_at_index(j)
+                    if not node.get_state_set().contains(Atspi.StateType.ACTIVE):
+                        continue
+                    deadline = time.monotonic() + 0.18
+                    for _ in range(18):
+                        if time.monotonic() >= deadline:
+                            break
+                        comp = node.get_component_iface()
+                        if not comp:
+                            break
+                        child = comp.get_accessible_at_point(x, y, Atspi.CoordType.SCREEN)
+                        if child is None or child == node:
+                            break
+                        node = child
+                    role = node.get_role_name()
+                    if role in ("push button", "menu item", "check box", "radio button",
+                                "toggle button", "page tab", "menu"):
+                        return {"role": role, "label": " ".join((node.get_name() or "").split())[:80]}
+                    if role in ("entry", "text", "password text", "editable text"):
+                        return {"role": "field", "label": ""}
+                    return None
+        except Exception:
+            # Applications without accessibility support still accept input.
+            return None
+        return None
+
     def handle(req):
         kind = req["kind"]
-        if kind == "frame":
-            return {"frame": grab()}
+        if kind in ("frame", "preview"):
+            return {"frame": grab(kind == "preview")}
         if kind == "launch":
             which = req["app"]
             exe = apps.get(which)
@@ -208,10 +248,13 @@ def run(root):
             x,y=int(req["x"]),int(req["y"])
             if not 0<=x<WIDTH or not 0<=y<HEIGHT:
                 raise ValueError()
+            target = control(x, y) if req.get("describe") and req["button"] in (1, 3) else None
             test.XTestFakeMotionEvent(display, 0, x, y, 0)
             for down in (1, 0):
                 test.XTestFakeButtonEvent(display, int(req["button"]), down, 0)
             x11.XFlush(display)
+            if target:
+                return {"target": target}
         elif kind == "key":
             chord(req["keys"])
         elif kind == "paste":

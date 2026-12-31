@@ -1,5 +1,7 @@
 import {
   ProposeConsultation,
+  StaffDesign,
+  DutyNote,
   ProposeTeam,
   TaskId,
   WorkspaceDesign,
@@ -75,6 +77,26 @@ export const BotToolkit = Toolkit.make(
     parameters: Schema.Struct({
       offset: Schema.optional(Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))),
     }),
+    success: McpSchema.CallToolResult,
+    failure: OrchestratorMcpFailure,
+  })
+    .addDependency(McpInvocationContext)
+    .addDependency(ThreadManagementService)
+    .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClients),
+  Tool.make("bot_staff_prepare", {
+    description:
+      "Propose a persistent team for the project owner. Use only in the lead chat when the owner wants a permanent staff or a repeatable function. Look up bot_team_list first. Set reuse to the exact existing local bot id or null to propose a new one. Supply name, responsibility, safe persistent instructions, concrete deliverable and one app (none for work without GUI). Write in the user's language. Never include conversation history, credentials or grants. No roles are created and nothing starts before owner review in Desktops.",
+    parameters: StaffDesign,
+    success: McpSchema.CallToolResult,
+    failure: OrchestratorMcpFailure,
+  })
+    .addDependency(McpInvocationContext)
+    .addDependency(ThreadManagementService)
+    .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClients),
+  Tool.make("bot_work_checkpoint", {
+    description:
+      "In an assigned duty thread, save a compact cumulative handover for a possible replacement. Give completed steps, intermediate result or artifact references, authorized source names, decisions, next step and external operation status. Leave optional text fields empty if absent. Record pending BEFORE sending, publishing, submitting or writing externally. Then confirm only on evidence, or mark unknown and stop. No credentials, full documents, private messages or tool dumps. This does not finish the task.",
+    parameters: DutyNote,
     success: McpSchema.CallToolResult,
     failure: OrchestratorMcpFailure,
   })

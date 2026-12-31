@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, lazy, Suspense } from "react";
+import { useMemo, useState, useEffect, useRef, lazy, Suspense } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import type { ChatCapture } from "../../../../apps/web/src/lib/alephCapture.ts";
 import { CaptureFromChat } from "../workspaces/CaptureFromChat.tsx";
@@ -143,13 +143,14 @@ function ForProject({
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState(false);
   const [query, search] = useState("");
-  const [cycle, reload] = useState(0);
+  const reconcileNow = useRef<() => void>(() => {});
   const [view, setView] = useState<View | null>(null);
   const [capturing, setCapturing] = useState(!!capture);
   const [team, setTeam] = useState<string | null>(null);
   const [auth, setAuth] = useState<LeadDirection | null>(null);
 
-  const hidden = capturing || !!view || team !== null || !!auth;
+  const [focusTask, inspectJob] = useState<Overview["tasks"][number]["id"]>();
+  const hidden = !!focusTask || capturing || !!view || team !== null || !!auth;
   const tasks = useOpenTask();
   const board = useBoardView(environmentId, project.id);
   const { urgent, talking } = useUrgentRequests(
@@ -166,8 +167,9 @@ function ForProject({
     environmentId,
     BOTS_RPC_METHODS.teamPermits,
   );
+  const workforce = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.staff);
   const canGrant = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.grantTeam);
-  const refresh = () => reload((i) => i + 1);
+  const refresh = () => reconcileNow.current();
   useEffect(() => {
     if (hidden || tab === "screens") return;
     let gone = false,
@@ -198,6 +200,7 @@ function ForProject({
           permissions,
           () => gone,
           delta,
+          workforce && ["board", "analytics", "inbox", "agents", "teams"].includes(tab),
         );
         if (!gone) {
           snapshot = fresh;
@@ -226,6 +229,7 @@ function ForProject({
       reconcile = true;
       schedule();
     };
+    reconcileNow.current = focus;
     let sequence: number | undefined;
     const stop = readTasksWebClient(environmentId).tasks.subscribe(
       (change) => {
@@ -255,12 +259,14 @@ function ForProject({
       gone = true;
       clearTimeout(timer);
       stop();
+      reconcileNow.current = () => {};
       window.removeEventListener("focus", focus);
     };
-  }, [project.id, scope, environmentId, workspaces, permissions, cycle, hidden, tab]);
+  }, [project.id, scope, environmentId, workspaces, permissions, hidden, tab, workforce]);
   const rows = useMemo(() => (data ? buildRows(data, bots) : []), [data, bots]);
   const inbox = requests(urgent, rows);
   const open = (row: Row) => {
+    if (row.duty?.status === "held") return inspectJob(row.duty.taskId);
     const t = row.target;
     if (t.kind === "chat") {
       setView(t);
@@ -319,6 +325,29 @@ function ForProject({
           openChat={() => chat(lead)}
         />
       </Suspense>
+    );
+  if (focusTask)
+    return (
+      <WorkspaceViewLayout
+        inset={false}
+        title={gt`Assignment history`}
+        onNavigateBack={() => inspectJob(undefined)}
+      >
+        <Suspense fallback={null}>
+          <ScreensPanel
+            key={project.id}
+            environmentId={environmentId}
+            projectId={project.id}
+            focusTask={focusTask}
+            bots={bots}
+            chat={chat}
+            lead={lead}
+            openTeam={showTeam}
+            workspace={(id) => setView({ kind: "case", id })}
+            openDraft={(draft) => setView({ kind: "edit", original: null, draft })}
+          />
+        </Suspense>
+      </WorkspaceViewLayout>
     );
   const chosen = tabs.find((t) => t.key === tab);
   return (
@@ -413,7 +442,17 @@ function ForProject({
             />
           ) : tab === "screens" ? (
             <Suspense fallback={null}>
-              <ScreensPanel environmentId={environmentId} bots={bots} chat={chat} />
+              <ScreensPanel
+                key={project.id}
+                environmentId={environmentId}
+                projectId={project.id}
+                bots={bots}
+                chat={chat}
+                lead={lead}
+                openDraft={(draft) => setView({ kind: "edit", original: null, draft })}
+                openTeam={showTeam}
+                workspace={(id) => setView({ kind: "case", id })}
+              />
             </Suspense>
           ) : !data ? (
             <div className="p-6 text-sm text-muted-foreground">{!error && gt`Loading…`}</div>

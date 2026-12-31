@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import { TaskAgentId, type TaskAgent } from "./agents.ts";
 import { canReceiveTeamTask } from "./leadDirections.ts";
 import { TaskId } from "./tasks.ts";
+import { StationApp } from "./workforce.ts";
 import { SavedWorkspaceRows, WorkspaceRows } from "./workspaceRows.ts";
 import { WorkspaceConsultation } from "./workspaceChat.ts";
 export * from "./workspaceRows.ts";
@@ -69,6 +70,7 @@ export function availableWorkspaceSkills(
   );
 }
 export const StageSpecialist = Schema.Struct({
+  station: Schema.optional(StationApp),
   agentId: TaskAgentId,
   agentUpdatedAt: IsoDateTime,
   agentName: Title,
@@ -84,6 +86,7 @@ const ParallelResult = Schema.Struct({
 });
 export type ParallelResult = typeof ParallelResult.Type;
 export const WorkspaceStage = Schema.Struct({
+  station: Schema.optional(StationApp),
   specialists: Schema.optional(Schema.Array(StageSpecialist).check(Schema.isMaxLength(48))),
   kind: Schema.Literal("stage"),
   name: Title,

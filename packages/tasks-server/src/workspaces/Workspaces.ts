@@ -1,3 +1,4 @@
+import { enrollDuty, type DutyRow } from "../agents/Duty.ts";
 import { ProjectId, type IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import { getProviderAttachmentLimitError } from "@t3tools/contracts/chatAttachment";
 import {
@@ -251,6 +252,7 @@ export function makeWorkspaces(
   const enqueue = Effect.fn("Workspaces.enqueue")(function* (
     projectId: ProjectId,
     record: WorkspaceCase,
+    replacement?: { previous: DutyRow; fresh: boolean; recovery: string },
   ) {
     const stage = record.stages[record.current]!;
     const agent = yield* library.localAgent(projectId, stage.agentId);
@@ -261,7 +263,9 @@ export function makeWorkspaces(
     const jobs: Job[] = [];
     const group = !record.reports?.length ? (stage.specialists ?? []) : [];
     const work: { agent: TaskAgent; id: TaskId; role?: StageSpecialist }[] = [];
-    for (const role of group) {
+    for (const [index, role] of group.entries()) {
+      if (replacement && record.parallel?.[index]?.taskId !== replacement.previous.task_id)
+        continue;
       const worker = yield* library.localAgent(projectId, role.agentId);
       if (!worker || worker.updatedAt !== role.agentUpdatedAt || worker.name !== role.agentName) {
         if (record.revision === 0) return yield* changed();
@@ -275,12 +279,22 @@ export function makeWorkspaces(
         id: TaskId.make(`aleph-case:${record.id}:parallel:${yield* uuid}`),
       });
     }
+    if (!work.length && replacement && group.length) return yield* changed();
     if (!work.length)
       work.push({ agent, id: TaskId.make(`aleph-case:${record.id}:${yield* uuid}`) });
+    const parallel = group.length
+      ? replacement && record.parallel
+        ? record.parallel.map((w) =>
+            w.taskId === replacement.previous.task_id
+              ? { taskId: work[0]!.id, agentId: work[0]!.agent.id }
+              : w,
+          )
+        : work.map((w) => ({ taskId: w.id, agentId: w.agent.id }))
+      : undefined;
     const saved = yield* store(projectId, {
       ...record,
-      taskId: work[0]!.id,
-      parallel: group.length ? work.map((w) => ({ taskId: w.id, agentId: w.agent.id })) : undefined,
+      taskId: parallel?.[0]?.taskId ?? work[0]!.id,
+      parallel,
       phase: "running",
       pending: null,
     });
@@ -322,9 +336,69 @@ export function makeWorkspaces(
         audience: "agent",
         kind: "task",
       });
+      // Continuity is available for document and connector work too.
+      // Only a stage that explicitly requests a GUI consumes a display.
+      yield* enrollDuty(
+        sql,
+        task,
+        saved.id,
+        task.title,
+        {
+          worker: { id: agent.id, version: agent.updatedAt },
+          backup: null,
+          automatic: false,
+          app: role?.station ?? stage.station ?? "none",
+          supervised: false,
+          instructions: (role?.instruction ?? stage.instruction).slice(0, 4000),
+        },
+        { workspace: true, ...replacement },
+      );
       jobs.push({ task, agent });
     }
     return { saved, jobs } satisfies Receipt;
+  });
+  // Replace only the named participant of this case. Neither the published
+  // method, sibling runs nor future instances inherit the approval.
+  const replaceDuty = Effect.fn("Workspaces.replaceDuty")(function* (
+    previous: DutyRow,
+    version: number,
+    recipient: import("@t3tools/tasks-contracts/v1").WorkerRef,
+    fresh: boolean,
+    recovery: string,
+  ) {
+    const projectId = previous.project_id;
+    const current = yield* read({ projectId, id: previous.request_key });
+    if (current.phase !== "running" || current.revision !== version || current.pending !== null)
+      return yield* changed();
+    const stage = current.stages[current.current]!;
+    if (stage.skill && recipient.id !== previous.worker) return yield* changed();
+    const bot = yield* library.localAgent(projectId, recipient.id);
+    if (!bot || bot.updatedAt !== recipient.version) return yield* changed();
+    const role =
+      current.parallel?.findIndex(
+        (w) => w.taskId === previous.task_id && w.agentId === previous.worker,
+      ) ?? -1;
+    if (
+      current.parallel?.length
+        ? role < 0
+        : current.taskId !== previous.task_id || stage.agentId !== previous.worker
+    )
+      return yield* changed();
+    if (
+      recipient.id !== previous.worker &&
+      (stage.agentId === recipient.id || stage.specialists?.some((p) => p.agentId === recipient.id))
+    )
+      return yield* changed();
+    const grant = { agentId: bot.id, agentUpdatedAt: bot.updatedAt, agentName: bot.name };
+    const updated = {
+      ...stage,
+      review: true,
+      ...(role < 0
+        ? grant
+        : { specialists: stage.specialists!.map((s, i) => (i === role ? { ...s, ...grant } : s)) }),
+    };
+    const stages = current.stages.map((s, i) => (i === current.current ? updated : s));
+    return yield* enqueue(projectId, { ...current, stages }, { previous, fresh, recovery });
   });
   const publish = (receipt: Receipt) =>
     Effect.gen(function* () {
@@ -414,10 +488,13 @@ export function makeWorkspaces(
       agent: string | null;
       runAgent: string | null;
       trusted: number;
-    }>`SELECT t.output,t.status,t.updated_at AS at,t.assignee_worker_id AS held,
+      paused: number | null;
+    }>`SELECT d.phase IN ('held','stopping','closed','replaced') OR
+        coalesce(json_extract(d.note,'$.effect') IN ('pending','unknown'),0) AS paused,t.output,t.status,t.updated_at AS at,t.assignee_worker_id AS held,
        r.id AS "runId",r.agent_id AS "runAgent",r.status AS "runStatus",r.completed_at AS ended,
        a.id AS agent,(t.description=w.description AND t.kind='task' AND t.audience='agent') AS trusted
      FROM aleph_case_tasks w JOIN tasks t ON t.id=w.task_id AND t.project_id=${projectId}
+     LEFT JOIN aleph_duty d ON d.task_id=w.task_id
      LEFT JOIN bots b ON b.agent_id=w.agent_id AND b.project_id=t.project_id
      LEFT JOIN task_agents a ON a.id=b.agent_id AND a.updated_at=w.agent_updated_at
        AND a.enabled=1 AND a.archived_at IS NULL AND a.run_on IS NULL
@@ -434,6 +511,10 @@ export function makeWorkspaces(
     )
       return "changed" as const;
     if (
+      // No automatic approval while a previous operation is unverified.
+      // Checking the checkpoint directly also covers the interval between
+      // the native completion event and the scheduler's reconciliation.
+      row.paused ||
       !row.ended ||
       !row.runId ||
       row.held ||
@@ -781,6 +862,7 @@ export function makeWorkspaces(
     start,
     decide,
     check,
+    replaceDuty,
     save: offers.save,
     follow,
     offers,

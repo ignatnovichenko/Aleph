@@ -137,6 +137,24 @@ const handlers = McpToolAccess.toLayer(
           ),
         ),
       ),
+      bot_staff_prepare: McpToolAccess.writes((input) =>
+        result(Effect.flatMap(leadCaller(true), (lead) => bots.staff.propose(lead, input))),
+      ),
+      bot_work_checkpoint: McpToolAccess.writes((input) =>
+        result(
+          Effect.gen(function* () {
+            const { thread, client } = yield* McpInvocationContext;
+            if (!thread?.orchestrationSessionId || thread.subagent || client)
+              return yield* new TaskError({
+                message: "A checkpoint requires an active staff assignment.",
+              });
+            return yield* bots.staff.checkpoint(
+              { ...thread, providerSessionId: thread.orchestrationSessionId },
+              input,
+            );
+          }),
+        ),
+      ),
       bot_team_prepare: McpToolAccess.writes((input) =>
         result(Effect.flatMap(leadCaller(true), (lead) => bots.teamProposal.prepare(lead, input))),
       ),

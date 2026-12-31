@@ -3691,8 +3691,37 @@ const makeTaskRepository = Effect.gen(function* () {
             `;
             if (!stop) return Option.none<TaskAgentRun>();
           }
+          // A duty ticket binds one native attempt. Refuse a stale manual restart
+          // after a transfer, even if an old task tab is still open.
+          const duty =
+            input.taskId.startsWith("aleph-duty:") || input.taskId.startsWith("aleph-case:")
+              ? (yield* sql<{
+                  phase: string;
+                  worker: string;
+                  worker_version: string;
+                  task_version: string;
+                  app: string;
+                }>`SELECT phase,worker,worker_version,task_version,
+              json_extract(assignment,'$.app') AS app FROM aleph_duty WHERE task_id=${input.taskId}`)[0]
+              : undefined;
+          if (input.taskId.startsWith("aleph-duty:") && !duty) return Option.none<TaskAgentRun>();
+          if (
+            duty &&
+            (!assignment ||
+              duty.phase !== "queued" ||
+              duty.worker !== input.agentId ||
+              duty.worker_version !== assignment.agent.updatedAt ||
+              duty.task_version !== assignment.task.updatedAt ||
+              !row.threadId.startsWith(
+                `task-agent-${input.taskId.startsWith("aleph-case:") ? "workspace" : "team"}-${duty.app === "none" ? "duty" : "desk"}-`,
+              ))
+          )
+            return Option.none<TaskAgentRun>();
           const inserted = yield* startAgentRunRow(row);
           if (inserted.length === 0) return Option.none<TaskAgentRun>();
+          if (duty)
+            yield* sql`UPDATE aleph_duty SET phase='active',revision=revision+1,run_id=${input.id},thread=${row.threadId},updated=${row.startedAt}
+            WHERE task_id=${input.taskId} AND phase='queued'`;
           if (reviewed?.status === "completed")
             yield* reserveAnswer(sql, reviewed, input.id, input.startedAt);
           if (reopenTaskStatus !== undefined) {

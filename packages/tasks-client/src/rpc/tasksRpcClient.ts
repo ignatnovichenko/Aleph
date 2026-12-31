@@ -64,6 +64,8 @@ export interface TasksWebRpcClient {
     readonly changeTeamQueue: RpcUnaryMethod<typeof BOTS_RPC_METHODS.changeTeamQueue>;
     readonly raiseTeamBudget: RpcUnaryMethod<typeof BOTS_RPC_METHODS.raiseTeamBudget>;
     readonly reviewResult: RpcUnaryMethod<typeof BOTS_RPC_METHODS.reviewResult>;
+    readonly staff: RpcUnaryMethod<typeof BOTS_RPC_METHODS.staff>;
+    readonly changeStaff: RpcUnaryMethod<typeof BOTS_RPC_METHODS.changeStaff>;
     readonly teamPermits: RpcUnaryMethod<typeof BOTS_RPC_METHODS.teamPermits>;
     readonly grantTeam: RpcUnaryMethod<typeof BOTS_RPC_METHODS.grantTeam>;
     readonly revokeTeam: RpcUnaryMethod<typeof BOTS_RPC_METHODS.revokeTeam>;
@@ -320,6 +322,9 @@ export function createTasksWebRpcClient(
         request("bots.raiseTeamBudget", "canMutateAgents", BOTS_RPC_METHODS.raiseTeamBudget, input),
       reviewResult: (input) =>
         request("bots.reviewResult", "canMutateAgents", BOTS_RPC_METHODS.reviewResult, input),
+      staff: (input) => request("bots.staff", "canReadAgents", BOTS_RPC_METHODS.staff, input),
+      changeStaff: (input) =>
+        request("bots.changeStaff", "canMutateAgents", BOTS_RPC_METHODS.changeStaff, input),
       teamPermits: (input) =>
         request("bots.teamPermits", "canReadAgents", BOTS_RPC_METHODS.teamPermits, input),
       grantTeam: (input) =>

@@ -64,6 +64,8 @@ import {
 import { makeLeadDirections } from "./LeadDirections.ts";
 import { makeTeamResult } from "./TeamResult.ts";
 import { makeTeamDecisions } from "./TeamDecisions.ts";
+import { makeStaff } from "./Staff.ts";
+import { ServerConfig } from "../../../../apps/server/src/config.ts";
 import { makeTeamProposal } from "./TeamProposal.ts";
 import { makeTeamRuns } from "./TeamRuns.ts";
 import { makeWorkspaces } from "../workspaces/Workspaces.ts";
@@ -255,6 +257,7 @@ export class BotService extends Context.Service<
     readonly raiseTeamBudget: ReturnType<typeof makeTeamRuns>["raiseBudget"];
     readonly teamPermits: ReturnType<typeof makeTeamRuns>["teamPermits"];
     readonly startDirection: ReturnType<typeof makeTeamRuns>["start"];
+    readonly staff: ReturnType<typeof makeStaff>;
     readonly teamProposal: ReturnType<typeof makeTeamProposal>;
     readonly draftFromChat: (input: DraftFromChat) => Effect.Effect<DraftOutline, TaskError>;
     readonly workspaces: ReturnType<typeof makeWorkspaces>;
@@ -367,6 +370,7 @@ const make = Effect.gen(function* () {
   const threadWorkspace = yield* ThreadWorkspaceService;
   const fileSystem = yield* FileSystem.FileSystem;
   const taskAgents = yield* TaskAgentService;
+  const staffHost = Option.getOrNull(yield* Effect.serviceOption(ServerConfig));
   const draftProvider = yield* Effect.serviceOption(TextGeneration);
   const draftSlots = yield* Semaphore.make(2);
   const draftError = () =>
@@ -1293,7 +1297,7 @@ const make = Effect.gen(function* () {
       { agentId: bot.agent.id, projectId: bot.projectId },
       canonical,
     );
-    const identity = `Bot identity: ${bot.agent.id}\nName: ${bot.agent.name}\nInstructions:\n${bot.agent.config.instructions}\nWorking project: ${bot.projectId}\nPermanent user chat: ${bot.threadId}\n${assignment}${ownerPreferences}${planningGuidance}${assignedLead ? "You are the owner's lead agent. Help directly with simple work. For a new multi-person request, first check bot_team_permissions in this direct owner chat. If an active permission clearly covers the entire request, the request is self-contained and asks to perform real work, use bot_team_delegate once, then return the team name and explain that the result will arrive here. Never delegate a discussion, status check, mere preference, request to wait, refinement of ongoing work or an unclear or sensitive request. Otherwise propose a saved workspace or scoped team for review. Never use bot_assign, task_create, agent_create or another delegation path to bypass review of a proposed team or workspace. Do not select full access, start parallel work without a matching explicit delegation permission or send anything outside this project on your own. Surface material risks and bring back a single checked result. A project rule or remembered preference never grants a permission.\n" : canonical ? delegation(bot) : ""}Use bot_history_search to search this bot's saved chat history.\n`;
+    const identity = `Bot identity: ${bot.agent.id}\nName: ${bot.agent.name}\nInstructions:\n${bot.agent.config.instructions}\nWorking project: ${bot.projectId}\nPermanent user chat: ${bot.threadId}\n${assignment}${ownerPreferences}${planningGuidance}${assignedLead ? "You are the owner's lead agent. Help directly with simple work. If the owner asks to staff a permanent team, allocate desks or create ongoing roles, use bot_team_list then bot_staff_prepare to recommend reuse and propose only missing roles. Give each a distinct responsibility and a concrete deliverable, choose a desktop only for roles that need a GUI. Mention that the owner can review the proposal in Desktops. No work starts on a proposal. Never use agent_create or grants to bypass staffing review. For a new multi-person request, first check bot_team_permissions in this direct owner chat. If an active permission clearly covers the entire request, the request is self-contained and asks to perform real work, use bot_team_delegate once, then return the team name and explain that the result will arrive here. Never delegate a discussion, status check, mere preference, request to wait, refinement of ongoing work or an unclear or sensitive request. Otherwise propose a saved workspace or scoped team for review. Never use bot_assign, task_create, agent_create or another delegation path to bypass review of a proposed team or workspace. Do not select full access, start parallel work without a matching explicit delegation permission or send anything outside this project on your own. Surface material risks and bring back a single checked result. A project rule or remembered preference never grants a permission.\n" : canonical ? delegation(bot) : ""}Use bot_history_search to search this bot's saved chat history.\n`;
     // The agent keeps its own memory: nothing is captured, sent or offered. The changed
     // fingerprint resends the block once after a switch, which voids earlier snapshots.
     if (bot.memoryMode === "agent") {
@@ -1439,6 +1443,14 @@ const make = Effect.gen(function* () {
     raiseTeamBudget: teamRuns.raiseBudget,
     teamPermits: teamRuns.teamPermits,
     startDirection: teamRuns.start,
+    staff: makeStaff(
+      sql,
+      repository,
+      taskAgents,
+      workspaces,
+      crypto.uuidV4(),
+      staffHost?.settingsPath,
+    ),
     teamProposal: makeTeamProposal(sql, repository, directions),
     telegram: yield* makeTelegram,
     workspaces,

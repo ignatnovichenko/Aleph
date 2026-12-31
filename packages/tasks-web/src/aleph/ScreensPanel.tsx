@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useMemo, type KeyboardEvent, type MouseEve
 import { useGT } from "gt-react";
 import {
   MonitorIcon,
+  ArrowLeftIcon,
+  CircleDotIcon,
   PlusIcon,
   HandIcon,
   PlayIcon,
@@ -17,8 +19,11 @@ import {
   CheckIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { Bot } from "@t3tools/tasks-contracts/v1";
+
+import { canRunWorkspaceStage, TaskId } from "@t3tools/tasks-contracts/v1";
+import { useOpenTask } from "../ui/openTask.ts";
+import { useDemonstration, LessonEditor, LessonIntro } from "./Demonstration.tsx";
+import { DesktopHub, useWorkforce, type HubProps } from "./DesktopHub.tsx";
 import type {
   ScreenAction,
   ScreenApp,
@@ -27,6 +32,7 @@ import type {
 import { createComputerUseWebRpcClient } from "../../../computer-use-web/src/rpc/computerUseRpcClient.ts";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { Input } from "../../../../apps/web/src/components/ui/input.tsx";
+import { Textarea } from "../../../../apps/web/src/components/ui/textarea.tsx";
 import { BotAvatar } from "../bots/botData.tsx";
 import { Choice } from "../workspaces/Fields.tsx";
 
@@ -48,9 +54,34 @@ const keyNames: Record<string, string> = {
 };
 const deps =
   "sudo pacman -S --needed xorg-server-xvfb python-gobject gtk3 libxtst dbus openbox chromium mousepad";
-type Props = { environmentId: EnvironmentId; bots: readonly Bot[]; chat: (bot: Bot) => void };
+type Props = Pick<
+  HubProps,
+  | "environmentId"
+  | "focusTask"
+  | "projectId"
+  | "bots"
+  | "chat"
+  | "lead"
+  | "openDraft"
+  | "workspace"
+  | "openTeam"
+>;
 
-export default function ScreensPanel({ environmentId, bots, chat }: Props) {
+export default function ScreensPanel({
+  environmentId,
+  projectId,
+  focusTask,
+  bots,
+  chat,
+  lead,
+  openDraft,
+  openTeam,
+  workspace,
+}: Props) {
+  const [panel, show] = useState<HubProps["initial"]>(focusTask ? "jobs" : "home");
+  const lesson = useDemonstration();
+  const task = useOpenTask();
+  const candidates = bots.filter((b) => canRunWorkspaceStage(b.agent, projectId));
   const gt = useGT();
   const api = useMemo(() => createComputerUseWebRpcClient(environmentId), [environmentId]);
   const [data, setData] = useState<Screens>();
@@ -76,7 +107,10 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
     writer: { name: "Writer", icon: FileIcon },
     calc: { name: "Calc", icon: SheetIcon },
   };
-  const live = data?.items.filter((s) => bots.some((b) => b.threadId === s.thread)) ?? [];
+  const live =
+    data?.items.filter((s) =>
+      bots.some((b) => (s.worker ? s.worker.agentId === b.agent.id : b.threadId === s.thread)),
+    ) ?? [];
   const available = bots.filter(
     (b) =>
       b.agent.enabled &&
@@ -85,10 +119,14 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
       !live.some((s) => s.thread === b.threadId),
   );
   const detached = bots.filter((b) => data?.detached.includes(b.threadId));
-  const current = live.find((s) => s.id === focus) ?? live[0];
-  const currentBot = bots.find((b) => b.threadId === current?.thread);
+  const current = live.find((s) => s.id === focus);
+  const currentBot = bots.find((b) =>
+    current?.worker ? current.worker.agentId === b.agent.id : b.threadId === current?.thread,
+  );
   const owner = available.find((b) => b.threadId === chosen) ?? available[0];
-  const opened = form || !live.length;
+  const opened = form;
+  const gallery = !form && !current && !lesson.session;
+  const staff = useWorkforce({ environmentId, projectId }, gallery, focusTask);
   const id = opened ? "" : (current?.id ?? "");
   const manual = !!current?.manual;
   const message = gt`Cannot open the display. Check the Linux packages below and try again.`;
@@ -105,7 +143,11 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
             id ? { kind: "frame", id } : { kind: "list" },
           );
           if (active && seq.current === version) {
-            setData(next);
+            setData((prev) =>
+              next.capacity
+                ? next
+                : { ...next, ...(prev?.capacity ? { capacity: prev.capacity } : {}) },
+            );
             setOffline(false);
             if (frame && rev === frameRev.current)
               setPreview({ id, image: "data:image/jpeg;base64," + frame });
@@ -154,6 +196,7 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
     check("");
     try {
       const next = await api.screen(action);
+      lesson.capture(action, next);
       if (action.kind === "create") {
         select(next.items.find((s) => s.thread === action.thread)?.id ?? "");
         creating(false);
@@ -180,7 +223,12 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
     spool.current = spool.current.then(async () => {
       if (epoch !== seq.current) return;
       try {
-        await api.screen(action);
+        const response = await api.screen(
+          action.kind === "click" && lesson.session?.phase === "live"
+            ? { ...action, describe: true }
+            : action,
+        );
+        lesson.capture(action, response);
       } catch {
         warn(refreshFailure);
       }
@@ -222,51 +270,83 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
     ];
     send({ kind: "key", id, keys });
   }
-  const disabled = !owner || busy || !data?.supported;
+  const disabled = !owner || busy || !data?.supported || data.capacity?.remaining === 0;
+  const back = () => {
+    creating(false);
+    select("");
+    lesson.clear();
+    warn("");
+    check("");
+  };
+  const goLesson = () => {
+    show("jobs");
+    back();
+  };
+  const editor = lesson.session ? (
+    <LessonEditor
+      lesson={lesson}
+      bots={candidates}
+      manual={manual}
+      owner={currentBot}
+      environmentId={environmentId}
+      projectId={projectId}
+      preview={() => api.screen({ kind: "preview", id })}
+      open={openDraft}
+      send={staff.send}
+      showJobs={goLesson}
+    />
+  ) : null;
   const caution = gt`Each desktop has its own screen, input and temporary app profile. It shares your Linux account and file permissions. Save your work outside the temporary profile before closing.`;
   return (
     <div className="@container mx-auto w-full max-w-[1280px] space-y-3 px-5 pb-5 text-sm">
-      <div className="flex items-center gap-1.5 overflow-x-auto border-b pb-2 empty:hidden">
-        {live.map((s) => (
-          <Button
-            variant={id === s.id ? "secondary" : "ghost"}
-            aria-pressed={id === s.id}
-            disabled={busy}
-            className="shrink-0"
-            key={s.id}
-            size="sm"
-            onClick={() => {
-              creating(false);
-              select(s.id);
-              warn("");
-            }}
-          >
-            <span
-              className={
-                s.manual
-                  ? "size-1.5 rounded-full bg-muted-foreground"
-                  : "size-1.5 rounded-full bg-emerald-500"
-              }
-            />
-            <bdi className="max-w-40 truncate">{s.name}</bdi>
+      {!gallery && !lesson.session && (
+        <div className="flex items-center gap-1.5 overflow-x-auto border-b pb-2 empty:hidden">
+          <Button size="sm" variant="ghost" onClick={back} disabled={busy}>
+            <ArrowLeftIcon />
+            {gt`Overview`}
           </Button>
-        ))}
-        {live.length > 0 && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="ms-auto shrink-0"
-            disabled={busy}
-            onClick={() => {
-              creating(true);
-              warn("");
-            }}
-          >
-            <PlusIcon />
-            {gt`New desktop`}
-          </Button>
-        )}
-      </div>
+          {live.map((s) => (
+            <Button
+              variant={id === s.id ? "secondary" : "ghost"}
+              aria-pressed={id === s.id}
+              disabled={busy}
+              className="shrink-0"
+              key={s.id}
+              size="sm"
+              onClick={() => {
+                creating(false);
+                lesson.clear();
+                select(s.id);
+                warn("");
+              }}
+            >
+              <span
+                className={
+                  s.manual
+                    ? "size-1.5 rounded-full bg-muted-foreground"
+                    : "size-1.5 rounded-full bg-emerald-500"
+                }
+              />
+              <bdi className="max-w-40 truncate">{s.name}</bdi>
+            </Button>
+          ))}
+          {live.length > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ms-auto shrink-0"
+              disabled={busy}
+              onClick={() => {
+                creating(true);
+                warn("");
+              }}
+            >
+              <PlusIcon />
+              {gt`New desktop`}
+            </Button>
+          )}
+        </div>
+      )}
       {offline && (
         <div role="alert" className="text-sm text-destructive">
           {refreshFailure}{" "}
@@ -282,7 +362,44 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
           {problem}
         </p>
       )}
-      {opened ? (
+      {gallery ? (
+        <DesktopHub
+          environmentId={environmentId}
+          projectId={projectId}
+          staff={staff}
+          live={live}
+          supported={!!data?.supported}
+          capacity={data?.capacity}
+          bots={candidates}
+          lead={lead}
+          chat={chat}
+          openDraft={openDraft}
+          openTeam={openTeam}
+          workspace={workspace}
+          focusTask={focusTask}
+          initial={panel}
+          report={show}
+          restore={!!detached.length}
+          select={select}
+          create={(training) => {
+            warn("");
+            lesson.start(training);
+            const first = training && live.find((s) => s.manual && !s.worker);
+            if (first) select(first.id);
+            else creating(true);
+          }}
+          preview={(currentId) => api.screen({ kind: "preview", id: currentId })}
+          take={async (currentId) => {
+            await act({ kind: "take", id: currentId });
+            select(currentId);
+          }}
+        />
+      ) : !current && lesson.session ? (
+        <div className="mx-auto max-w-lg space-y-3">
+          <p>{gt`The desktop closed. Review the steps you captured.`}</p>
+          {editor}
+        </div>
+      ) : opened ? (
         <div className="mx-auto max-w-[470px] space-y-4 py-[min(7vh,65px)]">
           <div className="flex items-center gap-3">
             <MonitorIcon className="size-7 stroke-[1.4] text-muted-foreground" />
@@ -290,8 +407,14 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
               <BotAvatar id={owner.agent.id} appearance={owner.appearance} state="idle" size={28} />
             )}
           </div>
-          <h2 className="text-xl font-semibold tracking-tight">{gt`A separate desktop for your agent`}</h2>
-          <p className="leading-relaxed text-muted-foreground">{gt`Open apps here and hand control to one chat. You can keep working on your screen or switch back to take over.`}</p>
+          <h2 className="text-xl font-semibold tracking-tight">
+            {lesson.ready ? gt`Teach by demonstration` : gt`A separate desktop for your agent`}
+          </h2>
+          <p className="leading-relaxed text-muted-foreground">
+            {lesson.ready
+              ? gt`Choose a chat for the example. Open an app on the new desktop and start recording when you are ready.`
+              : gt`Open apps here and hand control to one chat. You can keep working on your screen or switch back to take over.`}
+          </p>
           {owner ? (
             <div className="space-y-3.5">
               <div className="grid gap-1.5">
@@ -313,6 +436,9 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
                   onChange={(e) => rename(e.target.value)}
                 />
               </label>
+              {data?.capacity?.remaining === 0 && (
+                <p className="text-[13px] text-muted-foreground">{gt`All desktop slots are busy. Close an unused desktop or queue an assignment.`}</p>
+              )}
               <p className="text-xs leading-relaxed text-muted-foreground">{caution}</p>
               <Button
                 disabled={disabled}
@@ -374,13 +500,27 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
                   </span>
                 </span>
               </span>
-              <Button variant="outline" size="sm" onClick={() => chat(currentBot)}>
+              {manual && !lesson.session && !lesson.ready && (
+                <Button size="sm" variant="outline" onClick={() => lesson.start(true)}>
+                  <CircleDotIcon />
+                  {gt`Demonstrate`}
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  current.worker
+                    ? task.open(environmentId, TaskId.make(current.worker.taskId))
+                    : chat(currentBot)
+                }
+              >
                 <MessageCircleIcon />
-                {gt`Open chat`}
+                {current.worker ? gt`Open task` : gt`Open chat`}
               </Button>
               <Button
                 size="sm"
-                disabled={busy}
+                disabled={busy || !!lesson.session || lesson.ready}
                 onClick={() => void act({ kind: manual ? "resume" : "take", id })}
               >
                 {manual ? (
@@ -400,7 +540,7 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
                 size="icon-sm"
                 aria-label={gt`Close desktop`}
                 title={gt`Close desktop`}
-                disabled={busy}
+                disabled={busy || !!lesson.session}
                 onClick={() => check(confirm === id ? "" : id)}
               >
                 <PowerIcon />
@@ -416,96 +556,128 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
                 >{gt`Close desktop`}</Button>
               </div>
             )}
-            {manual && (
-              <div className="flex flex-wrap items-center gap-1 rounded-lg bg-muted/60 p-1">
-                {current.apps.map((app) => {
-                  const AppIcon = apps[app].icon;
-                  return (
-                    <Button
-                      size="sm"
-                      key={app}
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => void act({ kind: "launch", id, app })}
-                    >
-                      <AppIcon />
-                      {apps[app].name}
-                    </Button>
-                  );
-                })}
-                {!!current.apps.length && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    title="Alt + Tab"
-                    disabled={busy || offline}
-                    className="ms-auto"
-                    onClick={() => send({ kind: "key", id, keys: ["Alt_L", "Tab"] })}
-                  >
-                    <AppWindowMacIcon />
-                    {gt`Switch window`}
-                  </Button>
+            {lesson.ready && <LessonIntro lesson={lesson} id={id} />}
+            <div
+              className={
+                lesson.session
+                  ? "grid items-start gap-5 @3xl:grid-cols-[minmax(0,1fr)_clamp(328px,36cqw,416px)]"
+                  : ""
+              }
+            >
+              <div
+                className={
+                  lesson.session ? "min-w-0 space-y-3 @3xl:sticky @3xl:top-2" : "min-w-0 space-y-3"
+                }
+              >
+                {manual && (
+                  <div className="@container/tools flex flex-wrap items-center gap-1 rounded-lg bg-muted/60 p-1">
+                    {current.apps.map((app) => {
+                      const AppIcon = apps[app].icon;
+                      return (
+                        <Button
+                          size="sm"
+                          key={app}
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => void act({ kind: "launch", id, app })}
+                        >
+                          <AppIcon />
+                          {apps[app].name}
+                        </Button>
+                      );
+                    })}
+                    {!!current.apps.length && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={gt`Switch window`}
+                        title={gt`Switch window` + " · Alt + Tab"}
+                        disabled={busy || offline}
+                        className="ms-auto"
+                        onClick={() => send({ kind: "key", id, keys: ["Alt_L", "Tab"] })}
+                      >
+                        <AppWindowMacIcon />
+                        <span className="@max-[600px]/tools:sr-only">{gt`Switch window`}</span>
+                      </Button>
+                    )}
+                    {!current.apps.length && (
+                      <p>{gt`Install Chromium, Mousepad, Thunar or LibreOffice to open it here.`}</p>
+                    )}
+                  </div>
                 )}
-                {!current.apps.length && (
-                  <p>{gt`Install Chromium, Mousepad, Thunar or LibreOffice to open it here.`}</p>
+                <div className="relative mx-auto aspect-[8/5] w-full max-w-[max(460px,calc(160dvh-490px))] overflow-hidden rounded-[12px] border bg-muted shadow-sm">
+                  {preview.id === id && preview.image ? (
+                    <img
+                      src={preview.image}
+                      alt={current.name}
+                      tabIndex={manual ? 0 : -1}
+                      draggable={false}
+                      onKeyDown={keydown}
+                      onPaste={(e) => {
+                        if (!manual || offline || busy) return;
+                        e.preventDefault();
+                        const text = e.clipboardData.getData("text/plain");
+                        if (text.length > 4000) warn(gt`Paste up to 4,000 characters at once.`);
+                        else if (text) send({ kind: "paste", id, text });
+                      }}
+                      onClick={(e) => mouse(e, 1)}
+                      onContextMenu={(e) => mouse(e, 3)}
+                      onWheel={(e) => {
+                        if (manual && Math.abs(e.deltaY) > 3) mouse(e, e.deltaY < 0 ? 4 : 5);
+                      }}
+                      className="h-full w-full object-contain outline-none focus-visible:ring-2 focus-visible:ring-inset"
+                    />
+                  ) : (
+                    <div className="grid h-full place-items-center text-muted-foreground">{gt`Connecting…`}</div>
+                  )}
+                </div>
+                {manual ? (
+                  <form
+                    className="flex items-end gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!draft || busy || offline) return;
+                      send({ kind: "paste", id, text: draft });
+                      type("");
+                    }}
+                  >
+                    <Textarea
+                      size="sm"
+                      rows={1}
+                      className="min-w-0 flex-1 [&_textarea]:max-h-28 [&_textarea]:resize-none [&_textarea]:text-[13px]"
+                      value={draft}
+                      aria-label={gt`Click a field on the desktop, then enter text here`}
+                      onKeyDown={(event) => {
+                        if (
+                          event.key !== "Enter" ||
+                          event.shiftKey ||
+                          event.nativeEvent.isComposing
+                        )
+                          return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        event.currentTarget.form?.requestSubmit();
+                      }}
+                      onChange={(e) => type(e.target.value)}
+                      placeholder={gt`Click a field on the desktop, then enter text here`}
+                      maxLength={4000}
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="outline"
+                      disabled={!draft || busy || offline}
+                    >
+                      <SendIcon />
+                      {gt`Insert text`}
+                    </Button>
+                  </form>
+                ) : (
+                  <p className="text-xs text-muted-foreground">{gt`Use this agent’s chat with built-in Computer Use. Approvals still apply. Shell commands and other chats do not use this display.`}</p>
                 )}
               </div>
-            )}
-            <div className="relative mx-auto aspect-[8/5] w-full max-w-[max(460px,calc(160dvh-490px))] overflow-hidden rounded-[12px] border bg-muted shadow-sm">
-              {preview.id === id && preview.image ? (
-                <img
-                  src={preview.image}
-                  alt={current.name}
-                  tabIndex={manual ? 0 : -1}
-                  draggable={false}
-                  onKeyDown={keydown}
-                  onPaste={(e) => {
-                    if (!manual || offline || busy) return;
-                    e.preventDefault();
-                    const text = e.clipboardData.getData("text/plain");
-                    if (text.length > 4000) warn(gt`Paste up to 4,000 characters at once.`);
-                    else if (text) send({ kind: "paste", id, text });
-                  }}
-                  onClick={(e) => mouse(e, 1)}
-                  onContextMenu={(e) => mouse(e, 3)}
-                  onWheel={(e) => {
-                    if (manual && Math.abs(e.deltaY) > 3) mouse(e, e.deltaY < 0 ? 4 : 5);
-                  }}
-                  className="h-full w-full object-contain outline-none focus-visible:ring-2 focus-visible:ring-inset"
-                />
-              ) : (
-                <div className="grid h-full place-items-center text-muted-foreground">{gt`Connecting…`}</div>
-              )}
+              {editor}
             </div>
-            {manual ? (
-              <form
-                className="flex items-center gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!draft || busy) return;
-                  send({ kind: "paste", id, text: draft });
-                  type("");
-                }}
-              >
-                <Input
-                  value={draft}
-                  onChange={(e) => type(e.target.value)}
-                  placeholder={gt`Click a field on the desktop, then enter text here`}
-                  maxLength={4000}
-                />
-                <Button
-                  type="submit"
-                  size="sm"
-                  variant="outline"
-                  disabled={!draft || busy || offline}
-                >
-                  <SendIcon />
-                  {gt`Insert text`}
-                </Button>
-              </form>
-            ) : (
-              <p className="text-xs text-muted-foreground">{gt`Use this agent’s chat with built-in Computer Use. Approvals still apply. Shell commands and other chats do not use this display.`}</p>
-            )}
             <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
               <ShieldCheckIcon className="mt-0.5 size-4 shrink-0" />
               {caution}

@@ -22,7 +22,7 @@ import type { TaskChangedInput } from "./TaskAgentService.ts";
 // An addressed job may consult just its recipient. The authoritative team
 // or case binding is checked by the repository before it creates a run.
 export const addressedTask = (id: string) =>
-  id.startsWith("aleph-work:") || id.startsWith("aleph-case:");
+  id.startsWith("aleph-work:") || id.startsWith("aleph-case:") || id.startsWith("aleph-duty:");
 export const addressedAgent = (task: Task) => {
   const data = task.metadata;
   return data && typeof data === "object" && "botId" in data && Schema.is(TaskAgentId)(data.botId)

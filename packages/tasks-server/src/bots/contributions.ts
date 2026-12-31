@@ -66,6 +66,8 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     [M.changeTeamQueue]: AuthOrchestrationOperateScope,
     [M.raiseTeamBudget]: AuthOrchestrationOperateScope,
     [M.reviewResult]: AuthOrchestrationOperateScope,
+    [M.staff]: AuthOrchestrationOperateScope,
+    [M.changeStaff]: AuthOrchestrationOperateScope,
     [M.teamPermits]: AuthOrchestrationReadScope,
     [M.grantTeam]: AuthOrchestrationOperateScope,
     [M.revokeTeam]: AuthOrchestrationOperateScope,
@@ -121,6 +123,8 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
         [M.raiseTeamBudget]: (input) =>
           Effect.flatMap(BotService, (bots) => bots.raiseTeamBudget(input)),
         [M.reviewResult]: (input) => Effect.flatMap(BotService, (bots) => bots.reviewResult(input)),
+        [M.staff]: (input) => Effect.flatMap(BotService, (bots) => bots.staff.list(input)),
+        [M.changeStaff]: (input) => Effect.flatMap(BotService, (bots) => bots.staff.change(input)),
         [M.teamPermits]: (input) =>
           Effect.flatMap(BotService, (bots) => bots.teamPermits.list(input)),
         [M.grantTeam]: (input) =>
