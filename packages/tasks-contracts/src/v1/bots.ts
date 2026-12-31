@@ -366,6 +366,7 @@ export const Bot = Schema.Struct({
       teamProposalId: Schema.optional(TrimmedNonEmptyString),
       workspaceOfferId: Schema.optional(TrimmedNonEmptyString),
       workspaceConsultation: Schema.optional(Schema.Boolean),
+      mandateOffer: Schema.optional(Schema.Boolean),
       workspaceDiscussion: Schema.optional(
         Schema.Struct({ methodId: TrimmedNonEmptyString, questionId: TrimmedNonEmptyString }),
       ),

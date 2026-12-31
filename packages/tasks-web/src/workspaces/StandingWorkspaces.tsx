@@ -93,7 +93,13 @@ export function StandingSetup({
   const marker = label.trim();
   const available =
     source.phase === "done" &&
-    source.stages.every((s) => roster.get(s.agentId)?.agent.updatedAt === s.agentUpdatedAt);
+    source.stages.every(
+      (s) =>
+        roster.get(s.agentId)?.agent.updatedAt === s.agentUpdatedAt &&
+        (s.specialists ?? []).every(
+          (p) => roster.get(p.agentId)?.agent.updatedAt === p.agentUpdatedAt,
+        ),
+    );
   const valid = (v: string, max: number) =>
     Number.isInteger(Number(v)) && Number(v) > 0 && Number(v) <= max;
   const budget =
@@ -157,6 +163,11 @@ export function StandingSetup({
                 <p className="wrap-anywhere">
                   {i + 1}. <bdi>{s.name}</bdi> · <bdi>{s.agentName}</bdi>
                 </p>
+                {!!s.specialists?.length && (
+                  <p>
+                    {gt`Parallel work`} · {s.specialists.map((p) => p.agentName).join(", ")}
+                  </p>
+                )}
                 {agent?.updatedAt === s.agentUpdatedAt ? (
                   <AgentMode bot={roster.get(s.agentId)} />
                 ) : (

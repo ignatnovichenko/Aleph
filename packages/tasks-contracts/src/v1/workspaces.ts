@@ -68,7 +68,23 @@ export function availableWorkspaceSkills(
       /^[a-zA-Z][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*$/.test(s.name),
   );
 }
+export const StageSpecialist = Schema.Struct({
+  agentId: TaskAgentId,
+  agentUpdatedAt: IsoDateTime,
+  agentName: Title,
+  instruction: Instruction,
+});
+export type StageSpecialist = typeof StageSpecialist.Type;
+const ParallelResult = Schema.Struct({
+  name: Title,
+  instruction: Instruction,
+  taskId: TaskId,
+  runId: TrimmedNonEmptyString,
+  text: Schema.String,
+});
+export type ParallelResult = typeof ParallelResult.Type;
 export const WorkspaceStage = Schema.Struct({
+  specialists: Schema.optional(Schema.Array(StageSpecialist).check(Schema.isMaxLength(48))),
   kind: Schema.Literal("stage"),
   name: Title,
   role: Schema.optional(Title),
@@ -193,6 +209,7 @@ const DesktopCheck = Schema.Struct({
 });
 export type WorkspaceCheck = typeof DesktopCheck.Type;
 const Review = Schema.Struct({
+  reports: Schema.optional(Schema.Array(ParallelResult)),
   stage: NonNegativeInt,
   taskId: TaskId,
   runId: TrimmedNonEmptyString,
@@ -221,6 +238,26 @@ export const CaseHeader = Schema.Struct({
 export type CaseHeader = typeof CaseHeader.Type;
 export const WorkspaceCase = Schema.Struct({
   ...CaseHeader.fields,
+  // An active group owns a separate native task per specialist. Only its coordinator
+  // is allowed to deliver the final step result or hand work to the next step.
+  parallel: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        taskId: TaskId,
+        agentId: TaskAgentId,
+      }),
+    ),
+  ),
+  progress: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        taskId: TaskId,
+        status: Schema.String,
+        ready: Schema.Boolean,
+      }),
+    ),
+  ),
+  reports: Schema.optional(Schema.Array(ParallelResult)),
   rowChecks: Schema.optional(Schema.Array(SavedWorkspaceRows)),
   check: Schema.optional(DesktopCheck),
   instructions: Note,
@@ -475,7 +512,20 @@ export function isPortableWorkspaceText(text: string): boolean {
     )
   );
 }
+export const LeadMandate = Schema.Struct({
+  name: Title,
+  objective: Instruction,
+  steps: Schema.Array(Instruction).check(Schema.isMinLength(1), Schema.isMaxLength(12)),
+  deliverable: Instruction,
+  askBefore: Instruction,
+  cadence: Schema.Literals(["hourly", "daily", "weekdays", "weekly"]),
+  hour: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 23 })),
+  minute: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 59 })),
+  weekday: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })),
+});
+export type LeadMandate = typeof LeadMandate.Type;
 export const WorkspaceProposal = Schema.Union([
+  Schema.Struct({ id: Key, createdAt: IsoDateTime, mandate: LeadMandate }),
   WorkspaceOffer,
   WorkspaceConsultation,
   Schema.Struct({ id: Key, createdAt: IsoDateTime, design: WorkspaceDesign }),

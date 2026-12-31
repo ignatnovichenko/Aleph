@@ -210,6 +210,7 @@ interface BotRow {
   readonly teamProposalId: string | null;
   readonly workspaceOfferId: string | null;
   readonly workspaceConsultation: number;
+  readonly mandateOffer: number;
   readonly workspaceDiscussion: string | null;
   readonly workspaceCaseId: string | null;
   readonly leadSelected: number;
@@ -471,6 +472,9 @@ const make = Effect.gen(function* () {
     EXISTS(SELECT 1 FROM aleph_workspace_offers o JOIN aleph_lead l ON l.agent_id=o.agent_id AND l.revision=o.lead_revision
       WHERE o.agent_id=bots.agent_id AND o.thread_id=bots.thread_id AND o.project_id=bots.project_id
       AND o.offer_json IS NOT NULL AND json_type(o.offer_json,'$.question')='text') AS "workspaceConsultation",
+    EXISTS(SELECT 1 FROM aleph_workspace_offers o JOIN aleph_lead l ON l.agent_id=o.agent_id AND l.revision=o.lead_revision
+      WHERE o.agent_id=bots.agent_id AND o.thread_id=bots.thread_id AND o.project_id=bots.project_id
+      AND o.offer_json IS NOT NULL AND json_type(o.offer_json,'$.mandate')='object') AS "mandateOffer",
     (SELECT json_object('methodId',q.method_id,'questionId',q.id)
       FROM aleph_workspace_offers o JOIN aleph_lead l ON l.agent_id=o.agent_id AND l.revision=o.lead_revision
       JOIN aleph_questions q ON q.id=o.question_id AND q.project_id=o.project_id
@@ -516,6 +520,7 @@ const make = Effect.gen(function* () {
         ...(row.teamProposalId ? { teamProposalId: row.teamProposalId } : {}),
         ...(row.workspaceOfferId ? { workspaceOfferId: row.workspaceOfferId } : {}),
         ...(row.workspaceConsultation ? { workspaceConsultation: true } : {}),
+        ...(row.mandateOffer ? { mandateOffer: true } : {}),
         ...(row.workspaceDiscussion
           ? {
               workspaceDiscussion: JSON.parse(row.workspaceDiscussion) as {
@@ -1269,7 +1274,8 @@ const make = Effect.gen(function* () {
     if (input.createdBy === "user") yield* recordFirstUse("app.first_bot_chat");
     const assignedLead = canonical && bot.lead?.selected;
     const assignment = assignedLead
-      ? "For an explicit request to ASK a specialist or a workspace team, use bot_workspace_list, bot_workspace_members and bot_workspace_consult to prepare a question. If one named bot outside a workspace is requested, use bot_team_list then bot_workspace_consult with methodId null. Never delegate, assign tasks, message another bot or start a case for such a question. The owner approves it. Use bot_workspace_reply only when asked for the result.\n" +
+      ? "If the owner explicitly asks you to assume a scheduled responsibility, use bot_mandate_prepare for the editable plan, timing and escalation rules. Never activate it or duplicate it with another task. The owner's review is required. A one-time request is not a mandate.\n" +
+        "For an explicit request to ASK a specialist or a workspace team, use bot_workspace_list, bot_workspace_members and bot_workspace_consult to prepare a question. If one named bot outside a workspace is requested, use bot_team_list then bot_workspace_consult with methodId null. Never delegate, assign tasks, message another bot or start a case for such a question. The owner approves it. Use bot_workspace_reply only when asked for the result.\n" +
         "For a saved service or repeatable process, call bot_workspace_list first and use bot_workspace_prepare for a matching method. If the owner requests a NEW reusable process, propose its structure with bot_workspace_design instead. Only the user may save the workspace or start a reviewed case. Never duplicate that assignment with task_create or bot_assign. Report only returned case status.\n" +
         (yield* directions.context({
           agentId: bot.agent.id,

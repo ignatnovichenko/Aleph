@@ -103,8 +103,13 @@ export const makeWorkspaceFiles = Effect.gen(function* () {
         WHERE a.task_id=${task.id} AND a.agent_id=${agent.id} AND w.agent_updated_at=${agent.updatedAt}
           AND a.project_id=${task.projectId} AND w.sent=1 AND w.description=${task.description}`
       : yield* sql<Delivery>`SELECT w.files_json AS files,w.brief,w.handoff_name AS name,w.handoff_body AS body,
-       json_extract(c.snapshot_json,'$.stages['||json_extract(c.header_json,'$.current')||'].skill') AS skill
-       FROM aleph_case_tasks w JOIN aleph_cases c ON c.id=w.case_id AND c.task_id=w.task_id
+       CASE WHEN json_type(c.snapshot_json,'$.parallel') IS NULL THEN
+          json_extract(c.snapshot_json,'$.stages['||json_extract(c.header_json,'$.current')||'].skill') END AS skill
+       FROM aleph_case_tasks w JOIN aleph_cases c ON c.id=w.case_id
+         AND (c.task_id=w.task_id OR EXISTS (
+           SELECT 1 FROM json_each(c.snapshot_json,'$.parallel') p
+           WHERE json_extract(p.value,'$.taskId')=w.task_id AND json_extract(p.value,'$.agentId')=w.agent_id
+         ))
        WHERE w.task_id=${task.id} AND w.agent_id=${agent.id} AND w.agent_updated_at=${agent.updatedAt}
          AND c.phase='running' AND c.project_id=${task.projectId} AND w.description=${task.description}`;
     if (!stage) return yield* missing();

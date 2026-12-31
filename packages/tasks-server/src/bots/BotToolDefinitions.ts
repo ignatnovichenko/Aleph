@@ -3,6 +3,7 @@ import {
   ProposeTeam,
   TaskId,
   WorkspaceDesign,
+  LeadMandate,
 } from "@t3tools/tasks-contracts/v1";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
@@ -131,6 +132,16 @@ export const BotToolkit = Toolkit.make(
     parameters: Schema.Struct({
       offerId: Schema.NullOr(Schema.String.check(Schema.isMinLength(8), Schema.isMaxLength(100))),
     }),
+    success: McpSchema.CallToolResult,
+    failure: OrchestratorMcpFailure,
+  })
+    .addDependency(McpInvocationContext)
+    .addDependency(ThreadManagementService)
+    .annotate(McpSchema.EnabledWhen, hiddenFromOutsideClients),
+  Tool.make("bot_mandate_prepare", {
+    description:
+      "When the owner explicitly asks their lead for ongoing, scheduled responsibility, propose an editable plan. Use the user's language. Define objective, steps, deliverable and when to ask the owner. Use the requested local wall time. Weekday is 0 for Sunday through 6 for Saturday. For hourly use hour=0. For non-weekly use weekday=0. Include no credentials or private history. This does not schedule work, create tasks or grant access. Ask the owner to review it above the composer. Never set up another schedule for the same request.",
+    parameters: LeadMandate,
     success: McpSchema.CallToolResult,
     failure: OrchestratorMcpFailure,
   })

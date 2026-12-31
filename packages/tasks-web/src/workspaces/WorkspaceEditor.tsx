@@ -108,6 +108,10 @@ function StageForm({
   const gt = useGT();
   const { options, entries } = useBotOptions(project, roster, stage.skill);
   const member = stage.agentId ? roster.get(stage.agentId) : undefined;
+  const group = stage.specialists ?? [];
+  const available = options.filter(
+    (o) => o.id !== stage.agentId && !group.some((w) => w.agentId === o.id),
+  );
   const config = member?.agent.config;
   const entry = config ? entries.get(config.modelSelection.instanceId) : undefined;
   const mode = config?.runtimeMode ?? DEFAULT_RUNTIME_MODE;
@@ -161,7 +165,11 @@ function StageForm({
             onChange={(id) => {
               const bot = options.find((o) => o.id === id);
               if (bot && bot.id !== stage.agentId)
-                onChange({ agentId: bot.id, skill: bot.exactSkill ? stage.skill : undefined });
+                onChange({
+                  agentId: bot.id,
+                  skill: bot.exactSkill ? stage.skill : undefined,
+                  specialists: group.filter((w) => w.agentId !== bot.id),
+                });
             }}
           />
         </div>
@@ -176,6 +184,64 @@ function StageForm({
         limit={6000}
         placeholder={gt`What should the bot deliver?`}
       />
+      <div className="space-y-2 border-y py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-sm font-medium">
+            {gt`Parallel work`}
+            {group.length > 0 && " · " + group.length}
+          </div>
+          {available.length > 0 && group.length < 48 && (
+            <Choice
+              label={gt`Add a specialist`}
+              value={null}
+              options={available}
+              onChange={(v) => {
+                const id = available.find((o) => o.id === v)?.id;
+                const bot = id ? roster.get(id)?.agent : undefined;
+                if (bot)
+                  onChange({
+                    specialists: [
+                      ...group,
+                      {
+                        agentId: bot.id,
+                        agentName: bot.name,
+                        agentUpdatedAt: bot.updatedAt,
+                        instruction: "",
+                      },
+                    ],
+                  });
+              }}
+            />
+          )}
+        </div>
+        <p className="text-xs leading-relaxed text-muted-foreground">{gt`Specialists work independently on the same stage materials. The assigned bot combines their findings and flags conflicts.`}</p>
+        {group.map((role, i) => (
+          <div key={role.agentId} className="space-y-1.5 border-t pt-2">
+            <div className="flex items-center justify-between text-sm">
+              <span>{role.agentName}</span>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => onChange({ specialists: group.filter((a) => a !== role) })}
+              >{gt`Remove`}</Button>
+            </div>
+            {roster.get(role.agentId)?.agent.updatedAt !== role.agentUpdatedAt && (
+              <p className="text-xs text-destructive">{gt`The agent changed. Remove it and review the new settings before adding it again.`}</p>
+            )}
+            <StepNote
+              label={gt`Individual assignment`}
+              value={role.instruction}
+              limit={6000}
+              placeholder={gt`What should this specialist check or prepare?`}
+              onChange={(instruction) =>
+                onChange({
+                  specialists: group.map((a, j) => (j === i ? { ...a, instruction } : a)),
+                })
+              }
+            />
+          </div>
+        ))}
+      </div>
       <StepNote
         label={gt`For each new case`}
         value={stage.inputs ?? ""}
@@ -373,6 +439,12 @@ export function WorkspaceEditor({
     return !!(
       step.agentId &&
       roster.has(step.agentId) &&
+      (step.specialists ?? []).every(
+        (r) =>
+          r.instruction.trim() &&
+          r.agentId !== step.agentId &&
+          roster.get(r.agentId)?.agent.updatedAt === r.agentUpdatedAt,
+      ) &&
       (!step.skill ||
         step.skill.instanceId ===
           roster.get(step.agentId)?.agent.config.modelSelection.instanceId) &&

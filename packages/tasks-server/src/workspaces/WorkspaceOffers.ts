@@ -7,6 +7,7 @@ import {
   isPortableWorkspaceText,
   resolveWorkspace,
   type WorkspaceDesign,
+  type LeadMandate,
   type WorkspaceSave,
   type WorkspaceOfferInput,
   type WorkspaceStart,
@@ -78,7 +79,8 @@ export function makeWorkspaceOffers(
     lead: Lead,
     input:
       | { methodId: string; version: number; name: string; brief: string }
-      | { design: WorkspaceDesign },
+      | { design: WorkspaceDesign }
+      | { mandate: LeadMandate },
   ) {
     const prepared = yield* sql.withTransaction(
       Effect.gen(function* () {
@@ -99,10 +101,13 @@ export function makeWorkspaceOffers(
           yield* access.requireCurrent(lead.projectId, prior.id);
           const previous = yield* decode(prior.value);
           if (
-            "design" in input
-              ? !("design" in previous) ||
-                JSON.stringify(previous.design) !== JSON.stringify(input.design)
-              : !("methodId" in previous) || previous.methodId !== input.methodId
+            "mandate" in input
+              ? !("mandate" in previous) ||
+                JSON.stringify(previous.mandate) !== JSON.stringify(input.mandate)
+              : "design" in input
+                ? !("design" in previous) ||
+                  JSON.stringify(previous.design) !== JSON.stringify(input.design)
+                : !("methodId" in previous) || previous.methodId !== input.methodId
           )
             return yield* changed();
           return prior.id;
@@ -110,7 +115,10 @@ export function makeWorkspaceOffers(
         const id = yield* uuid;
         const createdAt = yield* workspaceNow;
         let offer: WorkspaceProposal;
-        if ("design" in input) {
+        if ("mandate" in input) {
+          if (lead.specialist) return yield* changed();
+          offer = { id, createdAt, mandate: input.mandate };
+        } else if ("design" in input) {
           const { design } = input;
           if (
             ![design.name, ...design.stages.flatMap((stage) => Object.values(stage))].every(

@@ -114,6 +114,10 @@ fs.writeFileSync(
   storeSource.replace("../../" + storeParser, "./offers.mjs"),
 );
 copyBinary(path.join(import.meta.dirname, "store.sh"), path.join(output, "aleph-store"));
+copy(
+  path.join(import.meta.dirname, "virtual-display.py"),
+  path.join(output, "resources", "virtual-display.py"),
+);
 for (const name of ["LICENSE", "TRADEMARK.md", "third-party-licenses"])
   copy(path.join(root, name), path.join(app, name));
 copy(path.join(import.meta.dirname, "README.ru.md"), path.join(output, "README.ru.md"));

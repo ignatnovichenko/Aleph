@@ -133,6 +133,7 @@ export const COMPUTER_USE_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     [COMPUTER_USE_RPC_METHODS.desktopReply]: AuthOrchestrationOperateScope,
     [COMPUTER_USE_RPC_METHODS.desktopBoard]: AuthOrchestrationOperateScope,
     [COMPUTER_USE_RPC_METHODS.desktopDecide]: AuthOrchestrationOperateScope,
+    [COMPUTER_USE_RPC_METHODS.screen]: AuthOrchestrationOperateScope,
     [COMPUTER_USE_RPC_METHODS.desktopWatch]: AuthOrchestrationOperateScope,
     [COMPUTER_USE_RPC_METHODS.openBrowser]: AuthOrchestrationOperateScope,
     [COMPUTER_USE_RPC_METHODS.closeBrowser]: AuthOrchestrationOperateScope,
@@ -176,6 +177,13 @@ export const COMPUTER_USE_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
               catch: rpcError,
             });
           }),
+        [COMPUTER_USE_RPC_METHODS.screen]: ({ action }) =>
+          Effect.flatMap(ComputerUseService, (svc) =>
+            Effect.tryPromise({
+              try: () => svc.screen!(action),
+              catch: rpcError,
+            }),
+          ),
         [COMPUTER_USE_RPC_METHODS.desktopWatch]: ({ action }) =>
           Effect.gen(function* () {
             const { computerUse } = yield* runtimeServices;

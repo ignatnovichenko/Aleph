@@ -168,6 +168,13 @@ const handlers = McpToolAccess.toLayer(
           ),
         ),
       ),
+      bot_mandate_prepare: McpToolAccess.writes((mandate) =>
+        result(
+          Effect.flatMap(leadCaller(true), (scope) =>
+            bots.workspaces.offers.prepare(scope, { mandate }),
+          ),
+        ),
+      ),
       bot_workspace_design: McpToolAccess.writes((design) =>
         result(
           Effect.flatMap(leadCaller(true), (scope) =>

@@ -6,6 +6,7 @@ import {
   BOTS_RPC_METHODS,
   TaskAgentId,
   canReceiveTeamTask,
+  canRunWorkspaceStage,
   type Bot,
   type LeadScope,
   type LeadDirection,
@@ -73,30 +74,48 @@ export function Contents({ product }: { product: Product }) {
           {product.members.map(member)}
         </>
       ) : (
-        product.steps.map((s, i) => (
-          <div className="space-y-1.5 py-3" key={i}>
-            <h4 className="font-medium">
-              {i + 1}. {s.name} <span className="ms-1 text-xs text-muted-foreground">{s.role}</span>
-            </h4>
-            <p className="whitespace-pre-wrap">{s.instruction}</p>
-            {s.inputs && (
+        <>
+          {product.crew && (
+            <div className="divide-y border-b">
+              <h4 className="py-2 font-medium">{gt`Team included`}</h4>
+              {product.crew.members.map(member)}
+            </div>
+          )}
+          {product.steps.map((s, i) => (
+            <div className="space-y-1.5 py-3" key={i}>
+              <h4 className="font-medium">
+                {i + 1}. {s.name}{" "}
+                <span className="ms-1 text-xs text-muted-foreground">
+                  {product.crew?.members[product.crew.assignments[i]!]?.name ?? s.role}
+                </span>
+              </h4>
+              <p className="whitespace-pre-wrap">{s.instruction}</p>
+              {product.crew?.parallel
+                ?.filter((p) => p.step === i)
+                .map((p) => (
+                  <p className="border-l ps-3 text-[13px]" key={p.member}>
+                    {product.crew?.members[p.member]?.name} · {p.instruction}
+                  </p>
+                ))}
+              {s.inputs && (
+                <p>
+                  <span className="text-muted-foreground">{gt`For each new case`} · </span>
+                  {s.inputs}
+                </p>
+              )}
               <p>
-                <span className="text-muted-foreground">{gt`For each new case`} · </span>
-                {s.inputs}
+                <span className="text-muted-foreground">{gt`Required checks`} · </span>
+                {s.checks}
               </p>
-            )}
-            <p>
-              <span className="text-muted-foreground">{gt`Required checks`} · </span>
-              {s.checks}
-            </p>
-            {s.stopWhen && (
-              <p>
-                <span className="text-muted-foreground">{gt`When to stop and ask you`} · </span>
-                {s.stopWhen}
-              </p>
-            )}
-          </div>
-        ))
+              {s.stopWhen && (
+                <p>
+                  <span className="text-muted-foreground">{gt`When to stop and ask you`} · </span>
+                  {s.stopWhen}
+                </p>
+              )}
+            </div>
+          ))}
+        </>
       )}
     </div>
   );
@@ -127,9 +146,38 @@ export function Install({
     [busy, working] = useState(false),
     [failed, error] = useState(false),
     [done, added] = useState(false);
-  const [ids, setIds] = useState<Record<number, string>>({});
-  const members =
-    product.kind === "team" ? product.members : product.kind === "agent" ? [product.member] : [];
+  const roster = c.bots.filter(
+    (b) =>
+      b.projectId === projectId &&
+      b.agent.id !== scope?.agentId &&
+      (product.kind === "workspace" ? canRunWorkspaceStage : canReceiveTeamTask)(
+        b.agent,
+        projectId,
+      ),
+  );
+
+  const profiles =
+    product.kind === "team"
+      ? product.members
+      : product.kind === "agent"
+        ? [product.member]
+        : product.kind === "workspace"
+          ? (product.crew?.members ?? [])
+          : [];
+  const [linkTeam, includeTeam] = useState(true);
+  const members = linkTeam ? profiles : [];
+  const [ids, setIds] = useState<Record<number, string>>(() => {
+    const suggested: Record<number, string> = {};
+    if (product.kind !== "agent") {
+      for (const [i, profile] of profiles.entries()) {
+        const match = roster.filter(
+          (b) => b.agent.name.trim().toLowerCase() === profile.name.trim().toLowerCase(),
+        );
+        if (match.length === 1) suggested[i] = match[0]!.agent.id;
+      }
+    }
+    return suggested;
+  });
   const [names, rename] = useState(() => members.map((m) => m.name));
   const [identity] = useState(() => ({
     direction: randomUUID(),
@@ -145,12 +193,6 @@ export function Install({
     };
   }, []);
   const mcp = useMcpServerDialog({ environmentId, onAdded: () => added(true) });
-  const roster = c.bots.filter(
-    (b) =>
-      b.projectId === projectId &&
-      b.agent.id !== scope?.agentId &&
-      canReceiveTeamTask(b.agent, projectId),
-  );
   const chosen = members.map((_, i) => created[i] ?? roster.find((b) => b.agent.id === ids[i]));
   const newNames = members.flatMap((_, i) => (chosen[i] ? [] : [names[i]!.trim().toLowerCase()]));
   const conflict =
@@ -161,6 +203,7 @@ export function Install({
     );
   const selected = chosen.flatMap((b) => (b ? [b.agent.id] : []));
   const duplicate = new Set(selected).size !== selected.length;
+  const missing = members.some((_, i) => !!ids[i] && ids[i] !== "new" && !chosen[i]);
   const needLead = product.kind === "team" && !scope;
   const needModel = newNames.length > 0 && (!selection || !write);
   const allowed =
@@ -168,6 +211,7 @@ export function Install({
     (canEdit &&
       (product.kind !== "workspace" || (draftScope && save)) &&
       (product.kind !== "team" || (change && !needLead)) &&
+      !missing &&
       !conflict &&
       !duplicate &&
       !needModel);
@@ -190,36 +234,8 @@ export function Install({
         );
         return;
       }
-      if (product.kind === "workspace") {
-        if (!draftScope) throw Error();
-        const draft: WorkDraft = {
-          id: randomUUID(),
-          name: title,
-          baseVersion: 0,
-          fromChat: false,
-          revision: 0,
-          rows: product.steps.map((step) => ({
-            key: randomUUID(),
-            picks: [],
-            step: {
-              ...step,
-              kind: "stage",
-              role: step.role || undefined,
-              agentId: null,
-              review: true,
-              templates: [],
-              skills: "",
-              tools: "",
-              example: "",
-            },
-          })),
-        };
-        const stored = await saveWorkDraft(draftScope, draft);
-        if (active.current) c.open({ kind: "edit", original: null, draft: stored });
-        return;
-      }
       const client = readTasksWebClient(environmentId).bots;
-      const before = await client.list({});
+      const before = members.length ? await client.list({}) : [];
       if (
         product.kind === "team" &&
         (!scope ||
@@ -242,7 +258,10 @@ export function Install({
                 b.agent.id === picked.agent.id &&
                 b.agent.updatedAt === picked.agent.updatedAt &&
                 b.projectId === projectId &&
-                canReceiveTeamTask(b.agent, projectId) &&
+                (product.kind === "workspace" ? canRunWorkspaceStage : canReceiveTeamTask)(
+                  b.agent,
+                  projectId,
+                ) &&
                 b.agent.id !== scope?.agentId,
             )
           )
@@ -276,6 +295,49 @@ export function Install({
         bots.push(b);
       }
       if (!active.current) return;
+      if (product.kind === "workspace") {
+        if (!draftScope) throw Error();
+        const draft: WorkDraft = {
+          id: randomUUID(),
+          name: title,
+          baseVersion: 0,
+          fromChat: false,
+          revision: 0,
+          rows: product.steps.map((step, index) => ({
+            key: randomUUID(),
+            picks: [],
+            step: {
+              ...step,
+              kind: "stage",
+              role: step.role || undefined,
+              agentId:
+                linkTeam && product.crew ? bots[product.crew.assignments[index]!]!.agent.id : null,
+              specialists: linkTeam
+                ? product.crew?.parallel
+                    ?.filter((p) => p.step === index)
+                    .map((p) => {
+                      const worker = bots[p.member]!.agent;
+                      return {
+                        agentId: worker.id,
+                        agentUpdatedAt: worker.updatedAt,
+                        agentName: worker.name,
+                        instruction: p.instruction,
+                      };
+                    })
+                : undefined,
+              review: true,
+              templates: [],
+              skills: "",
+              tools: "",
+              example: "",
+            },
+          })),
+        };
+        const stored = await saveWorkDraft(draftScope, draft);
+        if (bots.length) botsChanged();
+        if (active.current) c.open({ kind: "edit", original: null, draft: stored });
+        return;
+      }
       if (product.kind === "team" && scope) {
         await client.changeDirection({
           ...scope,
@@ -312,29 +374,63 @@ export function Install({
     <div className="space-y-4 pb-6">
       <Contents product={product} />
       <div className="text-[13px] leading-relaxed text-muted-foreground">
-        {product.kind === "workspace"
+        {product.kind === "workspace" && !members.length
           ? gt`This becomes an editable draft. Assign your own agents and files before saving it.`
           : product.kind === "mcp"
             ? gt`A separate confirmation is required in Tools.`
             : gt`New agents use your model and ask for approval. Existing agents keep their own instructions. Nothing starts automatically.`}
       </div>
+      {product.kind === "workspace" && product.crew && (
+        <div className="space-y-1.5">
+          <Check
+            value={linkTeam}
+            onChange={(v) => {
+              if (busy || Object.keys(created).length > 0) return;
+              includeTeam(v);
+              accept(false);
+            }}
+            label={gt`Assign this team to the draft`}
+          />
+          <p className="text-[13px] text-muted-foreground">{gt`Check the proposed matches. An agent assigned to several steps is added only once. You can change any step and attach your own files in the draft.`}</p>
+        </div>
+      )}
       {members.length > 0 && (
         <div className="divide-y">
           {members.map((m, i) => (
-            <div key={i} className="flex items-center gap-2 py-2">
-              <div className="min-w-0 flex-1 truncate text-sm">{m.name}</div>
-              {product.kind === "team" && (
-                <Choice
-                  value={chosen[i]?.agent.id ?? "new"}
-                  label={m.name}
-                  options={[
-                    { id: "new", name: gt`New agent` },
-                    ...roster.map((b) => ({ id: b.agent.id, name: b.agent.name })),
-                  ]}
-                  onChange={(id) => {
-                    if (!created[i] && !busy) setIds((old) => ({ ...old, [i]: id }));
-                  }}
-                />
+            <div key={i} className="flex flex-wrap items-center gap-2 py-2.5">
+              <div className="min-w-32 flex-1 text-sm">
+                <div className="font-medium wrap-anywhere">{m.name}</div>
+                {product.kind === "workspace" && product.crew && (
+                  <div className="mt-0.5 text-xs text-muted-foreground">
+                    {product.steps
+                      .flatMap((step, j) =>
+                        product.crew!.assignments[j] === i ||
+                        product.crew!.parallel?.some((p) => p.step === j && p.member === i)
+                          ? [step.name]
+                          : [],
+                      )
+                      .join(" · ")}
+                  </div>
+                )}
+              </div>
+              {created[i] ? (
+                <span className="text-sm">{created[i]?.agent.name}</span>
+              ) : (
+                product.kind !== "agent" && (
+                  <Choice
+                    value={ids[i] ?? "new"}
+                    label={m.name}
+                    options={[
+                      { id: "new", name: gt`New agent` },
+                      ...roster.map((b) => ({ id: b.agent.id, name: b.agent.name })),
+                    ]}
+                    onChange={(id) => {
+                      if (created[i] || busy) return;
+                      setIds((old) => ({ ...old, [i]: id }));
+                      accept(false);
+                    }}
+                  />
+                )
               )}
               {!chosen[i] && (
                 <Input
@@ -343,7 +439,10 @@ export function Install({
                   value={names[i]}
                   maxLength={64}
                   aria-label={m.name}
-                  onChange={(e) => rename(names.map((n, j) => (i === j ? e.target.value : n)))}
+                  onChange={(e) => {
+                    rename(names.map((n, j) => (i === j ? e.target.value : n)));
+                    accept(false);
+                  }}
                 />
               )}
             </div>
@@ -358,11 +457,13 @@ export function Install({
       )}
       {!allowed && !needLead && (
         <p className="text-sm text-destructive">
-          {conflict || duplicate
-            ? gt`Give new agents unique names and choose a different agent for each role.`
-            : needModel
-              ? gt`Choose a default model and check permission to create agents.`
-              : gt`You need permission to edit workspaces in this project.`}
+          {missing
+            ? gt`A selected agent is no longer available. Choose another agent.`
+            : conflict || duplicate
+              ? gt`Give new agents unique names and choose a different agent for each role.`
+              : needModel
+                ? gt`Choose a default model and check permission to create agents.`
+                : gt`You need permission to edit workspaces in this project.`}
         </p>
       )}
       {failed && (
@@ -370,6 +471,18 @@ export function Install({
           role="alert"
           className="text-sm text-destructive"
         >{gt`Check your agents and access before trying again. Agents already created are still in your project.`}</p>
+      )}
+      {members.length > 0 && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <span>
+            {gt`Create agents`} · {newNames.length}
+          </span>
+          {product.kind !== "agent" && (
+            <span>
+              {gt`Use existing agents`} · {selected.length}
+            </span>
+          )}
+        </div>
       )}
       <Check
         value={approved}

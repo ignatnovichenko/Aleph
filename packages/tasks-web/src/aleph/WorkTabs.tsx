@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 import {
   StoreIcon,
+  MonitorIcon,
   InboxIcon,
   ChartNoAxesCombinedIcon,
   BotIcon,
@@ -18,6 +19,7 @@ export function useWorkTabs() {
     { key: "workspaces", Icon: LayersIcon, title: gt`Workspaces` },
     { key: "agents", Icon: BotIcon, title: gt`Agents` },
     { key: "teams", Icon: UsersRoundIcon, title: gt`Teams` },
+    { key: "screens", Icon: MonitorIcon, title: gt`Desktops` },
     { key: "store", Icon: StoreIcon, title: gt`Store` },
   ] as const;
 }

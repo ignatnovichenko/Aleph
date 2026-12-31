@@ -25,12 +25,17 @@ export function workspaceRunAllowed(
       ))`.pipe(Effect.map((rows) => rows.length === 1));
   }
   return sql`SELECT 1 FROM aleph_case_tasks w
- JOIN aleph_cases c ON c.id=w.case_id AND c.task_id=w.task_id
+ JOIN aleph_cases c ON c.id=w.case_id
+   AND (c.task_id=w.task_id OR EXISTS(
+     SELECT 1 FROM json_each(c.snapshot_json,'$.parallel') p
+     WHERE json_extract(p.value,'$.taskId')=w.task_id AND json_extract(p.value,'$.agentId')=w.agent_id
+   ))
  JOIN tasks t ON t.id=w.task_id AND t.project_id=c.project_id
  JOIN bots b ON b.agent_id=w.agent_id AND b.project_id=c.project_id
  JOIN task_agents a ON a.id=w.agent_id AND a.updated_at=w.agent_updated_at
  WHERE w.task_id=${taskId} AND w.agent_id=${agentId} AND t.archived_at IS NULL
  AND t.description=w.description AND t.audience='agent' AND t.kind='task'
+ AND json_extract(t.metadata_json,'$.botId')=w.agent_id
  AND a.enabled=1 AND a.archived_at IS NULL AND a.run_on IS NULL AND c.phase='running'
  AND (${continuation ? 1 : 0}=1 OR (
     lower(trim(t.status))='to do' AND NOT EXISTS (SELECT 1 FROM task_agent_runs WHERE task_id=t.id)

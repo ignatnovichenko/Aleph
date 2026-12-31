@@ -27,6 +27,8 @@ import type {
 } from "@t3tools/computer-use-contracts/rpc";
 import { DesktopWatches } from "./DesktopWatches.ts";
 import { DesktopRequests, type DesktopGuard } from "./DesktopRequests.ts";
+import type { ScreenAction, Screens } from "@t3tools/computer-use-contracts/rpc";
+import { VirtualScreens } from "./VirtualScreens.ts";
 import { DesktopActions, OPEN_SKYDIVE_URL, desktopBackendName } from "./OpenSkydive.ts";
 import { ComputerUseLanes } from "./ComputerUseLanes.ts";
 import { normalizeComputerUseBackendArgs } from "./ComputerUseBackendArgs.ts";
@@ -72,6 +74,8 @@ export interface ComputerUseToolResult {
 
 export interface ComputerUseServiceShape {
   readonly watches?: DesktopWatches;
+  readonly screen?: (action: ScreenAction) => Promise<Screens>;
+  readonly closeScreens?: () => void;
   readonly assignmentNote?: (threadId: string, messageId: string) => string | undefined;
   readonly desktopBoard?: (cursor?: string, signal?: AbortSignal) => Promise<DesktopBoard>;
   readonly finishDesktop?: (thread: string, messageId: string) => void;
@@ -335,6 +339,7 @@ export function createComputerUseService(
   });
   const desk = new DesktopRequests(serverConfig.settingsPath);
   const desktopActions = new DesktopActions(client);
+  const screens = new VirtualScreens(serverConfig.settingsPath, (thread) => desk.interrupt(thread));
   let status: ComputerUseSnapshot["status"] = "stopped";
   let lastError: string | undefined;
   let lastDoctor: ComputerUseDoctorResult | undefined;
@@ -408,15 +413,23 @@ export function createComputerUseService(
     callTool: (
       input: Request,
       permit?: { approved: boolean; target?: DesktopSession },
+      screenVersion?: number,
     ) => Promise<ComputerUseToolResult>;
   } = {
     finishDesktop: (thread, id) => desk.finish(thread, id),
-    assignmentNote: (thread, message) => desk.assignmentNote(thread, message),
+    assignmentNote: (thread, message) =>
+      [screens.note(thread), desk.assignmentNote(thread, message)].filter(Boolean).join("\n") ||
+      undefined,
+    screen: (request) => screens.request(request),
+    closeScreens: () => screens.close(),
     desktopBoard: (cursor, signal) => desk.board(cursor, signal),
     desktopDecide: async (decision, guard) => {
       const current = desk.decide(decision, await readSettings(), guard);
       if (decision.kind === "pause") watches.pause(decision.thread);
-      if (decision.kind === "halt") watches.pause();
+      if (decision.kind === "halt") {
+        watches.pause();
+        await screens.pauseAll();
+      }
       return current;
     },
     snapshot: async () => snapshotFor(await readSettings()),
@@ -494,7 +507,7 @@ export function createComputerUseService(
       const decision = evaluateComputerUsePolicy({ ...input, settings });
       return { required: decision.requiresApproval, detail: decision.detail };
     },
-    callTool: async (input, permit) => {
+    callTool: async (input, permit, screenVersion = 0) => {
       const settings = await readSettings();
       input.signal?.throwIfAborted();
       const tool = getComputerUseToolDefinition(input.toolName);
@@ -536,6 +549,17 @@ export function createComputerUseService(
               "This desktop operation requires a live thread and support from the selected engine.",
             args: decision.sanitizedArgs,
           });
+        const screen = screens.route(input.thread, screenVersion);
+        if (
+          screen &&
+          (sky || settings.binaryPath !== COMPUTER_USE_DEFAULT_BINARY_PATH || input.subagent)
+        ) {
+          throw new Error(
+            "Separate screens require the built-in Linux executor in the assigned chat.",
+          );
+        }
+        const targetClient = screen?.client ?? client;
+        const targetActions = screen?.actions ?? desktopActions;
         status = "starting";
         const resolvedSettings = executionSettings(settings);
         if (sky && !lastBackendToolNames.has("observe"))
@@ -543,7 +567,7 @@ export function createComputerUseService(
         input.signal?.throwIfAborted();
         const result =
           sky || (input.actor && tool.backendName !== "list_apps")
-            ? await desktopActions.call({
+            ? await targetActions.call({
                 tool,
                 settings: resolvedSettings,
                 actor: input.actor!,
@@ -552,7 +576,7 @@ export function createComputerUseService(
                 ...(permit?.target ? { target: permit.target } : {}),
                 ...(input.signal ? { signal: input.signal } : {}),
               })
-            : await client.callTool({
+            : await targetClient.callTool({
                 settings: resolvedSettings,
                 backendName: tool.backendName,
                 args: normalizeComputerUseBackendArgs(tool.backendName, input.args),
@@ -580,7 +604,7 @@ export function createComputerUseService(
         if (lastBackendToolNames.size === 0) {
           // A call can be what starts the backend, so record its tools once here.
           // A failed listing must not fail a call that already ran.
-          lastBackendToolNames = await client
+          lastBackendToolNames = await targetClient
             .listTools(resolvedSettings)
             .then((tools) => new Set(tools.map((backendTool) => backendTool.name)))
             .catch(() => lastBackendToolNames);
@@ -619,17 +643,18 @@ export function createComputerUseService(
     stop: () => {
       desk.reset();
       watches.cancelAll();
-      return lanes.reset(service.stop);
+      return screens.pauseAll().then(() => lanes.reset(service.stop));
     },
     restart: () => {
       desk.reset();
       watches.cancelAll();
-      return lanes.reset(service.restart);
+      return screens.pauseAll().then(() => lanes.reset(service.restart));
     },
     callTool: (request) => {
       const tool = getComputerUseToolDefinition(request.toolName);
       if (!tool) return service.callTool(request);
       const input = { ...request, args: structuredClone(request.args) };
+      const version = screens.version(request.thread);
       return readSettings()
         .then((settings) => {
           const policy = evaluateComputerUsePolicy({ ...input, settings });
@@ -639,11 +664,12 @@ export function createComputerUseService(
               reason: policy.reason ?? "Blocked.",
               args: policy.sanitizedArgs,
             });
+          const route = screens.route(input.thread, version);
           return desk.run(
             { ...input, tool, requireApproval: policy.requiresApproval },
             (outerSignal, permit) =>
-              lanes.run(tool, input.args.app, outerSignal, (signal) =>
-                service.callTool({ ...input, signal }, permit),
+              (route?.lanes ?? lanes).run(tool, input.args.app, outerSignal, (signal) =>
+                service.callTool({ ...input, signal }, permit, version),
               ),
           );
         })
@@ -680,6 +706,7 @@ export const ComputerUseServiceLive = Layer.effect(
       (service) =>
         Effect.promise(() => {
           service.watches?.close();
+          service.closeScreens?.();
           return service.stop().catch(() => undefined);
         }),
     );

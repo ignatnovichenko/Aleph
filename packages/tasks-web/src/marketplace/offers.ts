@@ -3,6 +3,12 @@
 export const kinds = ["agent", "team", "workspace", "mcp"] as const;
 export type Kind = (typeof kinds)[number];
 export type Member = { name: string; role: string; instructions: string };
+// Package-local indices link stages to reusable roles. No project or bot identifiers cross devices.
+export type Crew = {
+  members: Member[];
+  assignments: number[];
+  parallel?: { step: number; member: number; instruction: string }[];
+};
 export type Step = {
   name: string;
   role: string;
@@ -14,7 +20,7 @@ export type Step = {
 export type Product =
   | { kind: "agent"; member: Member }
   | { kind: "team"; members: Member[]; goal: string; outcome: string; askBefore: string }
-  | { kind: "workspace"; steps: Step[] }
+  | { kind: "workspace"; steps: Step[]; crew?: Crew }
   | { kind: "mcp"; name: string; url: string };
 export type Price =
   | { mode: "free" }
@@ -124,8 +130,48 @@ function parseStep(data: unknown): Step {
 export function parseProduct(data: unknown): Product {
   const kind = (data as Shape)?.kind;
   if (kind === "agent") return { kind, member: parseMember(object(data, "kind member").member) };
-  if (kind === "workspace")
-    return { kind, steps: list(object(data, "kind steps").steps, 64, parseStep) };
+  if (kind === "workspace") {
+    const linked = Object.hasOwn(data as Shape, "crew");
+    const x = object(data, linked ? "kind steps crew" : "kind steps");
+    const steps = list(x.steps, 64, parseStep);
+    if (!linked) return { kind, steps };
+    const grouped = !!x.crew && Object.hasOwn(x.crew as Shape, "parallel");
+    const crew = object(x.crew, grouped ? "members assignments parallel" : "members assignments");
+    const members = list(crew.members, 64, parseMember);
+    const assignments = list(crew.assignments, steps.length, (i) => {
+      if (typeof i !== "number" || !Number.isInteger(i) || i < 0 || i >= members.length)
+        throw Error("role");
+      return i;
+    });
+    const used = new Set(assignments);
+    const groups = assignments.map((i) => new Set([i]));
+    const parallel = grouped
+      ? list(crew.parallel, steps.length * 48, (r) => {
+          const { step, member, instruction } = object(r, "step member instruction");
+          if (
+            typeof step !== "number" ||
+            typeof member !== "number" ||
+            !Number.isInteger(step) ||
+            !Number.isInteger(member) ||
+            !groups[step] ||
+            !members[member] ||
+            groups[step]!.has(member) ||
+            groups[step]!.size >= 49
+          )
+            throw Error("group");
+          groups[step]!.add(member);
+          used.add(member);
+          return { step, member, instruction: cleanText(instruction, 6000) };
+        })
+      : undefined;
+    if (
+      assignments.length !== steps.length ||
+      used.size !== members.length ||
+      new Set(members.map((m) => m.name.toLowerCase())).size !== members.length
+    )
+      throw Error("roles");
+    return { kind, steps, crew: { members, assignments, ...(parallel ? { parallel } : {}) } };
+  }
   if (kind === "team") {
     const t = object(data, "kind members goal outcome askBefore");
     const members = list(t.members, 24, parseMember);

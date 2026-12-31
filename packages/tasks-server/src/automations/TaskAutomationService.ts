@@ -1,9 +1,11 @@
 import {
   automationTaskCreator,
+  type TaskAgentId,
   TaskId,
   type TaskAutomation,
   type TaskAutomationRunOutcome,
 } from "@t3tools/tasks-contracts/v1";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -76,6 +78,33 @@ const make = Effect.gen(function* () {
   const agents = yield* TaskAgentService;
   const crypto = yield* SecureRandom.SecureRandom;
   const analytics = yield* Effect.serviceOption(AnalyticsService);
+  const storage = yield* Effect.serviceOption(SqlClient.SqlClient);
+  // Only an approved proposal may target the appointed lead. Revalidate it
+  // at every slot, even if a generic automation editor re-enabled it.
+  const mandateTarget = Effect.fn("TaskAutomationService.mandateTarget")(function* (
+    a: TaskAutomation,
+  ) {
+    if (Option.isNone(storage) || !a.sourceThreadId) return null;
+    const sql = storage.value;
+    const [row] = yield* sql<{
+      id: TaskAgentId;
+      at: string;
+      revision: number;
+    }>`SELECT b.agent_id AS id, w.updated_at AS at, l.revision
+      FROM bots b JOIN aleph_lead l ON l.agent_id=b.agent_id
+      JOIN task_agents w ON w.id=b.agent_id
+      JOIN task_automations t ON t.id=${a.id} AND t.status='enabled' AND t.updated_at=${a.updatedAt}
+      WHERE b.project_id=${a.projectId} AND b.thread_id=${a.sourceThreadId}
+      AND w.enabled=1 AND w.archived_at IS NULL AND w.run_on IS NULL`;
+    if (
+      !row ||
+      a.createdBy !== "aleph-lead:" + row.revision + ":" + row.at ||
+      a.template.tags.length !== 1 ||
+      a.template.tags[0] !== "bot:" + row.id
+    )
+      return null;
+    return row.id;
+  });
 
   const now = Effect.map(DateTime.now, DateTime.formatIso);
   const recordFired = (
@@ -174,6 +203,7 @@ const make = Effect.gen(function* () {
   const createTaskForSlot = Effect.fn("TaskAutomationService.createTaskForSlot")(function* (
     automation: TaskAutomation,
     slot: string,
+    target?: TaskAgentId,
   ) {
     const timestamp = yield* now;
     const task: PersistTaskInput = {
@@ -188,7 +218,9 @@ const make = Effect.gen(function* () {
       assigneeAgentRunId: null,
       sourceThreadId: null,
       sourceRunId: null,
+      ...(target ? { audience: "agent" as const, kind: "task" as const } : {}),
       metadata: {
+        ...(target ? { botId: target, targetAgentId: target } : {}),
         source: "automation",
         automationId: automation.id,
         automationName: automation.name,
@@ -208,6 +240,16 @@ const make = Effect.gen(function* () {
 
   const fire = Effect.fn("TaskAutomationService.fire")(
     function* (automation: TaskAutomation, slot: string, nextRunAt: string) {
+      const mandate = automation.id.startsWith("aleph-mandate-");
+      const target = mandate ? yield* mandateTarget(automation) : undefined;
+      if (target === null) {
+        yield* park(
+          automation,
+          "Lead or permissions changed. Review the assignment in the lead chat.",
+          automation.failureCount,
+        );
+        return;
+      }
       const claimedAt = yield* now;
       // The slot is claimed pessimistically: if the process dies between the
       // claim and the task write, the run record honestly reads as a failure
@@ -239,7 +281,7 @@ const make = Effect.gen(function* () {
         return;
       }
 
-      const task = yield* createTaskForSlot(automation, slot);
+      const task = yield* createTaskForSlot(automation, slot, target);
       yield* recordOutcome(automation, slot, "created", task.id, null);
       yield* recordFired("started", "task_created");
       yield* persistSchedule(automation, {

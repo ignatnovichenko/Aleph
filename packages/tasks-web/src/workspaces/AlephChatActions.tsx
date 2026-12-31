@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { LeadMandates, type MandateReview } from "../aleph/LeadMandates.tsx";
 import { TeamProposalNotice } from "../aleph/TeamProposalNotice.tsx";
 import { TelegramInbox } from "../aleph/TelegramInbox.tsx";
 import { useGT } from "gt-react";
@@ -120,6 +121,7 @@ function Actions({ environmentId, threadId, projectId, bot }: Scope & { bot?: Bo
     BOTS_RPC_METHODS.workspaceOffer,
   );
   const [view, setView] = useState<View | null>(null);
+  const [mandate, setMandate] = useState<MandateReview | null>(null);
   const [consultation, setConsultation] = useState<WorkspaceConsultation | null>(null);
   const chat = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.workspaceChat);
   const canWrite = access.canMutateAgents && access.canMutateTasks;
@@ -146,6 +148,10 @@ function Actions({ environmentId, threadId, projectId, bot }: Scope & { bot?: Bo
       const client = readTasksWebClient(environmentId).bots;
       const offer = await client.workspaceOffer({ projectId, id, threadId, action });
       if (!alive.current || !offer || action === "dismiss") return;
+      if ("mandate" in offer) {
+        setMandate(offer);
+        return;
+      }
       if ("question" in offer) {
         setConsultation(offer);
         return;
@@ -182,6 +188,14 @@ function Actions({ environmentId, threadId, projectId, bot }: Scope & { bot?: Bo
   const title = gt`Workspaces`;
   return (
     <>
+      {bot?.lead?.selected && access.canMutateAutomations && canWrite && (
+        <LeadMandates
+          environmentId={environmentId}
+          bot={bot}
+          proposal={mandate}
+          close={() => setMandate(null)}
+        />
+      )}
       {id && offers && access.canMutateAgents && access.canMutateTasks ? (
         <div className="flex items-center rounded-full border bg-background shadow-xs">
           <Button
@@ -190,9 +204,11 @@ function Actions({ environmentId, threadId, projectId, bot }: Scope & { bot?: Bo
             variant="ghost"
             onClick={() => void handle("open")}
           >
-            {bot?.lead?.workspaceConsultation
-              ? gt`Review the question`
-              : gt`Review workspace draft`}
+            {bot?.lead?.mandateOffer
+              ? gt`Review the ongoing assignment`
+              : bot?.lead?.workspaceConsultation
+                ? gt`Review the question`
+                : gt`Review workspace draft`}
           </Button>
           <Button
             disabled={busy}

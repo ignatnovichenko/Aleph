@@ -29,6 +29,7 @@ import WorkBoard from "./WorkBoard.tsx";
 import ProcessDirectory from "./ProcessDirectory.tsx";
 import { useWorkTabs, type WorkTab } from "./WorkTabs.tsx";
 
+const ScreensPanel = lazy(() => import("./ScreensPanel.tsx"));
 const Store = lazy(() => import("../marketplace/Store.tsx"));
 const Direction = lazy(() =>
   import("./LeadDirections.tsx").then((m) => ({ default: m.LeadDirections })),
@@ -399,6 +400,10 @@ function ForProject({
             />
           ) : !data ? (
             <div className="p-6 text-sm text-muted-foreground">{!error && gt`Loading…`}</div>
+          ) : tab === "screens" ? (
+            <Suspense fallback={null}>
+              <ScreensPanel environmentId={environmentId} bots={bots} chat={chat} />
+            </Suspense>
           ) : tab === "store" ? (
             <Suspense fallback={null}>
               <Store

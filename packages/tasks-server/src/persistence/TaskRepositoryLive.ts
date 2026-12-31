@@ -1906,6 +1906,7 @@ const makeTaskRepository = Effect.gen(function* () {
         FROM tasks
         WHERE archived_at IS NULL
           AND json_extract(metadata_json, '$.automationId') = ${id}
+          AND (${id} NOT LIKE 'aleph-mandate-%' OR lower(trim(status)) NOT IN ('done','cancelled','canceled'))
       `,
   });
 

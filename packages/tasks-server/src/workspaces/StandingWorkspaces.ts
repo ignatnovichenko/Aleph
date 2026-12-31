@@ -127,7 +127,7 @@ export function makeStandingWorkspaces<R>(
       rule,
       steps: source.stages.map((s) => ({
         name: s.name,
-        agent: s.agentName,
+        agent: [s.agentName, ...(s.specialists ?? []).map((p) => p.agentName)].join(", "),
         review: needsWorkspaceReview(s),
         previous: s.receivePrevious,
       })),

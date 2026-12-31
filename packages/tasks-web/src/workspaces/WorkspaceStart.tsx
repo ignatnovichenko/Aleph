@@ -65,7 +65,13 @@ export function WorkspaceStart({
   const reviewed = review ?? roster;
   const recipients = stages.map((_, i) => picks.filter((f) => grants[i]!.keys.has(f.key)));
   const issue = () => {
-    if (stages.some((s) => !roster.has(s.agentId)))
+    if (
+      stages.some(
+        (s) =>
+          !roster.has(s.agentId) ||
+          s.specialists?.some((p) => roster.get(p.agentId)?.agent.updatedAt !== p.agentUpdatedAt),
+      )
+    )
       return gt`Replace unavailable bots before starting.`;
     if (
       stages.some(
@@ -218,6 +224,23 @@ export function WorkspaceStart({
                   <h4 className="font-medium wrap-anywhere">
                     {index + 1}. <bdi>{stage.name}</bdi>
                   </h4>
+                  {!!stage.specialists?.length && (
+                    <div className="my-2 space-y-1.5 border-l-2 ps-3 text-sm">
+                      <div className="font-medium">
+                        {gt`Parallel work`} · {stage.specialists.length}
+                      </div>
+                      {stage.specialists.map((p) => (
+                        <div key={p.agentId}>
+                          <bdi>{p.agentName}</bdi> · {p.instruction}
+                          <AgentMode bot={reviewed.get(p.agentId)} />
+                        </div>
+                      ))}
+                      <p className="text-xs text-muted-foreground">{gt`All listed specialists receive this step’s files, brief and any previous result you share.`}</p>
+                      <div>
+                        {gt`Combines the results`} · {bot?.agent.name}
+                      </div>
+                    </div>
+                  )}
                   {stage.inputs?.trim() && (
                     <p className="text-sm leading-relaxed wrap-anywhere">
                       <span className="text-muted-foreground">{gt`For each new case`} · </span>

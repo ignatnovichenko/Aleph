@@ -76,6 +76,21 @@ export function makeWorkspaceLibrary(
       ? agent.value
       : null;
   });
+  const validateSpecialists = Effect.fn("WorkspaceLibrary.validateSpecialists")(function* (
+    projectId: ProjectId,
+    stage: import("@t3tools/tasks-contracts/v1").WorkspaceStage,
+    local: Map<TaskAgentId, TaskAgent>,
+  ) {
+    const ids = new Set([stage.agentId]);
+    for (const role of stage.specialists ?? []) {
+      if (ids.has(role.agentId)) return yield* changed();
+      const bot = local.get(role.agentId) ?? (yield* localAgent(projectId, role.agentId));
+      if (!bot || bot.updatedAt !== role.agentUpdatedAt || bot.name !== role.agentName)
+        return yield* changed();
+      ids.add(role.agentId);
+      local.set(role.agentId, bot);
+    }
+  });
   const persist = Effect.fn("WorkspaceLibrary.persist")(function* (
     { projectId, method }: WorkspaceSave,
     claimed: readonly WorkspaceFile[],
@@ -121,6 +136,7 @@ export function makeWorkspaceLibrary(
         const bot = stageBots.get(step.agentId) ?? (yield* localAgent(projectId, step.agentId));
         if (!bot) return yield* changed();
         stageBots.set(step.agentId, bot);
+        yield* validateSpecialists(projectId, step, stageBots);
         if (step.skill) yield* files.lookupSkill(projectId, bot, step.skill, false);
         if (
           getProviderAttachmentLimitError(step.templates) ||
@@ -190,6 +206,7 @@ export function makeWorkspaceLibrary(
       const bot = roster.get(current.agentId) ?? (yield* localAgent(projectId, current.agentId));
       if (!bot || bot.updatedAt !== current.agentUpdatedAt) return yield* changed();
       roster.set(bot.id, bot);
+      if (stage.specialists?.length) return yield* invalid();
     }
     const at = yield* workspaceNow;
     for (const method of all) {
@@ -224,6 +241,7 @@ export function makeWorkspaceLibrary(
       if (stage.skill && stage.skill.instanceId !== bot.config.modelSelection.instanceId)
         return yield* changed();
       roster.set(bot.id, bot);
+      yield* validateSpecialists(input.projectId, stage, roster);
       if (grant.files.some((f) => !sources[f]) || new Set(grant.files).size !== grant.files.length)
         return yield* badFiles();
       const list = [...stage.templates, ...grant.files.map((i) => sources[i]!)];

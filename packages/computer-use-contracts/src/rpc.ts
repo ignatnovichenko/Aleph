@@ -6,6 +6,8 @@ import {
   DesktopWatchResponse,
 } from "./desktop.ts";
 export * from "./desktop.ts";
+import { ScreenAction, Screens } from "./screens.ts";
+export * from "./screens.ts";
 import { PocketAction, PocketBoard } from "./pocket.ts";
 export * from "./pocket.ts";
 import { TrimmedNonEmptyString, MessageId } from "@t3tools/contracts/baseSchemas";
@@ -101,6 +103,7 @@ export class ComputerUseRpcError extends Schema.TaggedError<ComputerUseRpcError>
 
 export const COMPUTER_USE_RPC_METHODS = {
   desktopPocket: `${COMPUTER_USE_RPC_NAMESPACE}.desktopPocket`,
+  screen: `${COMPUTER_USE_RPC_NAMESPACE}.screen`,
   desktopWatch: `${COMPUTER_USE_RPC_NAMESPACE}.desktopWatch`,
   desktopReply: `${COMPUTER_USE_RPC_NAMESPACE}.desktopReply`,
   desktopBoard: `${COMPUTER_USE_RPC_NAMESPACE}.desktopBoard`,
@@ -173,7 +176,13 @@ export const DesktopPocketRpc = Rpc.make(COMPUTER_USE_RPC_METHODS.desktopPocket,
   success: PocketBoard,
   error: ComputerUseRpcError,
 });
+const ScreenRpc = Rpc.make(COMPUTER_USE_RPC_METHODS.screen, {
+  payload: Schema.Struct({ action: ScreenAction }),
+  success: Screens,
+  error: ComputerUseRpcError,
+});
 export const ComputerUseRpcGroup = RpcGroup.make(
+  ScreenRpc,
   DesktopPocketRpc,
   DesktopReplyRpc,
   DesktopWatchRpc,

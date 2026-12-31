@@ -1,4 +1,6 @@
 import {
+  type ScreenAction,
+  type Screens,
   type DesktopReply,
   type DesktopWatchAction,
   type DesktopWatchResponse,
@@ -19,6 +21,7 @@ import {
 } from "../../../../apps/web/src/extensionApi.ts";
 
 export interface ComputerUseWebRpcClient {
+  readonly screen: (action: ScreenAction) => Promise<Screens>;
   readonly desktopWatch: (action: DesktopWatchAction) => Promise<DesktopWatchResponse>;
   readonly desktopReply: (thread: string, messageId: MessageId) => Promise<DesktopReply>;
   readonly desktopBoard: (cursor?: string) => Promise<DesktopBoard>;
@@ -47,6 +50,7 @@ export function createComputerUseWebRpcClient(
     ) => Effect.Effect<A, E>,
   ) => requestExperimentalFeatureRpc(environmentId, ComputerUseRpcGroup, execute);
   return {
+    screen: (action) => request((client) => client[COMPUTER_USE_RPC_METHODS.screen]({ action })),
     desktopWatch: (action) =>
       request((client) => client[COMPUTER_USE_RPC_METHODS.desktopWatch]({ action })),
     desktopReply: (thread, messageId) =>

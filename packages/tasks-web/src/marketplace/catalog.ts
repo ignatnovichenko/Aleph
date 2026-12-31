@@ -50,6 +50,7 @@ export function useCatalog() {
       gt`Turn a request and approved terms into a proposal ready for review.`,
       {
         kind: "workspace",
+        crew: { members: [analyst, writer], assignments: [0, 1] },
         steps: [
           {
             name: gt`Check the commitments`,
@@ -104,6 +105,7 @@ export function useCatalog() {
       gt`Prepare a comparable shortlist from several quotes.`,
       {
         kind: "workspace",
+        crew: { members: [analyst, reviewer], assignments: [0, 1] },
         steps: [
           {
             name: gt`Normalize the quotes`,

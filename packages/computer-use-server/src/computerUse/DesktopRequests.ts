@@ -159,6 +159,9 @@ export class DesktopRequests {
     return this.read();
   }
 
+  interrupt(thread: string) {
+    this.pause(thread);
+  }
   private pause(thread: string) {
     for (const job of this.running.values()) if (job.thread === thread) job.cancel.abort();
     const session = this.sessions.get(thread);

@@ -80,7 +80,12 @@ export class McpComputerUseClient {
   private cachedTools: ReadonlyArray<McpTool> | null = null;
   private lastCommandKey = "";
 
-  constructor(options?: { readonly doctorRunner?: ComputerUseDoctorRunner }) {
+  private readonly virtual: Record<string, string>|undefined;
+  constructor(options?: {
+    readonly doctorRunner?: ComputerUseDoctorRunner;
+    readonly virtual?: Record<string, string>;
+  }) {
+    this.virtual = options?.virtual;
     this.doctorRunner =
       options?.doctorRunner ??
       (async () => ({
@@ -133,7 +138,7 @@ export class McpComputerUseClient {
         : new StdioClientTransport({
             command: settings.binaryPath,
             args: [...settings.mcpArgs],
-            env: linuxDesktopSession(settings.binaryPath),
+            env: this.virtual ?? linuxDesktopSession(settings.binaryPath),
           });
       try {
         await client.connect(transport, sky ? { timeout: 6500 } : undefined);

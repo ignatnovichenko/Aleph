@@ -31,7 +31,14 @@ function choices(context: StoreContext, kind: Kind) {
     .filter((b) => b.agent.enabled && !b.agent.archivedAt)
     .map((b) => ({ id: b.agent.id as string, name: b.agent.name }));
 }
-function source(c: StoreContext, k: Kind, id: string, name: string, url: string): Product | null {
+function source(
+  c: StoreContext,
+  k: Kind,
+  id: string,
+  name: string,
+  url: string,
+  withTeam: boolean,
+): Product | null {
   function member(b: Bot, role: string): Member {
     return {
       name: b.agent.name,
@@ -67,7 +74,40 @@ function source(c: StoreContext, k: Kind, id: string, name: string, url: string)
   }
   const plan = resolveWorkspace(c.index?.methods ?? [], id);
   if (!plan.ok) return null;
+  const members: Member[] = [],
+    assignments: number[] = [];
+  const parallel: { step: number; member: number; instruction: string }[] = [];
+  if (withTeam) {
+    const byAgent = new Map<string, number>();
+    const add = (id: string, role: string, instruction: string) => {
+      const known = byAgent.get(id);
+      if (known !== undefined) return known;
+      const bot = c.bots.find(
+        (b) =>
+          b.projectId === c.projectId &&
+          b.agent.id === id &&
+          b.agent.enabled &&
+          !b.agent.archivedAt,
+      );
+      if (!bot) throw Error("agent");
+      const i = members.length;
+      byAgent.set(id, i);
+      const profile = member(bot, bot.agent.config.role || role);
+      members.push({ ...profile, instructions: profile.instructions.trim() || instruction });
+      return i;
+    };
+    for (const [i, stage] of plan.stages.entries()) {
+      assignments.push(add(stage.agentId, stage.role ?? "", stage.instruction));
+      for (const role of stage.specialists ?? []) {
+        const actor = add(role.agentId, role.agentName, role.instruction);
+        parallel.push({ step: i, member: actor, instruction: role.instruction });
+      }
+    }
+  }
   return {
+    ...(withTeam
+      ? { crew: { members, assignments, ...(parallel.length ? { parallel } : {}) } }
+      : {}),
     kind: k,
     steps: plan.stages.map((s) => ({
       name: s.name,
@@ -108,6 +148,7 @@ export function Publish({
     [key, auth] = useState("");
   const [review, check] = useState<{ item: Package; price: Price } | null>(null);
   const [saved, done] = useState(false);
+  const [withTeam, includeTeam] = useState(false);
   const lock = useRef(false);
   const options = choices(context, kind);
   function preview() {
@@ -124,7 +165,7 @@ export function Publish({
         const item = parsePackage({
           title,
           description,
-          product: source(context, kind, object, service, endpoint),
+          product: source(context, kind, object, service, endpoint, withTeam),
         });
         check({ item, price: p });
       } catch {
@@ -245,6 +286,7 @@ export function Publish({
                 key={k}
                 onClick={() => {
                   pick(k);
+                  includeTeam(false);
                   select("");
                   rename("");
                   warn("");
@@ -285,12 +327,23 @@ export function Publish({
                 value={object || null}
                 onChange={(id) => {
                   select(id);
+                  includeTeam(false);
                   rename((options.find((o) => o.id === id)?.name ?? "").slice(0, 120));
                 }}
               />
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">{gt`Create and save an item in this project first.`}</p>
+          )}
+          {kind === "workspace" && object && (
+            <div className="space-y-1.5">
+              <Check
+                value={withTeam}
+                onChange={includeTeam}
+                label={gt`Include the team and its stage assignments`}
+              />
+              <p className="text-xs leading-relaxed text-muted-foreground">{gt`This shares the assigned agents’ names, roles and instructions. Review them before sharing. Leave this off to share only the steps.`}</p>
+            </div>
           )}
           <label className={field}>
             <span>{gt`Title`}</span>

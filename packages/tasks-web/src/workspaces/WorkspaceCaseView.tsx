@@ -263,6 +263,52 @@ export function WorkspaceCaseView({
                 <ArrowUpRightIcon />
               </Button>
             </div>
+            {record.parallel && (
+              <div className="divide-y rounded-lg border px-3">
+                <p className="py-2 font-medium">
+                  {gt`Parallel work`} · {record.progress?.filter((p) => p.ready).length ?? 0}/
+                  {record.parallel.length}
+                </p>
+                {record.parallel.map((p, i) => {
+                  const person = current.specialists?.[i],
+                    info = record.progress?.find((x) => x.taskId === p.taskId);
+                  return (
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-2 py-2 text-start hover:text-primary"
+                      key={p.taskId}
+                      onClick={() => open(p.taskId)}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <bdi>{person?.agentName}</bdi>
+                        <span className="block text-xs text-muted-foreground">
+                          {person?.instruction}
+                        </span>
+                      </span>
+                      <span className="text-xs">
+                        {info?.ready
+                          ? gt`Ready`
+                          : info && info.status !== "Pending"
+                            ? status(info.status)
+                            : gt`In progress`}
+                      </span>
+                      <ArrowUpRightIcon className="size-3" />
+                    </button>
+                  );
+                })}
+                <p className="py-2 text-xs text-muted-foreground">
+                  {gt`Combines the results`} · {current.agentName}
+                </p>
+              </div>
+            )}
+            {record.reports?.map((report) => (
+              <details key={report.taskId}>
+                <summary className="cursor-pointer">
+                  {report.name} · {gt`Independent result`}
+                </summary>
+                <Output text={report.text} />
+              </details>
+            ))}
             {current.stopWhen ? (
               <p className="wrap-anywhere">
                 <span className="font-medium">{gt`Stop conditions`} · </span>
@@ -409,6 +455,14 @@ export function WorkspaceCaseView({
                     <bdi>{record.stages[event.stage]!.agentName}</bdi> ·{" "}
                     {new Date(event.at).toLocaleString()}
                   </p>
+                  {event.reports?.map((report) => (
+                    <details key={report.taskId}>
+                      <summary className="cursor-pointer">
+                        {report.name} · {gt`Independent result`}
+                      </summary>
+                      <Output text={report.text} />
+                    </details>
+                  ))}
                   <StageDetails stage={record.stages[event.stage]!} />
                   {event.files.length ? (
                     <p className="text-xs">
