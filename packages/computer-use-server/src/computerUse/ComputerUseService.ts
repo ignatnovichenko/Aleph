@@ -425,7 +425,10 @@ export function createComputerUseService(
     desktopBoard: (cursor, signal) => desk.board(cursor, signal),
     desktopDecide: async (decision, guard) => {
       const current = desk.decide(decision, await readSettings(), guard);
-      if (decision.kind === "pause") watches.pause(decision.thread);
+      if (decision.kind === "pause") {
+        watches.pause(decision.thread);
+        await screens.take(decision.thread);
+      }
       if (decision.kind === "halt") {
         watches.pause();
         await screens.pauseAll();
@@ -666,7 +669,12 @@ export function createComputerUseService(
             });
           const route = screens.route(input.thread, version);
           return desk.run(
-            { ...input, tool, requireApproval: policy.requiresApproval },
+            {
+              ...input,
+              tool,
+              requireApproval: policy.requiresApproval,
+              ...(route ? { separateScreen: route.name } : {}),
+            },
             (outerSignal, permit) =>
               (route?.lanes ?? lanes).run(tool, input.args.app, outerSignal, (signal) =>
                 service.callTool({ ...input, signal }, permit, version),

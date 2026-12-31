@@ -25,6 +25,8 @@ type Job = {
   readonly tool: ComputerUseToolDefinition;
   readonly args: Record<string, unknown>;
   readonly requireApproval: boolean;
+  // Set only by the server, after checking the active chat's screen generation.
+  readonly separateScreen?: string;
   readonly supervised?: boolean;
   readonly thread?: string;
   readonly assignmentId?: string;
@@ -308,10 +310,14 @@ export class DesktopRequests {
     const thread = job.thread ?? "";
     const app = typeof job.args.app === "string" ? job.args.app.trim() : "";
     const write = job.tool.mode === "action";
-    const session = this.sessions.get(thread);
+    const pinned = this.sessions.get(thread);
+    // A user handoff is an explicit target. Never inherit a paused host
+    // grant. Any active, narrower request still restricts the target app.
+    const separate = Boolean(job.separateScreen && thread && !job.subagent);
+    const session = separate && pinned?.snapshot.paused ? undefined : pinned;
     if (
       job.supervised &&
-      (!job.assignmentId || session?.snapshot.assignmentId !== job.assignmentId)
+      (!job.assignmentId || ((!separate || session) && session?.snapshot.assignmentId !== job.assignmentId))
     ) {
       throw new Error(
         "Supervised access needs a specific request from Work in an app. No data was read.",
@@ -361,7 +367,14 @@ export class DesktopRequests {
       if (need) {
         mark("review");
         const allow = await this.ask(
-          { id, thread, app, action, preview: preview(job.args), until: at + 45_000 },
+          {
+            id,
+            thread,
+            app: separate ? [job.separateScreen, app].filter(Boolean).join(" · ") : app,
+            action,
+            preview: preview(job.args),
+            until: at + 45_000,
+          },
           signal,
         );
         if (!allow)

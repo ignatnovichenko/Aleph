@@ -249,6 +249,10 @@ export class VirtualScreens {
       ...(frame ? { frame } : {}),
     };
   }
+  async take(thread: string) {
+    const row = this.active.get(thread);
+    if (row && !row.manual) await this.request({ kind: "take", id: row.id });
+  }
   async pauseAll() {
     await Promise.all(
       [...this.active.values()].map(async (row) => {
