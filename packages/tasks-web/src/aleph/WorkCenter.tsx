@@ -26,9 +26,11 @@ import { PermitEditor } from "./TeamPermits.tsx";
 import { buildRows, overview, matches, type Overview, type Row } from "./workCenterModel.ts";
 import RequestInbox, { requests, useUrgentRequests } from "./RequestInbox.tsx";
 import WorkBoard from "./WorkBoard.tsx";
+import { BoardSwitch, BoardTools, useBoardView } from "./BoardControls.tsx";
 import ProcessDirectory from "./ProcessDirectory.tsx";
 import { useWorkTabs, type WorkTab } from "./WorkTabs.tsx";
 
+const noBots: readonly Bot[] = [];
 const ScreensPanel = lazy(() => import("./ScreensPanel.tsx"));
 const Store = lazy(() => import("../marketplace/Store.tsx"));
 const Direction = lazy(() =>
@@ -67,7 +69,6 @@ export default function WorkCenter(props: Props) {
     bots.find((b) => b.lead?.selected)?.projectId ??
     bots[0]?.projectId;
   const tab = props.initial;
-  const [nextAgent, setNextAgent] = useState<string>();
   const project =
     projects.find((p) => p.id === selected) ?? (props.capture ? undefined : projects[0]);
   const access = useTasksWebAccess(environmentId);
@@ -107,8 +108,6 @@ export default function WorkCenter(props: Props) {
       lead={lead}
       select={select}
       tab={tab}
-      assignment={nextAgent}
-      setAssignment={setNextAgent}
     />
   );
 }
@@ -119,8 +118,6 @@ function ForProject({
   lead,
   tab,
   changeTab,
-  assignment,
-  setAssignment,
   environmentId,
   bots,
   close,
@@ -134,8 +131,6 @@ function ForProject({
   select: (id: ProjectId) => void;
   lead: Bot | undefined;
   tab: WorkTab;
-  assignment: string | undefined;
-  setAssignment: (agent?: string) => void;
 }) {
   const gt = useGT(),
     tabs = useWorkTabs(),
@@ -154,8 +149,14 @@ function ForProject({
   const [team, setTeam] = useState<string | null>(null);
   const [auth, setAuth] = useState<LeadDirection | null>(null);
 
+  const hidden = capturing || !!view || team !== null || !!auth;
   const tasks = useOpenTask();
-  const urgent = useUrgentRequests(environmentId, project.id, bots);
+  const board = useBoardView(environmentId, project.id);
+  const { urgent, talking } = useUrgentRequests(
+    environmentId,
+    project.id,
+    !hidden && (tab === "inbox" || tab === "analytics") ? bots : noBots,
+  );
   const access = useTasksWebAccess(environmentId);
   const workspaces = useExperimentalFeatureRpcPermission(
     environmentId,
@@ -166,10 +167,9 @@ function ForProject({
     BOTS_RPC_METHODS.teamPermits,
   );
   const canGrant = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.grantTeam);
-  const hidden = capturing || !!view || team !== null || !!auth;
   const refresh = () => reload((i) => i + 1);
   useEffect(() => {
-    if (hidden) return;
+    if (hidden || tab === "screens") return;
     let gone = false,
       loading = false,
       pending = false;
@@ -257,7 +257,7 @@ function ForProject({
       stop();
       window.removeEventListener("focus", focus);
     };
-  }, [project.id, scope, environmentId, workspaces, permissions, cycle, hidden]);
+  }, [project.id, scope, environmentId, workspaces, permissions, cycle, hidden, tab]);
   const rows = useMemo(() => (data ? buildRows(data, bots) : []), [data, bots]);
   const inbox = requests(urgent, rows);
   const open = (row: Row) => {
@@ -324,7 +324,9 @@ function ForProject({
   return (
     <WorkspaceViewLayout
       inset={false}
-      title={auth ? gt`Team permissions` : (chosen?.title ?? gt`Work center`)}
+      {...(!auth && tab === "board"
+        ? { switches: <BoardSwitch view={board} /> }
+        : { title: auth ? gt`Team permissions` : (chosen?.title ?? gt`Work center`) })}
       onNavigateBack={auth ? () => setAuth(null) : close}
       navigateOnEscape={false}
       toolbar={
@@ -342,20 +344,31 @@ function ForProject({
                 options={projects.map((p) => ({ id: p.id, name: p.name }))}
               />
             )}
-            <label className="flex min-w-0 w-36 items-center gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1.5 focus-within:ring-1 focus-within:ring-ring/40">
-              <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              <input
-                type="search"
-                aria-label={gt`Search`}
-                value={query}
-                onChange={(e) => search(e.target.value)}
-                placeholder={gt`Search`}
-                className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
-              />
-            </label>
-            <Button size="icon-sm" variant="ghost" aria-label={gt`Refresh`} onClick={refresh}>
-              <RefreshCwIcon />
-            </Button>
+            {tab !== "screens" && (
+              <label className="flex min-w-0 w-36 items-center gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1.5 focus-within:ring-1 focus-within:ring-ring/40">
+                <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                <input
+                  type="search"
+                  aria-label={gt`Search`}
+                  value={query}
+                  onChange={(e) => search(e.target.value)}
+                  placeholder={gt`Search`}
+                  className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+                />
+              </label>
+            )}
+            {tab === "board" && <BoardTools view={board} canCreate={access.canMutateTasks} />}
+            {tab !== "screens" && tab !== "store" && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                title={gt`Refresh`}
+                aria-label={gt`Refresh`}
+                onClick={refresh}
+              >
+                <RefreshCwIcon />
+              </Button>
+            )}
             <Button size="icon-sm" variant="ghost" aria-label={gt`Close`} onClick={close}>
               <XIcon />
             </Button>
@@ -398,12 +411,12 @@ function ForProject({
               items={inbox.filter((r) => matches(r, query))}
               open={open}
             />
-          ) : !data ? (
-            <div className="p-6 text-sm text-muted-foreground">{!error && gt`Loading…`}</div>
           ) : tab === "screens" ? (
             <Suspense fallback={null}>
               <ScreensPanel environmentId={environmentId} bots={bots} chat={chat} />
             </Suspense>
+          ) : !data ? (
+            <div className="p-6 text-sm text-muted-foreground">{!error && gt`Loading…`}</div>
           ) : tab === "store" ? (
             <Suspense fallback={null}>
               <Store
@@ -431,12 +444,15 @@ function ForProject({
               search={query}
               refresh={refresh}
               open={open}
-              assignTo={assignment}
-              onAssigned={() => setAssignment(undefined)}
+              board={board}
+              clearSearch={() => search("")}
             />
           ) : (
             <ProcessDirectory
               page={tab}
+              urgent={urgent}
+              talking={talking}
+              navigate={changeTab}
               projectId={project.id}
               search={query}
               data={data}
@@ -454,7 +470,7 @@ function ForProject({
               create={create}
               refresh={refresh}
               assign={(b) => {
-                setAssignment(b.agent.id);
+                board.create(b.agent.id);
                 changeTab("board");
               }}
             />

@@ -284,7 +284,7 @@ export function addressLabelText(
       return "VPN";
     case "public":
       return (
-        (httpBaseUrl === null ? null : (parseUrl(httpBaseUrl)?.hostname ?? null)) ??
+        (httpBaseUrl === null ? undefined : parseUrl(httpBaseUrl)?.hostname) ??
         resolve(msg("Remote link"))
       );
   }

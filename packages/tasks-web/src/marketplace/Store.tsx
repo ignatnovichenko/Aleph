@@ -67,7 +67,7 @@ function Mark({ entry }: { entry: Listing }) {
 function PriceTag({ price }: { price: Price }) {
   const gt = useGT();
   return (
-    <span className="text-[13px] font-medium tabular-nums">
+    <span className="shrink-0 rounded-full bg-muted px-2.5 py-1 text-[12px] font-medium tabular-nums">
       {price.mode === "free"
         ? gt`Free`
         : new Intl.NumberFormat(undefined, {
@@ -361,7 +361,7 @@ export default function Store({ context, search }: { context: StoreContext; sear
                 </Button>
               )}
             </header>
-            <div className="flex flex-wrap items-center gap-1 border-b pb-3">
+            <div className="flex flex-wrap items-center gap-2 border-b pb-2.5">
               {(["all", ...kinds] as const).map((k) => (
                 <Button
                   aria-pressed={filter === k}
@@ -391,18 +391,21 @@ export default function Store({ context, search }: { context: StoreContext; sear
               </p>
             )}
             <div className="@container">
-              <div className="grid gap-x-6 gap-y-2 @2xl:grid-cols-2">
+              <div className="grid gap-x-8 gap-y-0 @2xl:grid-cols-2">
                 {visible.map((entry) => (
                   <button
                     type="button"
-                    className="group flex min-w-0 gap-3 rounded-xl p-3 text-start hover:bg-muted/60 focus-visible:ring-1 focus-visible:ring-ring"
+                    className="group flex min-w-0 gap-3.5 border-b border-border/70 px-1.5 py-5 text-start transition-colors hover:bg-muted/45 focus-visible:ring-1 focus-visible:ring-ring"
                     key={entry.id}
                     onClick={() => show(entry)}
                   >
                     <Mark entry={entry} />
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-baseline gap-1.5">
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                        <span
+                          className="line-clamp-2 min-w-0 flex-1 text-[15px] font-medium leading-5 tracking-tight"
+                          title={entry.title}
+                        >
                           {entry.title}
                         </span>
                         <PriceTag price={entry.price} />

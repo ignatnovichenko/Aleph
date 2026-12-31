@@ -27,6 +27,21 @@ export function promptSuggestionToAccept(suggestion: string | null, draft: strin
   return draft.length === 0 ? suggestion : null;
 }
 
+/** Continue the same native prediction as the owner types its beginning.
+ * Only plain one-line prefixes qualify. No second request or draft upload. */
+export function continuedSuggestion(suggestion: string | null, draft: string) {
+  if (
+    !suggestion ||
+    draft.length < 2 ||
+    draft.length >= suggestion.length ||
+    !/^\p{L}/u.test(draft) ||
+    /[\r\n\t]/.test(suggestion) ||
+    suggestion.slice(0, draft.length).toLowerCase() !== draft.toLowerCase()
+  )
+    return null;
+  return { prefix: draft, suffix: suggestion.slice(draft.length) };
+}
+
 /**
  * The provider's predicted next prompt, while the run that produced it is the thread's latest
  * completed run and Escape has not dismissed it.

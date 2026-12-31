@@ -159,6 +159,8 @@ function header(record: WorkspaceCase): CaseHeader {
     current,
     count,
     taskId,
+    ...(record.stages[current] ? { stepLabel: record.stages[current].name } : {}),
+    ...(record.parallel ? { groupTaskIds: record.parallel.map((member) => member.taskId) } : {}),
     ...(record.intake ? { intake: record.intake } : {}),
   };
 }

@@ -50,7 +50,11 @@ export function WorkspaceMethodDetail({
       </DialogPanel>
     );
   const assignments = plan.stages;
-  const ready = assignments.every((s) => roster.has(s.agentId));
+  const ready = assignments.every(
+    (s) =>
+      roster.has(s.agentId) &&
+      !s.specialists?.some((p) => roster.get(p.agentId)?.agent.updatedAt !== p.agentUpdatedAt),
+  );
   const grants = (index.access ?? []).filter((g) => g.methodId === method.id);
   const nested = new Map<string, number>();
   for (const stage of assignments) for (const ref of stage.path) nested.set(ref.id, ref.version);
@@ -97,11 +101,23 @@ export function WorkspaceMethodDetail({
                 <summary className="cursor-pointer wrap-anywhere">
                   {i + 1}. <bdi>{s.name}</bdi> ·{" "}
                   <bdi>{roster.get(s.agentId)?.agent.name ?? gt`Unavailable`}</bdi>
+                  {!!s.specialists?.length && (
+                    <span className="text-xs text-muted-foreground">
+                      {" "}
+                      · {gt`Parallel work`} · {s.specialists.length}
+                    </span>
+                  )}
                   {needsWorkspaceReview(s) ? (
                     <span className="text-xs text-muted-foreground"> · {gt`Owner review`}</span>
                   ) : null}
                 </summary>
                 <div className="mt-1 space-y-1 text-xs whitespace-pre-wrap text-muted-foreground wrap-anywhere">
+                  {s.specialists?.map((p) => (
+                    <p key={p.agentId}>
+                      <bdi className="font-medium text-foreground">{p.agentName}</bdi> ·{" "}
+                      {p.instruction}
+                    </p>
+                  ))}
                   <p>{s.path.map((part) => `${part.name} v${part.version}`).join(" → ")}</p>
                   <p>{s.instruction}</p>
                   <p>{s.checks}</p>

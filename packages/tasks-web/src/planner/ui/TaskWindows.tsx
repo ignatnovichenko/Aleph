@@ -346,7 +346,14 @@ export function TaskDetailWindow(
 
 /** Wande's CreateTaskWindow: title, project and description; the task goes to the top. */
 export function CreateTaskWindow(
-  props: WindowFrameProps & { readonly defaultProjectId: string | null },
+  props: WindowFrameProps & {
+    readonly defaultProjectId: string | null;
+    /** A surface may delegate to a bot while retaining the planner editor, draft and shortcuts. */
+    readonly assignment?: {
+      readonly control: import("react").ReactNode;
+      readonly submit?: ((title: string, description: string) => Promise<boolean>) | undefined;
+    };
+  },
 ) {
   const gt = useGT();
   const { store, windows, projects } = usePlanner();
@@ -375,14 +382,16 @@ export function CreateTaskWindow(
       return;
     }
     setSaving(true);
-    const created = await store.createTask({
-      title,
-      description: draft.description ?? "",
-      kind,
-      ...(projectId ? { projectId: projectId as never } : {}),
-      ...(initial.beforeTaskId ? { beforeTaskId: initial.beforeTaskId } : {}),
-      ...(initial.afterTaskId ? { afterTaskId: initial.afterTaskId } : {}),
-    });
+    const created = props.assignment?.submit
+      ? await props.assignment.submit(title, draft.description ?? "")
+      : await store.createTask({
+          title,
+          description: draft.description ?? "",
+          kind,
+          ...(projectId ? { projectId: projectId as never } : {}),
+          ...(initial.beforeTaskId ? { beforeTaskId: initial.beforeTaskId } : {}),
+          ...(initial.afterTaskId ? { afterTaskId: initial.afterTaskId } : {}),
+        });
     setSaving(false);
     if (created) close();
   };
@@ -417,7 +426,7 @@ export function CreateTaskWindow(
       footer={
         <div className="flex gap-2">
           <Button className="flex-1" disabled={saving} onClick={() => void create()}>
-            {gt`Create`}
+            {props.assignment?.submit ? gt`Assign to agent` : gt`Create`}
           </Button>
           <Button className="flex-1" variant="outline" onClick={close}>
             {gt`Cancel`}
@@ -427,12 +436,15 @@ export function CreateTaskWindow(
     >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-1">
-          <ProjectChip
-            projects={projects}
-            value={projectId}
-            allowNewInbox
-            onChange={(next) => updateDraft({ projectId: next ?? "" })}
-          />
+          {props.assignment?.control}
+          {!props.assignment?.submit && (
+            <ProjectChip
+              projects={projects}
+              value={projectId}
+              allowNewInbox
+              onChange={(next) => updateDraft({ projectId: next ?? "" })}
+            />
+          )}
         </div>
         {fullScreen ? null : (
           <DescriptionField

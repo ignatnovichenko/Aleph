@@ -221,7 +221,7 @@ export function LeadMandates({ environmentId, bot, proposal, close }: Props) {
                   rows={2}
                   onChange={(objective) => set({ objective })}
                 />
-                <div className="flex flex-wrap items-end gap-2">
+                <div className="flex flex-wrap items-end gap-2 rounded-xl bg-muted/60 p-3">
                   <Choice
                     label={gt`Repeat`}
                     options={Object.entries(labels).map(([id, name]) => ({ id, name }))}
@@ -283,8 +283,8 @@ export function LeadMandates({ environmentId, bot, proposal, close }: Props) {
                   rows={2}
                   onChange={(askBefore) => set({ askBefore })}
                 />
-                <p className="text-xs text-muted-foreground">{gt`Use only approved sources. Ask before changing original files, sending anything externally, paying or granting access. Return the result for review.`}</p>
-                <p className="text-xs text-muted-foreground">{gt`These instructions use the agent’s existing permissions. Each run may use model credits. Missed runs and overlapping work are skipped. The local server needs to be running.`}</p>
+                <p className="border-s-2 ps-3 text-xs leading-5 text-muted-foreground">{gt`Use only approved sources. Ask before changing original files, sending anything externally, paying or granting access. Return the result for review.`}</p>
+                <p className="text-xs leading-5 text-muted-foreground">{gt`These instructions use the agent’s existing permissions. Each run may use model credits. Missed runs and overlapping work are skipped. The local server needs to be running.`}</p>
                 <Check
                   value={agreed}
                   onChange={confirm}

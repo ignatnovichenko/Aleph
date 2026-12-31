@@ -233,8 +233,8 @@ export function AgentMode({ bot }: { readonly bot: Bot | undefined }) {
   const mode = config.runtimeMode ?? DEFAULT_RUNTIME_MODE;
   return (
     <p className="text-xs text-muted-foreground wrap-anywhere">
-      <bdi>{bot.agent.name}</bdi> · <bdi>{config.modelSelection.model}</bdi> ·{" "}
-      <bdi>{config.modelSelection.instanceId}</bdi> ·{" "}
+      <bdi>{bot.agent.name}</bdi> ·{" "}
+      <bdi title={config.modelSelection.instanceId}>{config.modelSelection.model}</bdi> ·{" "}
       <span className={mode === "full-access" ? "font-medium text-foreground" : undefined}>
         {settings[mode]}
       </span>

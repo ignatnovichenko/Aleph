@@ -96,6 +96,7 @@ export function composerCommandKeyHandler(input: {
   ) => void;
   /** Predicted next prompt that Tab or ArrowRight fills into an empty composer; Escape dismisses it. */
   readonly promptSuggestion: string | null;
+  readonly continuation?: { prefix: string; suffix: string } | null;
   readonly dismissPromptSuggestion: () => void;
 }) {
   const {
@@ -270,9 +271,14 @@ export function composerCommandKeyHandler(input: {
         ? resolveActiveComposerTrigger().trigger
         : null;
     const menuIsActive = trigger !== null;
+    const completion = input.continuation;
+    const matchesDraft = completion && completion.prefix === promptRef.current;
     if (key === "Escape") {
       if (event.isComposing || event.keyCode === 229) return false;
-      if (!menuIsActive && promptSuggestion !== null && promptRef.current.length === 0) {
+      if (
+        !menuIsActive &&
+        (matchesDraft || (promptSuggestion !== null && promptRef.current.length === 0))
+      ) {
         dismissPromptSuggestion();
         return true;
       }
@@ -302,6 +308,27 @@ export function composerCommandKeyHandler(input: {
         onSelectComposerItem(selectedItem);
         return true;
       }
+    }
+    if (
+      key === "Tab" &&
+      matchesDraft &&
+      !menuIsActive &&
+      !isLiteralPendingAnswer &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.isComposing &&
+      event.keyCode !== 229
+    ) {
+      const cursor = composerEditorRef.current?.readSelectionRange();
+      const end = completion.prefix.length;
+      if (
+        cursor?.start === end &&
+        cursor.end === end &&
+        readComposerSnapshot().value === completion.prefix
+      )
+        return applyPromptReplacement(end, end, completion.suffix);
     }
     const acceptedSuggestion = promptSuggestionToAccept(promptSuggestion, promptRef.current);
     if (

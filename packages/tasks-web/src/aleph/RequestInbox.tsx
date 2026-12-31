@@ -22,7 +22,8 @@ import { appAtomRegistry } from "../../../../apps/web/src/rpc/atomRegistry.ts";
 import { DraftId, useComposerDraftStore } from "../../../../apps/web/src/composerDraftStore.ts";
 import { randomUUID } from "../../../../apps/web/src/lib/utils.ts";
 import { readTasksWebClient, useTasksWebAccess } from "../environmentApi.ts";
-import { RowFace, ShortDate, useOrigin, useLanes } from "./WorkBoard.tsx";
+import { botChatStatus } from "../bots/botStatus.ts";
+import { RowFace, ShortDate, StatusMark, useOrigin, useLanes } from "./WorkBoard.tsx";
 import type { Row } from "./workCenterModel.ts";
 
 type Shared = {
@@ -92,19 +93,30 @@ export function useUrgentRequests(
                 : id === bot.threadId && bot.lead?.workspaceOfferId
                   ? "draft"
                   : null;
-          return request ? [[i, request, shell.updatedAt]] : [];
+          if (request) return [[i, request, shell.updatedAt]];
+          if (id === bot.threadId) {
+            const status = botChatStatus(shell);
+            if (status?.kind === "working" || status?.kind === "preparing")
+              return [[i, "running", ""]];
+          }
+          return [];
         }),
       ),
     [threads, projectId],
   );
   const state = useSyncExternalStore(subscribe, get, emptySnapshot);
   const result: Row[] = [];
+  const talking = new Set<string>();
   for (const [index, request, stamp] of JSON.parse(state) as Array<
-    [number, NonNullable<Row["request"]>, string]
+    [number, NonNullable<Row["request"]> | "running", string]
   >) {
     const ref = threads[index];
     if (!ref) continue;
     const { bot, id } = ref;
+    if (request === "running") {
+      talking.add(bot.agent.id);
+      continue;
+    }
     const title =
       request === "approval"
         ? gt`Permission required`
@@ -123,7 +135,7 @@ export function useUrgentRequests(
       target: { kind: "bot", bot, threadId: id },
     });
   }
-  return result;
+  return { urgent: result, talking };
 }
 const isUrgent = (row: Row) =>
   row.request === "approval"
@@ -199,10 +211,22 @@ export default function RequestInbox({ items, search, ...props }: Props) {
   const visible = items.filter(
     (item) => !unread || item.key === selected?.key || marks[item.key] !== item.stamp,
   );
-  const latest = visible.find((x) => x.key === selected?.key);
-  const current = latest ? selected : null;
+  // Keep the first preview stable while work streams in. Opening the preview
+  // never acknowledges a request or sends an approval.
+  const [preview, setPreview] = useState<Row | null>(null);
+  const [previewClosed, hidePreview] = useState(false);
+  const first = visible[0];
+  const previewKey = preview?.key;
+  const hasPreview = previewKey !== undefined && visible.some((v) => v.key === previewKey);
+  useEffect(() => {
+    if (!hasPreview) setPreview(first ?? null);
+  }, [hasPreview, first?.key]);
+  const candidate = selected ?? (previewClosed ? null : preview);
+  const latest = visible.find((x) => x.key === candidate?.key);
+  const current = latest ? candidate : null;
   const choose = (row: Row) => {
     select(row);
+    hidePreview(false);
     const updated = Object.fromEntries([
       ...Object.entries(marks)
         .filter(([id]) => id !== row.key)
@@ -213,14 +237,14 @@ export default function RequestInbox({ items, search, ...props }: Props) {
     save(key, JSON.stringify(updated));
   };
   return (
-    <div className="mx-4 mb-4 flex min-h-0 flex-1 overflow-hidden rounded-xl border">
+    <div className="@container flex min-h-0 flex-1 overflow-hidden border-t">
       <div
         className={
-          "min-h-0 flex-col overflow-y-auto border-e bg-muted/25 " +
-          (current ? "hidden md:flex md:w-[37%]" : "flex w-full md:w-[37%]")
+          "min-h-0 shrink-0 flex-col overflow-y-auto border-e bg-muted/20 pb-2 " +
+          (current && selected ? "hidden @2xl:flex @2xl:w-[36%]" : "flex w-full @2xl:w-[36%]")
         }
       >
-        <div className="flex items-center justify-between gap-2 px-4 py-3 text-xs text-muted-foreground">
+        <div className="sticky top-0 z-[1] mb-1 flex items-center justify-between gap-2 border-b bg-background px-4 py-2.5 text-xs text-muted-foreground">
           <span>
             {gt`Decisions`} · {items.length}
           </span>
@@ -233,6 +257,7 @@ export default function RequestInbox({ items, search, ...props }: Props) {
             onClick={() => {
               setUnread(!unread);
               select(null);
+              hidePreview(false);
             }}
           >{gt`Unread`}</button>
         </div>
@@ -243,6 +268,19 @@ export default function RequestInbox({ items, search, ...props }: Props) {
               "mx-1.5 flex flex-col gap-1.5 rounded-lg px-3 py-3 text-start hover:bg-foreground/5 " +
               (current?.key === row.key ? "bg-foreground/[0.08]" : "")
             }
+            aria-current={current?.key === row.key ? "true" : undefined}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+              const el =
+                e.key === "ArrowDown"
+                  ? e.currentTarget.nextElementSibling
+                  : e.currentTarget.previousElementSibling;
+              if (el instanceof HTMLButtonElement) {
+                e.preventDefault();
+                el.focus();
+                el.click();
+              }
+            }}
             onClick={() => choose(row)}
           >
             <div className="flex w-full items-center gap-2 text-xs">
@@ -263,11 +301,12 @@ export default function RequestInbox({ items, search, ...props }: Props) {
               {row.request === "approval" ? (
                 <ShieldCheckIcon className="size-3.5 text-amber-600" />
               ) : (
-                <span className={"size-1.5 rounded-full " + lanes[row.lane].dot} />
+                <StatusMark lane={row.lane} />
               )}
               <span className="truncate">
                 {row.request === "approval" ? gt`Always shown` : lanes[row.lane].title}
               </span>
+              {row.step && <span className="min-w-0 flex-1 truncate">· {row.step}</span>}
               {row.team?.brief.deadline && <ShortDate value={row.team.brief.deadline} />}
             </div>
           </button>
@@ -279,17 +318,22 @@ export default function RequestInbox({ items, search, ...props }: Props) {
         )}
       </div>
       {current ? (
-        <Message
-          key={revision(current)}
-          showLatest={
-            latest && revision(latest) !== revision(current) ? () => choose(latest) : undefined
-          }
-          row={current}
-          {...props}
-          back={() => select(null)}
-        />
+        <div className={"min-h-0 min-w-0 flex-1 " + (selected ? "flex" : "hidden @2xl:flex")}>
+          <Message
+            key={revision(current)}
+            showLatest={
+              latest && revision(latest) !== revision(current) ? () => choose(latest) : undefined
+            }
+            row={current}
+            {...props}
+            back={() => {
+              select(null);
+              hidePreview(true);
+            }}
+          />
+        </div>
       ) : (
-        <div className="hidden min-w-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center md:flex">
+        <div className="hidden min-w-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center @2xl:flex">
           <InboxIcon className="mb-1 size-7 stroke-[1.4] text-muted-foreground" />
           <h3 className="text-sm font-medium">
             {visible.length ? gt`Select a request` : gt`No pending requests`}
@@ -432,8 +476,8 @@ function Message({
         </h3>
         {row.process && (
           <p className="text-sm text-muted-foreground">
-            {row.process.method.name} · {gt`Step`}{" "}
-            {Math.min(row.process.current + 1, row.process.count)}/{row.process.count}
+            {row.step && <>{row.step} · </>}
+            {gt`Step`} {Math.min(row.process.current + 1, row.process.count)}/{row.process.count}
           </p>
         )}
         {row.bot && row.bot.agent.name !== origin(row) && (

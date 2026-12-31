@@ -527,7 +527,7 @@ export function WorkspaceEditor({
             </p>
           </div>
           <div className="grid min-w-0 gap-5 @xl:grid-cols-[minmax(160px,0.82fr)_minmax(0,1.8fr)]">
-            <aside className="min-w-0">
+            <aside className="@xl:sticky @xl:top-0 @xl:max-h-[65vh] @xl:self-start @xl:overflow-auto min-w-0">
               <div className="@xl:sticky @xl:top-1">
                 <ol className="space-y-1">
                   {rows.map((row, i) => {
@@ -574,6 +574,11 @@ export function WorkspaceEditor({
                                     ? gt`Nested workspace`
                                     : st.role || gt`Choose a bot`)}
                               </span>
+                              {st.kind === "stage" && !!st.specialists?.length && (
+                                <span className="text-[11px] tabular-nums">
+                                  +{st.specialists.length}
+                                </span>
+                              )}
                               {valid(row) ? <CheckIcon className="size-3 shrink-0" /> : null}
                               {row.picks.length || (st.kind === "stage" && st.templates.length) ? (
                                 <PaperclipIcon className="size-3 shrink-0" />

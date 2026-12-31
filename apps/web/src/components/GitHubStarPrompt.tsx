@@ -278,6 +278,8 @@ async function starRepository(environmentId: EnvironmentId) {
  * or once the environment's GitHub account starred the repo.
  */
 export async function recordPromptSent(environmentId: EnvironmentId): Promise<void> {
+  // A fork must not ask people to star another product by sending a prompt.
+  if (import.meta.env.VITE_ALEPH_DISTRIBUTION === "1") return;
   if (
     shownThisSession ||
     promptCheckInFlight ||

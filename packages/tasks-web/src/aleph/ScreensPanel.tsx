@@ -12,6 +12,10 @@ import {
   FolderIcon,
   FileIcon,
   SheetIcon,
+  AppWindowMacIcon,
+  CopyIcon,
+  CheckIcon,
+  ShieldCheckIcon,
 } from "lucide-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { Bot } from "@t3tools/tasks-contracts/v1";
@@ -23,6 +27,7 @@ import type {
 import { createComputerUseWebRpcClient } from "../../../computer-use-web/src/rpc/computerUseRpcClient.ts";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { Input } from "../../../../apps/web/src/components/ui/input.tsx";
+import { BotAvatar } from "../bots/botData.tsx";
 import { Choice } from "../workspaces/Fields.tsx";
 
 const keyNames: Record<string, string> = {
@@ -42,7 +47,7 @@ const keyNames: Record<string, string> = {
   " ": "space",
 };
 const deps =
-  "sudo pacman -S --needed xorg-server-xvfb python-gobject gtk3 libxtst dbus openbox chromium";
+  "sudo pacman -S --needed xorg-server-xvfb python-gobject gtk3 libxtst dbus openbox chromium mousepad";
 type Props = { environmentId: EnvironmentId; bots: readonly Bot[]; chat: (bot: Bot) => void };
 
 export default function ScreensPanel({ environmentId, bots, chat }: Props) {
@@ -58,6 +63,7 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
   const [draft, type] = useState("");
   const [preview, setPreview] = useState({ id: "", image: "" });
   const [confirm, check] = useState("");
+  const [copied, markCopied] = useState(false);
   const [offline, setOffline] = useState(false);
   const [cycle, refresh] = useState(0);
   const seq = useRef(0);
@@ -129,6 +135,12 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
       clearTimeout(timer);
     };
   }, [api, id, manual, cycle]);
+  useEffect(
+    () => () => {
+      seq.current++;
+    },
+    [id, manual],
+  );
   useEffect(() => {
     type("");
     check("");
@@ -213,11 +225,14 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
   const disabled = !owner || busy || !data?.supported;
   const caution = gt`Each desktop has its own screen, input and temporary app profile. It shares your Linux account and file permissions. Save your work outside the temporary profile before closing.`;
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-4 px-5 py-4 text-sm">
-      <div className="flex flex-wrap items-center gap-1.5">
+    <div className="@container mx-auto w-full max-w-[1280px] space-y-3 px-5 pb-5 text-sm">
+      <div className="flex items-center gap-1.5 overflow-x-auto border-b pb-2 empty:hidden">
         {live.map((s) => (
           <Button
             variant={id === s.id ? "secondary" : "ghost"}
+            aria-pressed={id === s.id}
+            disabled={busy}
+            className="shrink-0"
             key={s.id}
             size="sm"
             onClick={() => {
@@ -239,7 +254,9 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
         {live.length > 0 && (
           <Button
             size="sm"
-            variant="outline"
+            variant="ghost"
+            className="ms-auto shrink-0"
+            disabled={busy}
             onClick={() => {
               creating(true);
               warn("");
@@ -266,28 +283,40 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
         </p>
       )}
       {opened ? (
-        <div className="mx-auto max-w-lg space-y-4 py-5">
-          <MonitorIcon className="size-8 text-muted-foreground" />
+        <div className="mx-auto max-w-[470px] space-y-4 py-[min(7vh,65px)]">
+          <div className="flex items-center gap-3">
+            <MonitorIcon className="size-7 stroke-[1.4] text-muted-foreground" />
+            {owner && (
+              <BotAvatar id={owner.agent.id} appearance={owner.appearance} state="idle" size={28} />
+            )}
+          </div>
           <h2 className="text-xl font-semibold tracking-tight">{gt`A separate desktop for your agent`}</h2>
           <p className="leading-relaxed text-muted-foreground">{gt`Open apps here and hand control to one chat. You can keep working on your screen or switch back to take over.`}</p>
           {owner ? (
-            <div className="space-y-2.5">
-              <Choice
-                label={gt`Agent chat`}
-                options={available.map((b) => ({ id: b.threadId, name: b.agent.name }))}
-                value={owner.threadId}
-                onChange={pick}
-              />
-              <Input
-                aria-label={gt`Desktop name`}
-                placeholder={owner.agent.name}
-                maxLength={80}
-                value={title}
-                onChange={(e) => rename(e.target.value)}
-              />
+            <div className="space-y-3.5">
+              <div className="grid gap-1.5">
+                <span className="text-[13px] font-medium">{gt`Agent chat`}</span>
+                <Choice
+                  label={gt`Agent chat`}
+                  options={available.map((b) => ({ id: b.threadId, name: b.agent.name }))}
+                  value={owner.threadId}
+                  onChange={pick}
+                />
+              </div>
+              <label className="grid gap-1.5 text-[13px] font-medium">
+                {gt`Desktop name`}
+                <Input
+                  aria-label={gt`Desktop name`}
+                  placeholder={owner.agent.name}
+                  maxLength={80}
+                  value={title}
+                  onChange={(e) => rename(e.target.value)}
+                />
+              </label>
               <p className="text-xs leading-relaxed text-muted-foreground">{caution}</p>
               <Button
                 disabled={disabled}
+                className="w-full"
                 onClick={() =>
                   void act({
                     kind: "create",
@@ -331,8 +360,19 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
         currentBot && (
           <>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="me-auto font-medium">
-                {currentBot.agent.name} · {manual ? gt`You have control` : gt`Agent has control`}
+              <span className="me-auto flex items-center gap-2.5 font-medium">
+                <BotAvatar
+                  id={currentBot.agent.id}
+                  appearance={currentBot.appearance}
+                  size={22}
+                  state={manual ? "idle" : "working"}
+                />
+                <span className="grid gap-0.5">
+                  {currentBot.agent.name}
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {manual ? gt`You have control` : gt`Agent has control`}
+                  </span>
+                </span>
               </span>
               <Button variant="outline" size="sm" onClick={() => chat(currentBot)}>
                 <MessageCircleIcon />
@@ -357,12 +397,13 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
               </Button>
               <Button
                 variant="ghost"
-                size="sm"
+                size="icon-sm"
+                aria-label={gt`Close desktop`}
+                title={gt`Close desktop`}
                 disabled={busy}
                 onClick={() => check(confirm === id ? "" : id)}
               >
                 <PowerIcon />
-                {gt`Close`}
               </Button>
             </div>
             {confirm === id && (
@@ -376,7 +417,7 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
               </div>
             )}
             {manual && (
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center gap-1 rounded-lg bg-muted/60 p-1">
                 {current.apps.map((app) => {
                   const AppIcon = apps[app].icon;
                   return (
@@ -392,12 +433,25 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
                     </Button>
                   );
                 })}
+                {!!current.apps.length && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title="Alt + Tab"
+                    disabled={busy || offline}
+                    className="ms-auto"
+                    onClick={() => send({ kind: "key", id, keys: ["Alt_L", "Tab"] })}
+                  >
+                    <AppWindowMacIcon />
+                    {gt`Switch window`}
+                  </Button>
+                )}
                 {!current.apps.length && (
                   <p>{gt`Install Chromium, Mousepad, Thunar or LibreOffice to open it here.`}</p>
                 )}
               </div>
             )}
-            <div className="relative aspect-[8/5] overflow-hidden rounded-xl border bg-neutral-900">
+            <div className="relative mx-auto aspect-[8/5] w-full max-w-[max(460px,calc(160dvh-490px))] overflow-hidden rounded-[12px] border bg-muted shadow-sm">
               {preview.id === id && preview.image ? (
                 <img
                   src={preview.image}
@@ -405,6 +459,13 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
                   tabIndex={manual ? 0 : -1}
                   draggable={false}
                   onKeyDown={keydown}
+                  onPaste={(e) => {
+                    if (!manual || offline || busy) return;
+                    e.preventDefault();
+                    const text = e.clipboardData.getData("text/plain");
+                    if (text.length > 4000) warn(gt`Paste up to 4,000 characters at once.`);
+                    else if (text) send({ kind: "paste", id, text });
+                  }}
                   onClick={(e) => mouse(e, 1)}
                   onContextMenu={(e) => mouse(e, 3)}
                   onWheel={(e) => {
@@ -413,7 +474,7 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
                   className="h-full w-full object-contain outline-none focus-visible:ring-2 focus-visible:ring-inset"
                 />
               ) : (
-                <div className="grid h-full place-items-center text-neutral-300">{gt`Connecting…`}</div>
+                <div className="grid h-full place-items-center text-muted-foreground">{gt`Connecting…`}</div>
               )}
             </div>
             {manual ? (
@@ -445,7 +506,10 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
             ) : (
               <p className="text-xs text-muted-foreground">{gt`Use this agent’s chat with built-in Computer Use. Approvals still apply. Shell commands and other chats do not use this display.`}</p>
             )}
-            <p className="text-xs leading-relaxed text-muted-foreground">{caution}</p>
+            <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+              <ShieldCheckIcon className="mt-0.5 size-4 shrink-0" />
+              {caution}
+            </p>
           </>
         )
       )}
@@ -455,7 +519,23 @@ export default function ScreensPanel({ environmentId, bots, chat }: Props) {
       >
         <summary className="cursor-pointer">{gt`Requirements for Omarchy Linux`}</summary>
         <p className="my-1.5">{gt`Use the Linux desktop build. If the screen cannot start, install the missing components and reopen Aleph.`}</p>
-        <code className="select-text break-words">{deps}</code>
+        <div className="flex items-center gap-1 rounded-lg bg-muted p-2.5">
+          <code className="min-w-0 flex-1 select-text break-words">{deps}</code>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            title={gt`Copy command`}
+            aria-label={gt`Copy command`}
+            onClick={() =>
+              void navigator.clipboard.writeText(deps).then(
+                () => markCopied(true),
+                () => markCopied(false),
+              )
+            }
+          >
+            {copied ? <CheckIcon /> : <CopyIcon />}
+          </Button>
+        </div>
       </details>
     </div>
   );

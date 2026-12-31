@@ -239,6 +239,7 @@ export interface ComposerPromptEditorProps {
   placeholder: string;
   /** Rendered after the placeholder text, such as a key hint. */
   placeholderSuffix?: ReactNode;
+  continuation?: { prefix: string; suffix: string } | null;
   ariaLabel?: string | undefined;
   suggestionListId?: string | undefined;
   activeSuggestionId?: string | undefined;
@@ -1389,6 +1390,7 @@ function ComposerPromptEditorTiptapInner(
     className,
     placeholderClassName,
     placeholderSuffix,
+    continuation,
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
@@ -2745,6 +2747,26 @@ function ComposerPromptEditorTiptapInner(
               onCopyCapture={(event) => handleCopyCut(event, false)}
               onCutCapture={(event) => handleCopyCut(event, true)}
             />
+            {!isEmpty &&
+            !disabled &&
+            !literalText &&
+            contextRecords.size === 0 &&
+            continuation &&
+            value === continuation.prefix ? (
+              <div
+                className={cn(
+                  "pointer-events-none absolute inset-x-0 top-0 select-none overflow-hidden text-ellipsis whitespace-pre text-start leading-relaxed text-placeholder",
+                  placeholderClassName,
+                )}
+                dir="auto"
+              >
+                <span aria-hidden="true" className="invisible">
+                  {value}
+                </span>
+                <span aria-hidden="true">{continuation.suffix}</span>
+                {placeholderSuffix}
+              </div>
+            ) : null}
             {isEmpty && contextRecords.size === 0 && placeholder ? (
               <div
                 dir="auto"

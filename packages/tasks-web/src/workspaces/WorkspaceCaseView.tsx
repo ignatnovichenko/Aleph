@@ -201,7 +201,7 @@ export function WorkspaceCaseView({
     <>
       <DialogPanel className="space-y-4 text-sm" key={selection?.action ?? "progress"}>
         <div className="space-y-1">
-          <h3 className="font-medium wrap-anywhere" dir="auto">
+          <h3 className="text-xl font-semibold tracking-tight wrap-anywhere" dir="auto">
             {record.name}
           </h3>
           <p className="text-xs text-muted-foreground">
@@ -213,32 +213,34 @@ export function WorkspaceCaseView({
               <Output text={record.instructions} />
             </details>
           ) : null}
-          {!selection && chat ? (
-            <Button size="sm" variant="outline" disabled={busy} onClick={chat}>
-              <MessageCircleIcon />
-              {gt`Case discussion`}
-            </Button>
-          ) : null}
-          {!selection && intake && record.intake ? (
-            <Button size="sm" variant="outline" disabled={busy} onClick={intake}>
-              {gt`Ongoing process`} · <bdi>{record.intake.label}</bdi>
-            </Button>
-          ) : null}
-          {!selection && setup ? (
-            <Button
-              size="sm"
-              disabled={busy}
-              onClick={setup}
-            >{gt`Keep this process running`}</Button>
-          ) : null}
-          {!selection && repeat ? (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={repeat}
-            >{gt`New case with this method`}</Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2 pt-2">
+            {!selection && chat ? (
+              <Button size="sm" variant="outline" disabled={busy} onClick={chat}>
+                <MessageCircleIcon />
+                {gt`Case discussion`}
+              </Button>
+            ) : null}
+            {!selection && intake && record.intake ? (
+              <Button size="sm" variant="outline" disabled={busy} onClick={intake}>
+                {gt`Ongoing process`} · <bdi>{record.intake.label}</bdi>
+              </Button>
+            ) : null}
+            {!selection && setup ? (
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={setup}
+              >{gt`Keep this process running`}</Button>
+            ) : null}
+            {!selection && repeat ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={repeat}
+              >{gt`New case with this method`}</Button>
+            ) : null}
+          </div>
         </div>
         {record.phase === "changed" ? (
           <p className="text-sm text-destructive">{gt`The task or bot changed. Further handoffs are stopped. Review the original task and start a separate case if needed.`}</p>
@@ -302,10 +304,11 @@ export function WorkspaceCaseView({
               </div>
             )}
             {record.reports?.map((report) => (
-              <details key={report.taskId}>
-                <summary className="cursor-pointer">
+              <details key={report.taskId} className="rounded-lg bg-muted/60 px-3 py-2.5">
+                <summary className="cursor-pointer text-[13px] font-medium">
                   {report.name} · {gt`Independent result`}
                 </summary>
+                <p className="mb-1 mt-2 text-xs text-muted-foreground">{report.instruction}</p>
                 <Output text={report.text} />
               </details>
             ))}

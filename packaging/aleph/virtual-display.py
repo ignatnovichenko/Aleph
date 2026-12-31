@@ -1,6 +1,7 @@
 """Private Linux display. Only the user's Aleph process can write to stdin.
 X11 isolates input. Programs still run as the same OS user, not in a sandbox.
 """
+import atexit
 import base64
 import ctypes as C
 import ctypes.util
@@ -56,6 +57,10 @@ def check_children():
 
 
 def teardown():
+    # A quit may arrive both through EOF and the process group's SIGTERM.
+    # Do not let a second signal interrupt cleanup and orphan the X server.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     for proc in reversed(CHILDREN):
         if proc.poll() is None:
             try:
@@ -68,6 +73,7 @@ def teardown():
         except sp.TimeoutExpired:
             proc.kill()
             proc.wait()
+    CHILDREN.clear()
 
 
 def setup(root):
@@ -107,8 +113,6 @@ def setup(root):
     wm = binary(["openbox", "xfwm4", "fluxbox"])
     if wm:
         spawn([wm] + (["--sm-disable"] if wm.endswith("openbox") else []))
-    if binary(["xsetroot"]):
-        spawn(["/usr/bin/xsetroot", "-solid", "#20252e"])
     return server, env
 
 
@@ -124,6 +128,13 @@ def run(root):
     display = C.c_void_p(x11.XOpenDisplay(None))
     if not display.value or not Gdk.get_default_root_window():
         raise RuntimeError("display")
+    # The Xvfb root belongs to this session. Keep an empty desktop neutral
+    # even on minimal Omarchy installations without xsetroot.
+    x11.XDefaultRootWindow.restype = C.c_ulong
+    root_xid = C.c_ulong(x11.XDefaultRootWindow(display))
+    x11.XSetWindowBackground(display, root_xid, C.c_ulong(0xE2E6EC))
+    x11.XClearWindow(display, root_xid)
+    x11.XFlush(display)
     x11.XStringToKeysym.restype = C.c_ulong
     x11.XKeysymToKeycode.restype = C.c_ubyte
     def key(name):
@@ -147,6 +158,23 @@ def run(root):
             raise ValueError()
         return base64.b64encode(data).decode("ascii")
     apps = {name: binary(options) for name, options in APPS.items()}
+    def fit_new_window():
+        # Only touch the first window on a new desktop, never a document the
+        # owner has already placed. A WM without EWMH can simply ignore this.
+        screen = Gdk.Screen.get_default()
+        if not screen or screen.get_active_window() is not None:
+            return
+        attempts = 0
+        def fit():
+            nonlocal attempts
+            attempts += 1
+            active = screen.get_active_window()
+            if active is None:
+                return attempts < 25
+            if active.get_width() > 320 and active.get_height() > 240:
+                active.maximize()
+            return False
+        GLib.timeout_add(100, fit)
     def handle(req):
         kind = req["kind"]
         if kind == "frame":
@@ -171,6 +199,7 @@ def run(root):
                 cmd += ["-env:UserInstallation=" + (root/"office").as_uri(), "--"+which]
             elif exe.endswith("mousepad"):
                 cmd += ["--disable-server"]
+            fit_new_window()
             proc = spawn(cmd)
             time.sleep(0.12)
             if proc.poll() not in (0, None):
@@ -193,15 +222,29 @@ def run(root):
             raise ValueError()
         return {}
     loop = GLib.MainLoop()
+    def stop():
+        loop.quit()
+        return False
+    # Request a graceful exit from the GLib main thread, including during
+    # a frame write. PyGObject may otherwise handle SystemExit in a callback.
+    GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGTERM, stop)
+    GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGINT, stop)
     def read(_fd, _condition):
+        if _condition & (GLib.IO_HUP | GLib.IO_ERR | GLib.IO_NVAL):
+            return stop()
         line = sys.stdin.readline(64000)
         if not line:
             loop.quit()
             return False
         try:
             reply({"ok": True, **handle(json.loads(line))})
+        except (BrokenPipeError, ConnectionResetError):
+            return stop()
         except Exception:
-            reply({"ok": False})
+            try:
+                reply({"ok": False})
+            except OSError:
+                return stop()
         return True
     def alive():
         check_children()
@@ -221,6 +264,7 @@ def quit_session(*_):
 
 if __name__ == "__main__":
     os.umask(0o077)
+    atexit.register(teardown)
     signal.signal(signal.SIGTERM, quit_session)
     signal.signal(signal.SIGINT, quit_session)
     with tempfile.TemporaryDirectory(prefix="aleph-x-", dir="/tmp") as name:

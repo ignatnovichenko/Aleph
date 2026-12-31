@@ -15,6 +15,7 @@ export interface WindowPosition {
 
 /** Where a create window puts the new task, its preset project, and whether it is a routine. */
 export interface CreateWindowInitial {
+  readonly agentId?: string;
   readonly kind?: "routine";
   readonly projectId?: string;
   readonly beforeTaskId?: string;
@@ -159,7 +160,12 @@ export class WindowStore {
 
 const stores = new Map<string, WindowStore>();
 
-export type WindowSurface = "page" | "panel" | "automations-page" | "automations-panel";
+export type WindowSurface =
+  | `board:${string}`
+  | "page"
+  | "panel"
+  | "automations-page"
+  | "automations-panel";
 
 export function windowStoreFor(
   environmentId: string,

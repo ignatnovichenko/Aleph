@@ -25,6 +25,9 @@ export type Row = {
   lane: Lane;
   task?: DirectionTask | undefined;
   process?: Process | undefined;
+  // Share one owner decision, keep the individual work visible in activity.
+  members?: readonly DirectionTask[];
+  step?: string | undefined;
   team?: LeadDirection | undefined;
   bot?: Bot | undefined;
   discussion?: {
@@ -179,11 +182,47 @@ export function buildRows(data: Overview, bots: readonly Bot[]) {
     const id = task.activeAgentId ?? meta.botId ?? meta.targetAgentId;
     return typeof id === "string" ? byBot.get(id) : undefined;
   };
+  const history = new Map<string, DirectionTask[]>();
+  for (const item of data.tasks) {
+    const caseId = /^aleph-case:([^:]+):parallel:[^:]+$/.exec(item.id)?.[1];
+    if (!caseId) continue;
+    const batch = history.get(caseId) ?? [];
+    batch.push(item);
+    history.set(caseId, batch);
+  }
   for (const process of data.workspace?.cases ?? []) {
-    const task = byTask.get(process.taskId);
+    const primary = byTask.get(process.taskId);
     claimed.add(process.taskId);
+    const workers = history.get(process.id) ?? [];
+    const parallel = process.taskId.startsWith(`aleph-case:${process.id}:parallel:`);
+    const activeIds = process.groupTaskIds && new Set(process.groupTaskIds);
+    const members = parallel
+      ? workers.filter((w) =>
+          activeIds ? activeIds.has(w.id) : w.createdAt === primary?.createdAt,
+        )
+      : [];
+    for (const worker of workers) {
+      // The independent reports are evidence, not additional owner reviews.
+      // Keep requests from unresolved jobs outside the current group visible.
+      if (
+        members.includes(worker) ||
+        taskLane(worker) !== "blocked" ||
+        process.phase === "cancelled"
+      )
+        claimed.add(worker.id);
+    }
     if (process.phase === "cancelled") continue;
+    const exception = members.find((w) => taskLane(w) === "blocked");
+    const running = members.find((w) => taskLane(w) === "running");
+    const queued = members.find((w) => taskLane(w) === "waiting");
+    const task = exception ?? running ?? queued ?? primary;
     const state = task && taskLane(task);
+    const prefix = `${process.name} · ${process.current + 1}/${process.count} · `;
+    const step =
+      process.stepLabel ??
+      (primary?.title.startsWith(prefix)
+        ? primary.title.slice(prefix.length).split(" · ")[0]
+        : undefined);
     const lane =
       process.phase === "changed"
         ? "blocked"
@@ -200,8 +239,13 @@ export function buildRows(data: Overview, bots: readonly Bot[]) {
       lane,
       process,
       task,
+      step,
+      ...(members.length ? { members } : {}),
       bot: botOf(task),
-      stamp: latest(process.updatedAt, task?.updatedAt),
+      stamp: members.reduce(
+        (t, p) => latest(t, p.updatedAt),
+        latest(process.updatedAt, task?.updatedAt),
+      ),
       target: { kind: "case", id: process.id },
     });
   }
@@ -327,6 +371,8 @@ export function matches(row: Row, search: string) {
   if (!search.trim()) return true;
   const key = [
     row.title,
+    row.step,
+    row.members?.map((t) => t.title).join(" "),
     row.discussion?.names.join(" "),
     row.bot?.agent.name,
     row.team?.brief.team?.name,

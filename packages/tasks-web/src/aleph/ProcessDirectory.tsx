@@ -11,7 +11,6 @@ import {
   UsersRoundIcon,
   Settings2Icon,
   CircleDotIcon,
-  PaperclipIcon,
   PlayIcon,
   UserRoundPlusIcon,
   PauseCircleIcon,
@@ -32,11 +31,16 @@ import type { View } from "../workspaces/WorkspaceHome.tsx";
 import type { Overview, Row } from "./workCenterModel.ts";
 import { metadataOf, taskLane } from "./workCenterModel.ts";
 import { AuthorizedTeam } from "./TeamPermits.tsx";
+import { WorkMonitor } from "./WorkMonitor.tsx";
+import type { WorkTab } from "./WorkTabs.tsx";
 import { useLanes, ShortDate } from "./WorkBoard.tsx";
 
 export type DirectoryTab = "analytics" | "agents" | "workspaces" | "teams";
-type Props = {
+export type DirectoryProps = {
   page: DirectoryTab;
+  urgent: readonly Row[];
+  talking: ReadonlySet<string>;
+  navigate: (tab: WorkTab) => void;
   projectId: import("@t3tools/contracts/baseSchemas").ProjectId;
   environmentId: EnvironmentId;
   data: Overview;
@@ -55,6 +59,7 @@ type Props = {
   search: string;
   permissions: boolean;
 };
+type Props = DirectoryProps;
 const match = (query: string, ...elements: (string | undefined)[]) =>
   elements.join(" ").toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 const alive = (row: Row) => row.lane !== "done";
@@ -98,8 +103,7 @@ function Agent({
               {!active
                 ? gt`Disabled`
                 : (label ??
-                  (work.some((w) => w.lane === "running") ? gt`In progress` : gt`Available`))}{" "}
-              · {bot.agent.config.modelSelection.model}
+                  (work.some((w) => w.lane === "running") ? gt`In progress` : gt`Available`))}
             </div>
           </div>
         </button>
@@ -183,7 +187,6 @@ export default function ProcessDirectory(props: Props) {
   const { page, search, rows, data, bots, scope, workspace, open, team } = props;
   const gt = useGT();
   const access = useTasksWebAccess(props.environmentId);
-  const lanes = useLanes();
   const canCreate =
     useExperimentalFeatureRpcPermission(props.environmentId, BOTS_RPC_METHODS.saveWorkspace) &&
     access.canMutateAgents;
@@ -192,12 +195,9 @@ export default function ProcessDirectory(props: Props) {
   const agents = new Map<string, Bot>(bots.map((b) => [b.agent.id, b]));
   const live = rows.filter(alive);
   const teams = data.teams.filter((d) => d.assigned && d.brief.team);
-  const [focus, setFocus] = useState<"running" | "waiting" | "blocked" | "review" | "done">(
-    "running",
-  );
   const [showDormant, setDormant] = useState(false);
   const owned = new Map<string, Row[]>();
-  const active = new Set<string>();
+  const active = new Set<string>(props.talking);
   const activeTeams = new Set<string>();
   const activeMethods = new Set<string>();
   const taskIndex = new Map(data.tasks.map((t) => [t.id, t]));
@@ -208,7 +208,14 @@ export default function ProcessDirectory(props: Props) {
     if (working) active.add(id);
   };
   for (const row of live) {
-    if (row.discussion) {
+    if (row.members?.length) {
+      for (const task of row.members) {
+        const lane = taskLane(task);
+        const id = task.activeAgentId ?? metadataOf(task).botId;
+        if (typeof id === "string" && lane !== "done" && lane !== "review")
+          assign(id, { ...row, task, lane, bot: agents.get(id) }, lane === "running");
+      }
+    } else if (row.discussion) {
       for (const task of row.discussion.participants) {
         const lane = taskLane(task);
         const id = task.activeAgentId ?? metadataOf(task).botId;
@@ -252,7 +259,17 @@ export default function ProcessDirectory(props: Props) {
   const activePermits = data.permits.filter(
     (p) => p.status === "active" || p.status === "changed" || showDormant,
   );
-  const overview = page === "analytics";
+  if (page === "analytics")
+    return (
+      <WorkMonitor
+        directory={props}
+        owned={owned}
+        active={active}
+        activeTeams={activeTeams}
+        activeMethods={activeMethods}
+        teams={teams}
+      />
+    );
   const empty = <p className="py-4 text-sm text-muted-foreground">{gt`No matches`}</p>;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
@@ -265,78 +282,12 @@ export default function ProcessDirectory(props: Props) {
             onOpen={(draft) => workspace({ kind: "edit", original: null, draft })}
           />
         )}
-        {overview && (
-          <>
-            <div className="grid gap-3 rounded-xl bg-muted/50 px-5 py-5 sm:grid-cols-3">
-              {[
-                [gt`Agents working`, active.size, bots.length],
-                [gt`Active team runs`, activeTeams.size, teams.filter((t) => t.run).length],
-                [gt`Active workspaces`, activeMethods.size, methods.length],
-              ].map(([label, count, total]) => (
-                <div key={label} className="space-y-2">
-                  <p className="text-xs text-muted-foreground">{label}</p>
-                  <p className="text-2xl font-semibold tabular-nums">
-                    {count}{" "}
-                    <span className="text-sm font-normal text-muted-foreground">/ {total}</span>
-                  </p>
-                </div>
-              ))}
-            </div>
-            <div>
-              <h3 className="mb-3 text-sm font-medium">{gt`Work by status`}</h3>
-              <div className="flex h-2 gap-0.5 overflow-hidden rounded-full bg-muted">
-                {(Object.keys(lanes) as (keyof typeof lanes)[]).map((lane) => {
-                  const count = rows.filter((row) => row.lane === lane).length;
-                  return count ? (
-                    <button
-                      key={lane}
-                      aria-label={lanes[lane].title}
-                      title={lanes[lane].title + " · " + count}
-                      style={{ flex: count }}
-                      className={lanes[lane].dot}
-                      onClick={() => setFocus(lane)}
-                    />
-                  ) : null;
-                })}
-              </div>
-              <div className="mt-2 flex flex-wrap gap-1">
-                {(Object.keys(lanes) as (keyof typeof lanes)[]).map((lane) => (
-                  <button
-                    key={lane}
-                    className={
-                      "flex items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-muted " +
-                      (focus === lane ? "bg-muted font-medium" : "text-muted-foreground")
-                    }
-                    aria-pressed={focus === lane}
-                    onClick={() => setFocus(lane)}
-                  >
-                    <span className={"size-1.5 rounded-full " + lanes[lane].dot} />
-                    {lanes[lane].title}{" "}
-                    <span className="tabular-nums">
-                      {rows.filter((row) => row.lane === lane).length}
-                    </span>
-                  </button>
-                ))}
-              </div>
-              <div className="mt-2 max-h-56 overflow-y-auto">
-                <CompactList
-                  rows={rows.filter(
-                    (row) => row.lane === focus && match(search, row.title, row.bot?.agent.name),
-                  )}
-                  open={open}
-                />
-                {!rows.some((row) => row.lane === focus) && (
-                  <p className="py-2 text-xs text-muted-foreground">{gt`Empty`}</p>
-                )}
-              </div>
-            </div>
-          </>
-        )}
-        {(overview || page === "agents") && (
+        {page === "agents" && (
           <div>
             <div className="flex items-center gap-2 border-b pb-3">
               <h3 className="flex-1 text-sm font-medium">
-                {overview ? gt`Who is working on what` : gt`Agents`}
+                {gt`Agents`}{" "}
+                <span className="ms-1 font-normal text-muted-foreground">{agentViews.length}</span>
               </h3>
               {access.canMutateAgents && (
                 <Button variant="outline" size="sm" onClick={props.create}>
@@ -362,7 +313,11 @@ export default function ProcessDirectory(props: Props) {
                       .filter(
                         ({ method, plan }) =>
                           (plan.ok &&
-                            plan.stages.some((stage) => stage.agentId === bot.agent.id)) ||
+                            plan.stages.some(
+                              (stage) =>
+                                stage.agentId === bot.agent.id ||
+                                stage.specialists?.some((p) => p.agentId === bot.agent.id),
+                            )) ||
                           data.workspace?.access?.some(
                             (a) =>
                               a.methodId === method.id && a.agentId === bot.agent.id && a.current,
@@ -378,10 +333,15 @@ export default function ProcessDirectory(props: Props) {
             )}
           </div>
         )}
-        {(overview || page === "workspaces") && (
+        {page === "workspaces" && (
           <div>
             <div className="flex flex-wrap items-center gap-2 border-b pb-3">
-              <h3 className="flex-1 text-sm font-medium">{gt`Workspaces`}</h3>
+              <h3 className="flex-1 text-sm font-medium">
+                {gt`Workspaces`}{" "}
+                <span className="ms-1 font-normal text-muted-foreground">
+                  {processViews.length}
+                </span>
+              </h3>
               {data.workspace && (
                 <Button size="sm" variant="outline" onClick={() => workspace({ kind: "library" })}>
                   <LayersIcon />
@@ -400,9 +360,14 @@ export default function ProcessDirectory(props: Props) {
               const running = list.filter((r) => r.lane === "running");
               const alerts = list.filter((r) => r.lane === "review" || r.lane === "blocked");
               const members = plan.ok
-                ? [...new Set(plan.stages.map((s) => s.agentId))].flatMap((id) =>
-                    id && agents.get(id) ? [agents.get(id)!] : [],
-                  )
+                ? [
+                    ...new Set(
+                      plan.stages.flatMap((s) => [
+                        s.agentId,
+                        ...(s.specialists ?? []).map((p) => p.agentId),
+                      ]),
+                    ),
+                  ].flatMap((id) => (id && agents.get(id) ? [agents.get(id)!] : []))
                 : [];
               const rules =
                 data.workspace?.standing?.filter(
@@ -420,9 +385,12 @@ export default function ProcessDirectory(props: Props) {
                         <span className="truncate">{method.name}</span>
                         <ArrowUpRightIcon className="size-3 text-muted-foreground" />
                       </p>
-                      <p className="text-xs text-muted-foreground">
-                        {gt`In progress`} · {running.length}　{gt`Needs you`} · {alerts.length}　
-                        {gt`Done`} · {list.filter((t) => t.lane === "done").length}
+                      <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">
+                        {[
+                          plan.ok ? plan.stages.map((s) => s.name).join(" → ") : gt`Unavailable`,
+                          ...(running.length ? [gt`In progress` + " · " + running.length] : []),
+                          ...(alerts.length ? [gt`Needs you` + " · " + alerts.length] : []),
+                        ].join("   ·   ")}
                       </p>
                     </button>
                     <div className="flex flex-wrap gap-1">
@@ -448,7 +416,7 @@ export default function ProcessDirectory(props: Props) {
                           variant="outline"
                           onClick={() => workspace({ kind: "start", method, stages: plan.stages })}
                         >
-                          <PaperclipIcon />
+                          <PlusIcon />
                           {gt`New case`}
                         </Button>
                       )}
@@ -499,10 +467,13 @@ export default function ProcessDirectory(props: Props) {
               ))}
           </div>
         )}
-        {(overview || page === "teams") && (
+        {page === "teams" && (
           <div>
             <div className="flex items-center gap-2 border-b pb-3">
-              <h3 className="flex-1 text-sm font-medium">{gt`Teams`}</h3>
+              <h3 className="flex-1 text-sm font-medium">
+                {gt`Teams`}{" "}
+                <span className="ms-1 font-normal text-muted-foreground">{teams.length}</span>
+              </h3>
               {scope && (
                 <Button variant="outline" size="sm" onClick={() => team()}>
                   <SlidersHorizontalIcon />
@@ -540,8 +511,7 @@ export default function ProcessDirectory(props: Props) {
                                   : gt`Specialists`}
                       </span>
                     )}
-                    {!overview &&
-                      props.permissions &&
+                    {props.permissions &&
                       access.canMutateAgents &&
                       !activePermits.some((p) => p.origin === d.id && p.status === "active") && (
                         <Button
@@ -587,7 +557,7 @@ export default function ProcessDirectory(props: Props) {
             )}
           </div>
         )}
-        {!overview && page === "teams" && scope && props.permissions && (
+        {page === "teams" && scope && props.permissions && (
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-medium">{gt`Delegation permissions`}</h3>

@@ -457,7 +457,11 @@ import {
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
-import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
+import {
+  continuedSuggestion,
+  promptSuggestionToAccept,
+  usePromptSuggestion,
+} from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
@@ -3479,6 +3483,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? promptSuggestion
       : null;
 
+  const continuation =
+    isComposerFocused &&
+    !hasMultilinePrompt &&
+    !composerTrigger &&
+    composerCursor === prompt.length &&
+    !isLiteralPendingAnswer &&
+    !agentSetupOfferPlaceholder &&
+    composerImages.length === 0
+      ? continuedSuggestion(offeredPromptSuggestion, prompt)
+      : null;
+
   const canRecallPromptHistory = useStableCallback(
     (targetKey: string, edge: "start" | "end") =>
       composerDraftTargetKey === targetKey &&
@@ -3541,6 +3556,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           ...(intent === "next" ? readSendAndNextChord(event) : {}),
         }),
       promptSuggestion: offeredPromptSuggestion,
+      continuation,
       dismissPromptSuggestion,
     })(key, event, isTaskItem);
   };
@@ -5785,6 +5801,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                 offeredPromptSuggestion ??
                                 idlePlaceholder)
                     }
+                    continuation={continuation}
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
                         // The placeholder ignores pointer events so clicks reach the editor; only this hint opts back in.
@@ -5800,6 +5817,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                               promptRef.current,
                             );
                             if (accepted !== null) applyPromptReplacementStable(0, 0, accepted);
+                            else if (continuation && promptRef.current === continuation.prefix) {
+                              const end = continuation.prefix.length;
+                              const selection = composerEditorRef.current?.readSelectionRange();
+                              if (selection?.start === end && selection.end === end)
+                                applyPromptReplacementStable(end, end, continuation.suffix);
+                            }
                           }}
                         >
                           <span className="pointer-coarse:hidden">

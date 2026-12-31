@@ -84,15 +84,25 @@ export function makeWorkspaceChat(
     for (const [index, s] of plan.stages.entries()) {
       for (const ref of s.path) versions.set(ref.id, ref.version);
       const stage = record?.stages[index];
-      const prior = roster.get(s.agentId);
-      roster.set(s.agentId, {
-        agentId: s.agentId,
-        assignedAt: stage?.agentUpdatedAt ?? null,
-        grantId: null,
-        leadRevision: null,
-        role: prior?.role ?? s.role ?? s.name,
-        caseFiles: [...new Set([...(prior?.caseFiles ?? []), ...(stage?.files ?? [])])],
-      });
+      const participants = [
+        { agentId: s.agentId, updated: stage?.agentUpdatedAt, role: s.role || s.name },
+        ...(s.specialists ?? []).map((p) => ({
+          agentId: p.agentId,
+          updated: p.agentUpdatedAt,
+          role: s.name,
+        })),
+      ];
+      for (const person of participants) {
+        const prior = roster.get(person.agentId);
+        roster.set(person.agentId, {
+          agentId: person.agentId,
+          assignedAt: prior?.assignedAt ?? person.updated ?? null,
+          grantId: null,
+          leadRevision: null,
+          role: prior?.role ?? person.role,
+          caseFiles: [...new Set([...(prior?.caseFiles ?? []), ...(stage?.files ?? [])])],
+        });
+      }
     }
     const [lead] = yield* sql<{
       id: TaskAgentId;
@@ -307,12 +317,19 @@ export function makeWorkspaceChat(
       if (!grant || grant.grantId !== choice.grantId || grant.leadRevision !== choice.leadRevision)
         return yield* changed();
       const bot = yield* library.localAgent(projectId, choice.agentId);
-      if (!bot || bot.updatedAt !== choice.agentUpdatedAt) return yield* changed();
+      if (
+        !bot ||
+        bot.updatedAt !== choice.agentUpdatedAt ||
+        (grant.assignedAt && grant.assignedAt !== bot.updatedAt)
+      )
+        return yield* changed();
       if (!coordinated && request.caseFiles.some((i) => !grant.caseFiles.includes(i)))
         return yield* badFiles();
       if (
         current.record?.stages.some(
-          (s) => s.agentId === bot.id && s.agentUpdatedAt !== bot.updatedAt,
+          (s) =>
+            (s.agentId === bot.id && s.agentUpdatedAt !== bot.updatedAt) ||
+            s.specialists?.some((p) => p.agentId === bot.id && p.agentUpdatedAt !== bot.updatedAt),
         )
       )
         return yield* changed();
