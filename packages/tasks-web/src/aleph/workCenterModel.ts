@@ -1,0 +1,345 @@
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  Bot,
+  DirectionTask,
+  LeadDirection,
+  LeadScope,
+  TeamPermit,
+  WorkspaceIndex,
+  TaskPageResult,
+} from "@t3tools/tasks-contracts/v1";
+import { readTasksWebClient } from "../environmentApi.ts";
+
+export type Process = WorkspaceIndex["cases"][number];
+export type Lane = "waiting" | "running" | "blocked" | "review" | "done";
+export type Destination =
+  | { kind: "chat"; id: string; questionId: string; caseId?: string | undefined }
+  | { kind: "case"; id: string }
+  | { kind: "team"; id: string }
+  | { kind: "task"; task: DirectionTask }
+  | { kind: "bot"; bot: Bot; threadId: ThreadId };
+export type Row = {
+  key: string;
+  request?: "approval" | "input" | "plan" | "draft" | undefined;
+  title: string;
+  lane: Lane;
+  task?: DirectionTask | undefined;
+  process?: Process | undefined;
+  team?: LeadDirection | undefined;
+  bot?: Bot | undefined;
+  discussion?: {
+    methodId: string;
+    participants: readonly DirectionTask[];
+    names: readonly string[];
+    completed: number;
+  };
+  target: Destination;
+  stamp: string;
+};
+export type Overview = {
+  tasks: readonly DirectionTask[];
+  workspace: WorkspaceIndex | null;
+  teams: readonly LeadDirection[];
+  permits: readonly TeamPermit[];
+  issues: readonly ("workspaces" | "teams" | "permits")[];
+};
+
+async function loadTasks(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  cancelled: () => boolean,
+  delta?: TaskDelta,
+) {
+  const client = readTasksWebClient(environmentId);
+  const tasks = new Map<string, DirectionTask>();
+  if (delta && delta.ids.length <= 500) {
+    for (const task of delta.before) tasks.set(task.id, task);
+    for (const id of delta.ids) tasks.delete(id);
+    if (delta.ids.length) {
+      const updated = await client.tasks.items({ ids: delta.ids, omitText: true });
+      for (const task of updated.tasks) {
+        if (task.projectId === projectId && task.kind === "task" && !task.archivedAt)
+          tasks.set(task.id, task);
+      }
+    }
+    return [...tasks.values()];
+  }
+  const cursors = new Set<string>();
+  let cursor: TaskPageResult["nextCursor"] = null;
+  do {
+    const page: TaskPageResult = await client.tasks.page({
+      projectId,
+      kind: "task",
+      audience: "all",
+      archive: "active",
+      limit: 200,
+      omitText: true,
+      ...(cursor ? { cursor } : {}),
+    });
+    for (const task of page.tasks) if (task.projectId === projectId) tasks.set(task.id, task);
+    cursor = page.nextCursor;
+    if (cursor) {
+      if (cursors.has(cursor.id)) throw new Error("Repeated page cursor");
+      cursors.add(cursor.id);
+    }
+  } while (cursor && !cancelled());
+  return [...tasks.values()];
+}
+type TaskDelta = {
+  before: readonly DirectionTask[];
+  ids: readonly DirectionTask["id"][];
+};
+export async function overview(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  scope: LeadScope | null,
+  workspaces: boolean,
+  permissions: boolean,
+  cancelled: () => boolean,
+  delta?: TaskDelta,
+): Promise<Overview> {
+  const client = readTasksWebClient(environmentId);
+  const issues: ("workspaces" | "teams" | "permits")[] = [];
+  const [tasks, workspace, teams, permits] = await Promise.all([
+    loadTasks(environmentId, projectId, cancelled, delta),
+    workspaces
+      ? client.bots.workspaces({ projectId }).catch(() => {
+          issues.push("workspaces");
+          return null;
+        })
+      : null,
+    scope
+      ? client.bots.directions(scope).catch(() => {
+          issues.push("teams");
+          return [];
+        })
+      : [],
+    scope && permissions
+      ? client.bots.teamPermits(scope).catch(() => {
+          issues.push("permits");
+          return [];
+        })
+      : [],
+  ]);
+  return { tasks, workspace, teams, permits, issues };
+}
+export function taskLane(task: DirectionTask): Lane {
+  const status = task.status
+    .toLowerCase()
+    .trim()
+    .replaceAll(/[-_ ]+/g, " ");
+  const run = task.latestRunStatus?.toLowerCase();
+  if (["done", "completed", "cancelled", "canceled", "closed", "archived"].includes(status))
+    return "done";
+  if (
+    [
+      "needs you",
+      "needs input",
+      "blocked",
+      "failed",
+      "waiting for input",
+      "needs attention",
+      "on hold",
+      "needs human",
+      "awaiting approval",
+    ].includes(status)
+  )
+    return "blocked";
+  if (
+    ["to verify", "review", "in review", "needs review", "ready for review", "verify"].includes(
+      status,
+    )
+  )
+    return "review";
+  if (task.workerTurn === "waiting") return "blocked";
+  if (task.preparation === "queued") return "waiting";
+  if (task.workerTurn === "running" || task.workerTurn === "starting") return "running";
+  if (
+    ["running", "preparing", "starting", "in_progress", "active"].includes(run ?? "") ||
+    task.runCounts.some((c) => c.count > 0 && c.status === "running")
+  )
+    return "running";
+  if (["failed", "interrupted", "stopped", "timed_out"].includes(run ?? "")) return "blocked";
+  return ["in progress", "working", "doing", "active"].includes(status) ? "running" : "waiting";
+}
+export const metadataOf = (task: DirectionTask): Record<string, unknown> =>
+  task.metadata && typeof task.metadata === "object" && !Array.isArray(task.metadata)
+    ? (task.metadata as Record<string, unknown>)
+    : {};
+const isRequest = (lane: Lane) => lane === "blocked" || lane === "review";
+const latest = (a: string, b?: string) => (b && b > a ? b : a);
+export function buildRows(data: Overview, bots: readonly Bot[]) {
+  const ret: Row[] = [];
+  const byBot = new Map<string, Bot>(bots.map((b) => [b.agent.id, b]));
+  const byTask = new Map(data.tasks.map((t) => [t.id, t]));
+  const claimed = new Set<string>();
+  const botOf = (task?: DirectionTask) => {
+    if (!task) return;
+    const meta = metadataOf(task);
+    const id = task.activeAgentId ?? meta.botId ?? meta.targetAgentId;
+    return typeof id === "string" ? byBot.get(id) : undefined;
+  };
+  for (const process of data.workspace?.cases ?? []) {
+    const task = byTask.get(process.taskId);
+    claimed.add(process.taskId);
+    if (process.phase === "cancelled") continue;
+    const state = task && taskLane(task);
+    const lane =
+      process.phase === "changed"
+        ? "blocked"
+        : process.phase === "review"
+          ? "review"
+          : process.phase === "done"
+            ? "done"
+            : state && state !== "done" && state !== "review"
+              ? state
+              : "running";
+    ret.push({
+      key: "case:" + process.id,
+      title: process.name,
+      lane,
+      process,
+      task,
+      bot: botOf(task),
+      stamp: latest(process.updatedAt, task?.updatedAt),
+      target: { kind: "case", id: process.id },
+    });
+  }
+  for (const team of data.teams) {
+    const run = team.run;
+    if (!run && !team.proposed) continue;
+    const parts =
+      run?.assignments.flatMap((part) => {
+        if (!part.taskId) return [];
+        claimed.add(part.taskId);
+        const task = byTask.get(part.taskId);
+        if (!task) return [];
+        return [{ part, task, lane: taskLane(task) }];
+      }) ?? [];
+    // One owner request per team. A completed specialist never competes with the final review.
+    const head = parts.find((p) => p.part.agentId === team.brief.team?.leadId);
+    const stuck = parts.find((p) => p.lane === "blocked");
+    const active = parts.find((p) => p.lane === "running");
+    const focus = stuck ?? head ?? active ?? parts[0];
+    const lane: Lane = run?.accepted
+      ? "done"
+      : !run
+        ? "review"
+        : run.phase === "stale" || run.budgetHold || run.queuePausedAt || stuck
+          ? "blocked"
+          : head && ["done", "review"].includes(head.lane)
+            ? "review"
+            : active
+              ? "running"
+              : "waiting";
+    ret.push({
+      key: "team:" + team.id,
+      title: team.brief.goal,
+      lane,
+      team,
+      task: focus?.task,
+      bot: focus ? byBot.get(focus.part.agentId) : undefined,
+      stamp: parts.reduce<string>((t, p) => latest(t, p.task.updatedAt), team.updatedAt),
+      target: { kind: "team", id: team.id },
+    });
+  }
+  // A fan-out and the lead's synthesis share one destination. Preserve each
+  // worker's own status for Analytics, but show one item per question.
+  const chats = new Map<
+    string,
+    { methodId: string; questionId: string; caseId: string | undefined; tasks: DirectionTask[] }
+  >();
+  for (const task of data.tasks) {
+    if (claimed.has(task.id) || !task.id.startsWith("aleph-case:")) continue;
+    const match =
+      /^aleph-case:([a-zA-Z0-9_-]*):chat:(@?[a-zA-Z0-9_-]+):([a-zA-Z0-9_-]+):[a-zA-Z0-9_-]+$/.exec(
+        task.id,
+      );
+    if (!match || !match[2] || !match[3]) continue;
+    const [, caseId, methodId, questionId] = match;
+    const key = [caseId, methodId, questionId].join(":");
+    const entry = chats.get(key) ?? {
+      methodId,
+      questionId,
+      caseId: caseId || undefined,
+      tasks: [],
+    };
+    entry.tasks.push(task);
+    chats.set(key, entry);
+    claimed.add(task.id);
+  }
+  const methods = new Map(data.workspace?.methods.map((method) => [method.id, method.name]));
+  const cases = new Map(data.workspace?.cases.map((item) => [item.id, item.name]));
+  for (const [key, group] of chats) {
+    const { methodId, questionId, caseId, tasks } = group;
+    const states = tasks.map((task) => ({ task, lane: taskLane(task) }));
+    const focus =
+      states.find((s) => s.lane === "blocked") ??
+      states.find((s) => s.lane === "running") ??
+      states.find((s) => s.lane === "review") ??
+      states.find((s) => s.lane === "waiting") ??
+      states[0]!;
+    const names = [
+      ...new Set(tasks.map((task) => botOf(task)?.agent.name).filter((n): n is string => !!n)),
+    ];
+    const subject =
+      (caseId && cases.get(caseId)) ||
+      methods.get(methodId) ||
+      names.join(", ") ||
+      focus.task.title;
+    const number = metadataOf(focus.task).alephQuestionNumber;
+    const title = typeof number === "number" ? `${subject} · №${number}` : subject;
+    ret.push({
+      key: "chat:" + key,
+      title,
+      lane: focus.lane,
+      task: focus.task,
+      bot: botOf(focus.task),
+      stamp: tasks.reduce((value, t) => latest(value, t.updatedAt), focus.task.updatedAt),
+      discussion: {
+        methodId,
+        participants: tasks,
+        names,
+        completed: states.filter((s) => s.lane === "done").length,
+      },
+      target: { kind: "chat", id: methodId, caseId, questionId },
+    });
+  }
+  for (const task of data.tasks) {
+    if (claimed.has(task.id)) continue;
+    const lane = taskLane(task);
+    const meta = metadataOf(task);
+    // Previous stages remain in native task history. Preserve any unmatched request.
+    if ((meta.alephCase || meta.alephTeamRun) && !isRequest(lane)) continue;
+    ret.push({
+      key: "task:" + task.id,
+      title: task.title,
+      lane,
+      task,
+      bot: botOf(task),
+      stamp: task.updatedAt,
+      target: { kind: "task", task },
+    });
+  }
+  return ret.sort((a, b) => b.stamp.localeCompare(a.stamp));
+}
+export function matches(row: Row, search: string) {
+  if (!search.trim()) return true;
+  const key = [
+    row.title,
+    row.discussion?.names.join(" "),
+    row.bot?.agent.name,
+    row.team?.brief.team?.name,
+    row.process?.method.name,
+    row.process?.intake?.label,
+    row.task?.title,
+    row.task?.status,
+  ]
+    .join(" ")
+    .toLocaleLowerCase();
+  return search
+    .toLocaleLowerCase()
+    .trim()
+    .split(/\s+/)
+    .every((word) => key.includes(word));
+}

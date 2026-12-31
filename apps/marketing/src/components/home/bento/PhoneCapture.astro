@@ -1,0 +1,31 @@
+---
+/**
+ * A real capture of the phone app's bot chat. The device frame and the camera
+ * island are part of the image, so nothing is drawn around it.
+ */
+---
+
+<picture class="phone">
+  <source srcset="/phone/lead-engineer-dark.webp" media="(prefers-color-scheme: dark)" />
+  <img src="/phone/lead-engineer-light.webp" alt="" width="816" height="1721" loading="lazy" decoding="async" />
+</picture>
+
+<style>
+  /* The box ends below the first answer. The rest of the phone hangs below and the card cuts it. */
+  .phone {
+    position: relative;
+    display: block;
+    width: min(100%, 272px);
+    aspect-ratio: 816 / 1120;
+  }
+
+  /* The shadow follows the phone's outline, not the image's box. */
+  .phone img {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: auto;
+    filter: drop-shadow(0 22px 26px rgba(8, 50, 96, 0.4)) drop-shadow(0 3px 8px rgba(8, 50, 96, 0.22));
+  }
+</style>

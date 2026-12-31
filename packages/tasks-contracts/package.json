@@ -1,0 +1,27 @@
+{
+  "name": "@t3tools/tasks-contracts",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./v1": {
+      "types": "./src/v1/index.ts",
+      "import": "./src/v1/index.ts"
+    },
+    "./v1/rpc": {
+      "types": "./src/v1/rpc.ts",
+      "import": "./src/v1/rpc.ts"
+    },
+    "./artifactDocument": {
+      "types": "./src/artifactDocument.ts",
+      "import": "./src/artifactDocument.ts"
+    }
+  },
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "effect": "catalog:"
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "name": "@t3tools/tasks-server",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./feature": {
+      "types": "./src/serverFeature.ts",
+      "import": "./src/serverFeature.ts"
+    },
+    "./agents": {
+      "types": "./src/agents/TaskAgentService.ts",
+      "import": "./src/agents/TaskAgentService.ts"
+    },
+    "./persistence": {
+      "types": "./src/persistence/index.ts",
+      "import": "./src/persistence/index.ts"
+    },
+    "./cutover": {
+      "types": "./src/cutover/V1Cutover.ts",
+      "import": "./src/cutover/V1Cutover.ts"
+    },
+    "./import": {
+      "types": "./src/import/WandeImport.ts",
+      "import": "./src/import/WandeImport.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "@t3tools/tasks-contracts": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

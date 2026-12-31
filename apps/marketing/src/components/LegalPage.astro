@@ -1,0 +1,42 @@
+---
+interface Props {
+  title: string;
+  description: string;
+  effectiveDate: string;
+}
+
+const { title, description, effectiveDate } = Astro.props;
+---
+
+<section class="page page-column">
+  <header class="page-head">
+    <a class="page-back" href="/">← Up.computer</a>
+    <p class="page-meta">Legal</p>
+    <h1 class="page-title">{title}</h1>
+    <p class="home-lead">{description}</p>
+    <p class="page-meta">Effective {effectiveDate}</p>
+  </header>
+  <div class="prose legal-content">
+    <slot />
+  </div>
+</section>
+
+<style>
+  /* The section name sits close to the title it belongs to. */
+  .page-head > .page-meta:first-of-type {
+    margin-bottom: -8px;
+  }
+
+  .page-title {
+    font-size: clamp(34px, 5vw, 56px);
+  }
+
+  .legal-content {
+    margin-top: clamp(32px, 5vw, 56px);
+    font-size: 17px;
+  }
+
+  .legal-content :global(h2) {
+    font-size: 1.3em;
+  }
+</style>

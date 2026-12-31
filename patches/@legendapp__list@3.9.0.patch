@@ -1,0 +1,596 @@
+diff --git a/react-native.js b/react-native.js
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..0c371feea70a1693b8f6c40ff0f2ba8cac2d21c1 100644
+--- a/react-native.js
++++ b/react-native.js
+@@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+     return;
+   }
+   if (contentSize > 0 && queuedInitialLayout) {
+-    const isContentLess = contentSize < scrollLength;
++    // T3 patch: a top inset (e.g. a translucent header) shrinks the room content has to fit in.
++    const isContentLess = contentSize + getContentInsetTop(ctx) < scrollLength;
+     const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
+     const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
+     if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
+@@ -1836,6 +1837,35 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
+   }
+   return false;
+ }
++// Up.computer patch: a shrink counts on iOS clamping the offset, and a growth moves it by a relative adjust. When
++// one task does both, iOS may mount them together, clamp nothing and end up past the end until the next follow
++// scroll some frames later. Whether it does is not visible here, so land on the end right after the mount.
++function settleIosEndFollow(ctx, didShrink, didGrow) {
++  const state = ctx.state;
++  const pass = state.iosEndFollowPass || (state.iosEndFollowPass = { didGrow: false, didShrink: false });
++  pass.didShrink = pass.didShrink || didShrink;
++  pass.didGrow = pass.didGrow || didGrow;
++  state.scheduledWork.microtask(() => {
++    var _a3;
++    state.iosEndFollowPass = void 0;
++    if (!pass.didShrink || !pass.didGrow || state.isDragging || state.userScrollContentSize !== void 0 || state.scrollingTo || !peek$(ctx, "isFollowingEnd")) return;
++    (_a3 = state.refScroller.current) == null ? void 0 : _a3.scrollTo({ animated: false, ...getNativeScrollPoint(ctx, getScrollRangeEnd(ctx)) });
++  }, "iosEndFollowPass");
++}
++// Up.computer patch: a new row counts with the average size of its type until it is measured. Android can draw a
++// frame in between, so following that guess lifts the feed by it and drops it again. Follow once it is measured.
++function getUnmeasuredEndSize(ctx, idsInView) {
++  const state = ctx.state;
++  if (Platform.OS !== "android") return 0;
++  const firstVisibleId = idsInView.find((id) => state.indexByKey.get(id) !== void 0);
++  if (firstVisibleId === void 0) return 0;
++  let size = 0;
++  for (let index = state.indexByKey.get(firstVisibleId) + 1; index < state.props.data.length; index++) {
++    const id = getId(state, index);
++    if (!state.sizesKnown.has(id)) size += state.sizes.get(id) || 0;
++  }
++  return size;
++}
+ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+   var _a3, _b, _c;
+   const state = ctx.state;
+@@ -2017,11 +2047,13 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+       const shouldMaintainEnd = follow && !follow.animated && (dataChanged ? shouldMaintainScrollAtEndOnDataChange(state) : adjustmentSource === "item-size" ? follow.onItemLayout : adjustmentSource === "layout" && follow.onLayout) && state.didFinishInitialScroll && !state.isDragging && state.userScrollContentSize === void 0 && !state.visibleContentAnchor && !state.scrollingTo && !((_a4 = ctx.scrollRequestTracker) == null ? void 0 : _a4.isWaitingToRun()) && peek$(ctx, "isFollowingEnd");
+       if (shouldMaintainEnd) {
+         const endOffset = getScrollRangeEnd(ctx);
++        const didShrink = state.scroll > endOffset + MVCP_POSITION_EPSILON;
+         if (state.scroll > endOffset) {
+           state.scroll = endOffset;
+           state.scrollPending = endOffset;
+         }
+-        positionDiff = endOffset - state.scroll;
++        positionDiff = Math.max(0, endOffset - getUnmeasuredEndSize(ctx, idsInView) - state.scroll);
++        if (Platform.OS === "ios") settleIosEndFollow(ctx, didShrink, positionDiff > MVCP_POSITION_EPSILON);
+       }
+       if (Platform.OS === "android" && !dataChanged && scrollTarget === void 0) {
+         const maxScroll = getScrollRangeEnd(ctx);
+@@ -2502,6 +2534,9 @@ function finishScrollTo(ctx) {
+   var _a3, _b, _c;
+   const state = ctx.state;
+   if (state == null ? void 0 : state.scrollingTo) {
++    // Up.computer patch, from 3.9.2: the initial scroll's retry steps 1 short of its target and back a
++    // frame later. Dropping the way back reads as the user leaving the end, and stops end following.
++    state.scheduledWork.flush("checkFinishedScrollRetryFrame");
+     cancelScrollCompletionChecks(state);
+     const resolvePendingScroll = ((_a3 = ctx.scrollRequestTracker) == null ? void 0 : _a3.isWaitingToRun()) ? void 0 : state.pendingScrollResolve;
+     if (resolvePendingScroll) {
+@@ -7486,6 +7521,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+     if (state) {
+       const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
+       state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
++      const otherAxisFloor = peek$(ctx, "otherAxisSize");
++      if (!state.needsOtherAxisSize && otherAxisFloor && otherAxisSize < otherAxisFloor - 1) {
++        set$(ctx, "otherAxisSize", 0);
++      }
+     }
+     if (IS_DEV && measuredLength === 0) {
+       warnDevOnce(
+@@ -7570,6 +7609,7 @@ function saveItemSizeEstimates(ctx, owner) {
+ }
+ 
+ // src/core/onScroll.ts
++var INSET_SHIFT_SETTLE_MS = 250;
+ function trackInitialScrollNativeProgress(state, newScroll) {
+   const initialNativeScrollWatchdog = initialScrollWatchdog.get(state);
+   const didInitialScrollReachTarget = !!initialNativeScrollWatchdog && initialScrollWatchdog.didReachTarget(newScroll, initialNativeScrollWatchdog);
+@@ -7628,7 +7668,16 @@ function onScroll(ctx, event, notify = true) {
+   if (shouldIgnoreNegativeInsetChange) {
+     return;
+   }
+-  let nativeGeometryChanged = insetChanged;
++  // Up.computer patch: Android applies insets as padding, so its scroll events never carry one. The scrolls
++  // the keyboard view makes for a new inset are not the user leaving the end; return once they settle.
++  const shiftedByInset = Platform.OS === "android" && !state.isDragging && peek$(ctx, "isFollowingEnd") && Date.now() - (state.insetShiftTime || 0) < INSET_SHIFT_SETTLE_MS;
++  let nativeGeometryChanged = insetChanged || shiftedByInset;
++  if (shiftedByInset) {
++    state.insetShiftTime = Date.now();
++    state.scheduledWork.timeout(() => {
++      if (peek$(ctx, "isFollowingEnd")) doMaintainScrollAtEnd(ctx);
++    }, INSET_SHIFT_SETTLE_MS, "insetShiftSettle");
++  }
+   const nativeScreenReaderEnabled = Platform.OS !== "web" && isScreenReaderEnabled();
+   if (Platform.OS !== "web") {
+     const axis = state.props.horizontal ? "width" : "height";
+@@ -7750,7 +7799,7 @@ var ScheduledWork = class {
+   }
+   frame(callback, key) {
+     this.cancel(key);
+-    const work = { cancel: () => cancelAnimationFrame(handle) };
++    const work = { callback, cancel: () => cancelAnimationFrame(handle) };
+     this.work.set(key, work);
+     const handle = requestAnimationFrame(() => {
+       if (this.work.get(key) === work) {
+@@ -7770,6 +7819,11 @@ var ScheduledWork = class {
+       work.cancel();
+     }
+   }
++  flush(key) {
++    const work = this.work.get(key);
++    this.cancel(key);
++    if (work && work.callback) work.callback();
++  }
+   has(key) {
+     return this.work.has(key);
+   }
+@@ -8288,7 +8342,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       contentLength: getContentSize(ctx),
+       data: state.props.data,
+       dataKey: state.props.dataKey,
+-      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
++      // T3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      get distanceFromEnd() {
++        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
++      },
+       elementAtIndex: (index) => {
+         var _a3;
+         return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+@@ -8329,6 +8386,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+         return;
+       }
+       state.viewabilityInsetEnd = next;
++      state.insetShiftTime = Date.now();
+       if (isScreenReaderEnabled()) armAppScrollRearm(ctx);
+       if (state.viewabilityConfigCallbackPairs && state.startNoBuffer != null && state.endNoBuffer != null) {
+         updateViewableItems(
+diff --git a/react-native.mjs b/react-native.mjs
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..d7a33f261b5cadd0695882e03873a9324b972615 100644
+--- a/react-native.mjs
++++ b/react-native.mjs
+@@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+     return;
+   }
+   if (contentSize > 0 && queuedInitialLayout) {
+-    const isContentLess = contentSize < scrollLength;
++    // T3 patch: a top inset (e.g. a translucent header) shrinks the room content has to fit in.
++    const isContentLess = contentSize + getContentInsetTop(ctx) < scrollLength;
+     const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
+     const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
+     if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
+@@ -1815,6 +1816,35 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
+   }
+   return false;
+ }
++// Up.computer patch: a shrink counts on iOS clamping the offset, and a growth moves it by a relative adjust. When
++// one task does both, iOS may mount them together, clamp nothing and end up past the end until the next follow
++// scroll some frames later. Whether it does is not visible here, so land on the end right after the mount.
++function settleIosEndFollow(ctx, didShrink, didGrow) {
++  const state = ctx.state;
++  const pass = state.iosEndFollowPass || (state.iosEndFollowPass = { didGrow: false, didShrink: false });
++  pass.didShrink = pass.didShrink || didShrink;
++  pass.didGrow = pass.didGrow || didGrow;
++  state.scheduledWork.microtask(() => {
++    var _a3;
++    state.iosEndFollowPass = void 0;
++    if (!pass.didShrink || !pass.didGrow || state.isDragging || state.userScrollContentSize !== void 0 || state.scrollingTo || !peek$(ctx, "isFollowingEnd")) return;
++    (_a3 = state.refScroller.current) == null ? void 0 : _a3.scrollTo({ animated: false, ...getNativeScrollPoint(ctx, getScrollRangeEnd(ctx)) });
++  }, "iosEndFollowPass");
++}
++// Up.computer patch: a new row counts with the average size of its type until it is measured. Android can draw a
++// frame in between, so following that guess lifts the feed by it and drops it again. Follow once it is measured.
++function getUnmeasuredEndSize(ctx, idsInView) {
++  const state = ctx.state;
++  if (Platform.OS !== "android") return 0;
++  const firstVisibleId = idsInView.find((id) => state.indexByKey.get(id) !== void 0);
++  if (firstVisibleId === void 0) return 0;
++  let size = 0;
++  for (let index = state.indexByKey.get(firstVisibleId) + 1; index < state.props.data.length; index++) {
++    const id = getId(state, index);
++    if (!state.sizesKnown.has(id)) size += state.sizes.get(id) || 0;
++  }
++  return size;
++}
+ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+   var _a3, _b, _c;
+   const state = ctx.state;
+@@ -1996,11 +2026,13 @@ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+       const shouldMaintainEnd = follow && !follow.animated && (dataChanged ? shouldMaintainScrollAtEndOnDataChange(state) : adjustmentSource === "item-size" ? follow.onItemLayout : adjustmentSource === "layout" && follow.onLayout) && state.didFinishInitialScroll && !state.isDragging && state.userScrollContentSize === void 0 && !state.visibleContentAnchor && !state.scrollingTo && !((_a4 = ctx.scrollRequestTracker) == null ? void 0 : _a4.isWaitingToRun()) && peek$(ctx, "isFollowingEnd");
+       if (shouldMaintainEnd) {
+         const endOffset = getScrollRangeEnd(ctx);
++        const didShrink = state.scroll > endOffset + MVCP_POSITION_EPSILON;
+         if (state.scroll > endOffset) {
+           state.scroll = endOffset;
+           state.scrollPending = endOffset;
+         }
+-        positionDiff = endOffset - state.scroll;
++        positionDiff = Math.max(0, endOffset - getUnmeasuredEndSize(ctx, idsInView) - state.scroll);
++        if (Platform.OS === "ios") settleIosEndFollow(ctx, didShrink, positionDiff > MVCP_POSITION_EPSILON);
+       }
+       if (Platform.OS === "android" && !dataChanged && scrollTarget === void 0) {
+         const maxScroll = getScrollRangeEnd(ctx);
+@@ -2481,6 +2513,9 @@ function finishScrollTo(ctx) {
+   var _a3, _b, _c;
+   const state = ctx.state;
+   if (state == null ? void 0 : state.scrollingTo) {
++    // Up.computer patch, from 3.9.2: the initial scroll's retry steps 1 short of its target and back a
++    // frame later. Dropping the way back reads as the user leaving the end, and stops end following.
++    state.scheduledWork.flush("checkFinishedScrollRetryFrame");
+     cancelScrollCompletionChecks(state);
+     const resolvePendingScroll = ((_a3 = ctx.scrollRequestTracker) == null ? void 0 : _a3.isWaitingToRun()) ? void 0 : state.pendingScrollResolve;
+     if (resolvePendingScroll) {
+@@ -7465,6 +7500,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+     if (state) {
+       const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
+       state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
++      const otherAxisFloor = peek$(ctx, "otherAxisSize");
++      if (!state.needsOtherAxisSize && otherAxisFloor && otherAxisSize < otherAxisFloor - 1) {
++        set$(ctx, "otherAxisSize", 0);
++      }
+     }
+     if (IS_DEV && measuredLength === 0) {
+       warnDevOnce(
+@@ -7549,6 +7588,7 @@ function saveItemSizeEstimates(ctx, owner) {
+ }
+ 
+ // src/core/onScroll.ts
++var INSET_SHIFT_SETTLE_MS = 250;
+ function trackInitialScrollNativeProgress(state, newScroll) {
+   const initialNativeScrollWatchdog = initialScrollWatchdog.get(state);
+   const didInitialScrollReachTarget = !!initialNativeScrollWatchdog && initialScrollWatchdog.didReachTarget(newScroll, initialNativeScrollWatchdog);
+@@ -7607,7 +7647,16 @@ function onScroll(ctx, event, notify = true) {
+   if (shouldIgnoreNegativeInsetChange) {
+     return;
+   }
+-  let nativeGeometryChanged = insetChanged;
++  // Up.computer patch: Android applies insets as padding, so its scroll events never carry one. The scrolls
++  // the keyboard view makes for a new inset are not the user leaving the end; return once they settle.
++  const shiftedByInset = Platform.OS === "android" && !state.isDragging && peek$(ctx, "isFollowingEnd") && Date.now() - (state.insetShiftTime || 0) < INSET_SHIFT_SETTLE_MS;
++  let nativeGeometryChanged = insetChanged || shiftedByInset;
++  if (shiftedByInset) {
++    state.insetShiftTime = Date.now();
++    state.scheduledWork.timeout(() => {
++      if (peek$(ctx, "isFollowingEnd")) doMaintainScrollAtEnd(ctx);
++    }, INSET_SHIFT_SETTLE_MS, "insetShiftSettle");
++  }
+   const nativeScreenReaderEnabled = Platform.OS !== "web" && isScreenReaderEnabled();
+   if (Platform.OS !== "web") {
+     const axis = state.props.horizontal ? "width" : "height";
+@@ -7729,7 +7778,7 @@ var ScheduledWork = class {
+   }
+   frame(callback, key) {
+     this.cancel(key);
+-    const work = { cancel: () => cancelAnimationFrame(handle) };
++    const work = { callback, cancel: () => cancelAnimationFrame(handle) };
+     this.work.set(key, work);
+     const handle = requestAnimationFrame(() => {
+       if (this.work.get(key) === work) {
+@@ -7749,6 +7798,11 @@ var ScheduledWork = class {
+       work.cancel();
+     }
+   }
++  flush(key) {
++    const work = this.work.get(key);
++    this.cancel(key);
++    if (work && work.callback) work.callback();
++  }
+   has(key) {
+     return this.work.has(key);
+   }
+@@ -8267,7 +8321,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       contentLength: getContentSize(ctx),
+       data: state.props.data,
+       dataKey: state.props.dataKey,
+-      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
++      // T3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      get distanceFromEnd() {
++        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
++      },
+       elementAtIndex: (index) => {
+         var _a3;
+         return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+@@ -8308,6 +8365,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+         return;
+       }
+       state.viewabilityInsetEnd = next;
++      state.insetShiftTime = Date.now();
+       if (isScreenReaderEnabled()) armAppScrollRearm(ctx);
+       if (state.viewabilityConfigCallbackPairs && state.startNoBuffer != null && state.endNoBuffer != null) {
+         updateViewableItems(
+diff --git a/react-native.web.js b/react-native.web.js
+index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..43db6848f3303fe6628e2402ce6d7df6c1b06c53 100644
+--- a/react-native.web.js
++++ b/react-native.web.js
+@@ -9024,7 +9024,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       contentLength: getContentSize(ctx),
+       data: state.props.data,
+       dataKey: state.props.dataKey,
+-      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
++      // T3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      get distanceFromEnd() {
++        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
++      },
+       elementAtIndex: (index) => {
+         var _a3;
+         return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+diff --git a/react-native.web.mjs b/react-native.web.mjs
+index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..590710611f4ceb3b77d84883d2ac196adb3ba5c0 100644
+--- a/react-native.web.mjs
++++ b/react-native.web.mjs
+@@ -9003,7 +9003,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       contentLength: getContentSize(ctx),
+       data: state.props.data,
+       dataKey: state.props.dataKey,
+-      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
++      // T3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      get distanceFromEnd() {
++        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
++      },
+       elementAtIndex: (index) => {
+         var _a3;
+         return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+diff --git a/react.js b/react.js
+index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee5981322d28 100644
+--- a/react.js
++++ b/react.js
+@@ -6415,7 +6415,8 @@ function useOnLayoutSync({
+   onLayoutProp,
+   onLayoutChange,
+   webLayoutResync,
+-  webExternalScroll = false
++  webExternalScroll = false,
++  measureNowRef
+ }, deps) {
+   const callbacks = useLatestRef({ onLayoutChange, onLayoutProp, webLayoutResync });
+   const onExternalLayout = React3.useCallback(
+@@ -6448,7 +6449,7 @@ function useOnLayoutSync({
+       emit(toLayout(rect), true);
+       prevRect = rect;
+     }
+-    return createResizeObserver(element, (entry) => {
++    const disconnectResizeObserver = createResizeObserver(element, (entry) => {
+       var _a4, _b2, _c;
+       const target = entry.target instanceof HTMLElement ? entry.target : void 0;
+       const borderBoxSize = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
+@@ -6466,7 +6467,30 @@ function useOnLayoutSync({
+         emit(toLayout(rectObserved), false);
+       }
+     });
+-  }, [callbacks, measureInLayoutEffect, webExternalScroll, ...deps || []]);
++    if (!measureNowRef) return disconnectResizeObserver;
++    // T3 patch: measure on demand through the observer's own baseline, so a
++    // forced read and a later observer delivery never disagree about the size.
++    const measureNow = () => {
++      const rect = element.getBoundingClientRect();
++      if (rect.height === 0 && rect.width === 0) return;
++      const previousRect = prevRect != null ? prevRect : getContainerLayoutBaseline(element);
++      if (previousRect !== void 0 && rect.width === previousRect.width && rect.height === previousRect.height) return;
++      prevRect = rect;
++      emit(toLayout(rect), true);
++      // The browser only reports sizes that differ from its last delivery. Re-observe so a
++      // return to that size is still reported against the baseline this read just moved.
++      if (typeof ResizeObserver !== "undefined" && callbackMap.has(element)) {
++        const observer = getGlobalResizeObserver();
++        observer.unobserve(element);
++        observer.observe(element, { box: "border-box" });
++      }
++    };
++    measureNowRef.current = measureNow;
++    return () => {
++      if (measureNowRef.current === measureNow) measureNowRef.current = void 0;
++      disconnectResizeObserver();
++    };
++  }, [callbacks, measureInLayoutEffect, measureNowRef, webExternalScroll, ...deps || []]);
+   return webExternalScroll ? { onLayout: onExternalLayout } : {};
+ }
+ function toLayout(rect) {
+@@ -7842,10 +7866,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+     [mapPropsRef, renderComponentRef]
+   );
+ }
+-var LayoutView = ({ onLayoutChange, refView, children, ...rest }) => {
++var LayoutView = ({ onLayoutChange, refView, measureRef, children, ...rest }) => {
+   const localRef = React3.useRef(null);
+   const ref = refView != null ? refView : localRef;
+-  useOnLayoutSync({ onLayoutChange, ref });
++  useOnLayoutSync({ onLayoutChange, ref, measureNowRef: measureRef });
+   return /* @__PURE__ */ React3__namespace.createElement("div", { ...rest, ref }, children);
+ };
+ var subscribeScreenReader = () => () => {
+@@ -7922,6 +7946,16 @@ var ListComponent = typedMemo(function ListComponent2({
+   );
+   const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
+   const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
++  // T3 patch: header and footer sizes otherwise arrive from a resize observer
++  // after layout, so a scroll to the end right after a commit that changed them
++  // (a thread switch) computed its target from the previous sizes.
++  const measureHeaderRef = React3.useRef(void 0);
++  const measureFooterRef = React3.useRef(void 0);
++  ctx.state.measureHeaderAndFooter = () => {
++    var _a3, _b;
++    (_a3 = measureHeaderRef.current) == null ? void 0 : _a3.call(measureHeaderRef);
++    (_b = measureFooterRef.current) == null ? void 0 : _b.call(measureFooterRef);
++  };
+   const updateFooterSize = React3.useCallback(
+     (size, afterSizeUpdate) => {
+       var _a4;
+@@ -7976,7 +8010,7 @@ var ListComponent = typedMemo(function ListComponent2({
+     },
+     [horizontal, onLayoutFooter, updateFooterSize]
+   );
+-  const footer = ListFooterComponent && /* @__PURE__ */ React3__namespace.createElement(LayoutView, { onLayoutChange: onLayoutFooterInternal, style: ListFooterComponentStyle }, getComponent(ListFooterComponent));
++  const footer = ListFooterComponent && /* @__PURE__ */ React3__namespace.createElement(LayoutView, { measureRef: measureFooterRef, onLayoutChange: onLayoutFooterInternal, style: ListFooterComponentStyle }, getComponent(ListFooterComponent));
+   const renderRows = canRender && !ListEmptyComponent;
+   const extentFooter = void 0;
+   return /* @__PURE__ */ React3__namespace.createElement(
+@@ -8000,7 +8034,7 @@ var ListComponent = typedMemo(function ListComponent2({
+       style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
+     },
+     Platform.OS !== "web",
+-    ListHeaderComponent && /* @__PURE__ */ React3__namespace.createElement(LayoutView, { onLayoutChange: onLayoutHeader, style: ListHeaderComponentStyle }, getComponent(ListHeaderComponent)),
++    ListHeaderComponent && /* @__PURE__ */ React3__namespace.createElement(LayoutView, { measureRef: measureHeaderRef, onLayoutChange: onLayoutHeader, style: ListHeaderComponentStyle }, getComponent(ListHeaderComponent)),
+     ListEmptyComponent && getComponent(ListEmptyComponent),
+     shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3__namespace.createElement(AlignItemsAtEndSpacer, { horizontal }),
+     (renderRows || extentFooter) && /* @__PURE__ */ React3__namespace.createElement(
+@@ -8909,7 +8943,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+         runScrollRequest(
+           pendingScroll.token,
+           state.pendingScrollResolve,
+-          () => state.props.data.length === 0 ? "unreachable" : scrollToEnd(ctx, pendingScroll.options),
++          () => {
++            var _a3;
++            if (state.props.data.length === 0) return "unreachable";
++            (_a3 = state.measureHeaderAndFooter) == null ? void 0 : _a3.call(state);
++            return scrollToEnd(ctx, pendingScroll.options);
++          },
+           () => isScrollToIndexReady(state.props.data.length - 1, true)
+         );
+       }
+@@ -9024,7 +9063,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       contentLength: getContentSize(ctx),
+       data: state.props.data,
+       dataKey: state.props.dataKey,
+-      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
++      // T3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      get distanceFromEnd() {
++        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
++      },
+       elementAtIndex: (index) => {
+         var _a3;
+         return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+diff --git a/react.mjs b/react.mjs
+index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc533c597599 100644
+--- a/react.mjs
++++ b/react.mjs
+@@ -6394,7 +6394,8 @@ function useOnLayoutSync({
+   onLayoutProp,
+   onLayoutChange,
+   webLayoutResync,
+-  webExternalScroll = false
++  webExternalScroll = false,
++  measureNowRef
+ }, deps) {
+   const callbacks = useLatestRef({ onLayoutChange, onLayoutProp, webLayoutResync });
+   const onExternalLayout = useCallback(
+@@ -6427,7 +6428,7 @@ function useOnLayoutSync({
+       emit(toLayout(rect), true);
+       prevRect = rect;
+     }
+-    return createResizeObserver(element, (entry) => {
++    const disconnectResizeObserver = createResizeObserver(element, (entry) => {
+       var _a4, _b2, _c;
+       const target = entry.target instanceof HTMLElement ? entry.target : void 0;
+       const borderBoxSize = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
+@@ -6445,7 +6446,30 @@ function useOnLayoutSync({
+         emit(toLayout(rectObserved), false);
+       }
+     });
+-  }, [callbacks, measureInLayoutEffect, webExternalScroll, ...deps || []]);
++    if (!measureNowRef) return disconnectResizeObserver;
++    // T3 patch: measure on demand through the observer's own baseline, so a
++    // forced read and a later observer delivery never disagree about the size.
++    const measureNow = () => {
++      const rect = element.getBoundingClientRect();
++      if (rect.height === 0 && rect.width === 0) return;
++      const previousRect = prevRect != null ? prevRect : getContainerLayoutBaseline(element);
++      if (previousRect !== void 0 && rect.width === previousRect.width && rect.height === previousRect.height) return;
++      prevRect = rect;
++      emit(toLayout(rect), true);
++      // The browser only reports sizes that differ from its last delivery. Re-observe so a
++      // return to that size is still reported against the baseline this read just moved.
++      if (typeof ResizeObserver !== "undefined" && callbackMap.has(element)) {
++        const observer = getGlobalResizeObserver();
++        observer.unobserve(element);
++        observer.observe(element, { box: "border-box" });
++      }
++    };
++    measureNowRef.current = measureNow;
++    return () => {
++      if (measureNowRef.current === measureNow) measureNowRef.current = void 0;
++      disconnectResizeObserver();
++    };
++  }, [callbacks, measureInLayoutEffect, measureNowRef, webExternalScroll, ...deps || []]);
+   return webExternalScroll ? { onLayout: onExternalLayout } : {};
+ }
+ function toLayout(rect) {
+@@ -7821,10 +7845,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+     [mapPropsRef, renderComponentRef]
+   );
+ }
+-var LayoutView = ({ onLayoutChange, refView, children, ...rest }) => {
++var LayoutView = ({ onLayoutChange, refView, measureRef, children, ...rest }) => {
+   const localRef = useRef(null);
+   const ref = refView != null ? refView : localRef;
+-  useOnLayoutSync({ onLayoutChange, ref });
++  useOnLayoutSync({ onLayoutChange, ref, measureNowRef: measureRef });
+   return /* @__PURE__ */ React3.createElement("div", { ...rest, ref }, children);
+ };
+ var subscribeScreenReader = () => () => {
+@@ -7901,6 +7925,16 @@ var ListComponent = typedMemo(function ListComponent2({
+   );
+   const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
+   const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
++  // T3 patch: header and footer sizes otherwise arrive from a resize observer
++  // after layout, so a scroll to the end right after a commit that changed them
++  // (a thread switch) computed its target from the previous sizes.
++  const measureHeaderRef = useRef(void 0);
++  const measureFooterRef = useRef(void 0);
++  ctx.state.measureHeaderAndFooter = () => {
++    var _a3, _b;
++    (_a3 = measureHeaderRef.current) == null ? void 0 : _a3.call(measureHeaderRef);
++    (_b = measureFooterRef.current) == null ? void 0 : _b.call(measureFooterRef);
++  };
+   const updateFooterSize = useCallback(
+     (size, afterSizeUpdate) => {
+       var _a4;
+@@ -7955,7 +7989,7 @@ var ListComponent = typedMemo(function ListComponent2({
+     },
+     [horizontal, onLayoutFooter, updateFooterSize]
+   );
+-  const footer = ListFooterComponent && /* @__PURE__ */ React3.createElement(LayoutView, { onLayoutChange: onLayoutFooterInternal, style: ListFooterComponentStyle }, getComponent(ListFooterComponent));
++  const footer = ListFooterComponent && /* @__PURE__ */ React3.createElement(LayoutView, { measureRef: measureFooterRef, onLayoutChange: onLayoutFooterInternal, style: ListFooterComponentStyle }, getComponent(ListFooterComponent));
+   const renderRows = canRender && !ListEmptyComponent;
+   const extentFooter = void 0;
+   return /* @__PURE__ */ React3.createElement(
+@@ -7979,7 +8013,7 @@ var ListComponent = typedMemo(function ListComponent2({
+       style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
+     },
+     Platform.OS !== "web",
+-    ListHeaderComponent && /* @__PURE__ */ React3.createElement(LayoutView, { onLayoutChange: onLayoutHeader, style: ListHeaderComponentStyle }, getComponent(ListHeaderComponent)),
++    ListHeaderComponent && /* @__PURE__ */ React3.createElement(LayoutView, { measureRef: measureHeaderRef, onLayoutChange: onLayoutHeader, style: ListHeaderComponentStyle }, getComponent(ListHeaderComponent)),
+     ListEmptyComponent && getComponent(ListEmptyComponent),
+     shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3.createElement(AlignItemsAtEndSpacer, { horizontal }),
+     (renderRows || extentFooter) && /* @__PURE__ */ React3.createElement(
+@@ -8888,7 +8922,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+         runScrollRequest(
+           pendingScroll.token,
+           state.pendingScrollResolve,
+-          () => state.props.data.length === 0 ? "unreachable" : scrollToEnd(ctx, pendingScroll.options),
++          () => {
++            var _a3;
++            if (state.props.data.length === 0) return "unreachable";
++            (_a3 = state.measureHeaderAndFooter) == null ? void 0 : _a3.call(state);
++            return scrollToEnd(ctx, pendingScroll.options);
++          },
+           () => isScrollToIndexReady(state.props.data.length - 1, true)
+         );
+       }
+@@ -9003,7 +9042,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       contentLength: getContentSize(ctx),
+       data: state.props.data,
+       dataKey: state.props.dataKey,
+-      distanceFromEnd: Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength),
++      // T3 patch: computed on read; the scroll read forces a layout every getState() caller paid for.
++      get distanceFromEnd() {
++        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
++      },
+       elementAtIndex: (index) => {
+         var _a3;
+         return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;

@@ -1,0 +1,42 @@
+---
+import Butterfly from "../components/Butterfly.astro";
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout title="Page not found · Up.computer" description="The requested Up.computer page was not found.">
+  <section class="page not-found">
+    <div class="home-container">
+      <div class="page-head is-centered">
+        <p class="page-meta">404</p>
+        <h1 class="page-title">Page not found<Butterfly perches={[0.968, 0.022]} drop="0.13em" /></h1>
+        <p class="home-lead">The page may have moved or the address may be incorrect.</p>
+        <div class="actions">
+          <a class="home-btn home-btn-primary" href="/">Go home</a>
+          <a class="home-btn home-btn-soft" href="/download">Download</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</Layout>
+
+<style>
+  /* Sits a little above the middle of the space between the nav and the footer. */
+  .not-found {
+    display: flex;
+    align-items: center;
+    min-height: min(60vh, 560px);
+    padding-bottom: clamp(40px, 7vw, 88px);
+  }
+
+  h1 {
+    position: relative;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 6px;
+  }
+</style>

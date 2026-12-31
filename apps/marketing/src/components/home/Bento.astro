@@ -1,0 +1,241 @@
+---
+/** What else is in the app, as five cards: one in the hero's meadow, four on the page's quiet surface. */
+import AgentCards from "./bento/AgentCards.astro";
+import BotCrew from "./bento/BotCrew.astro";
+import ComputerWindow from "./bento/ComputerWindow.astro";
+import LocalSearch from "./bento/LocalSearch.astro";
+import MeadowScene from "./bento/MeadowScene.astro";
+import PhoneCapture from "./bento/PhoneCapture.astro";
+---
+
+<div class="bento">
+  <article class="card is-bots">
+    <div class="copy">
+      <h3>Bots with their own instructions and memory</h3>
+      <p>A nicer way to manage agents’ work: your rules don’t get lost when a chat gets long. <a href="/bots">Learn more about bots</a></p>
+    </div>
+    <BotCrew />
+  </article>
+
+  <article class="card is-computers">
+    <div class="copy">
+      <h3>All your computers in one app</h3>
+      <p>Run chats on your Mac, Windows and Linux computers, even from your phone.</p>
+    </div>
+    <div class="sketch" aria-hidden="true"><ComputerWindow /></div>
+  </article>
+
+  <article class="card">
+    <div class="copy">
+      <h3>Every chat stays on your computer</h3>
+      <p>One local database, not tied to any provider. Any agent you connect can search it, summarize it, or turn it into something new.</p>
+    </div>
+    <div class="sketch"><LocalSearch /></div>
+  </article>
+
+  <article class="card">
+    <div class="copy">
+      <h3>Any agent, your subscription</h3>
+      <p>Each agent runs on the plan you already pay for. No new plan, no lock-in.</p>
+      <p class="also">Also Muse Code, fx, or any agent that speaks ACP.</p>
+    </div>
+    <AgentCards />
+  </article>
+
+  <article class="card is-meadow is-phone" data-depth>
+    <MeadowScene name="noon" shape={[1000, 1200]} focus={0.8}>
+      <div class="copy">
+        <h3>Phone apps in beta</h3>
+        <p>The iPhone and Android apps are in beta. <a href="/download">See all downloads</a></p>
+      </div>
+      <div class="sketch" aria-hidden="true"><PhoneCapture /></div>
+    </MeadowScene>
+  </article>
+</div>
+
+<script src="../../scripts/bento.ts"></script>
+
+<style>
+  /* Six columns: the bots card takes four and the computers two, then three cards of two.
+     Every breakpoint below fills its rows, so no card is ever left alone beside a gap. */
+  .bento {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .card {
+    --pad: clamp(22px, 2.6vw, 32px);
+    grid-column: span 2;
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    padding: var(--pad);
+    border-radius: 20px;
+    background: var(--bg-soft);
+    overflow: hidden;
+  }
+
+  .is-bots {
+    grid-column: span 4;
+    min-height: 476px;
+    padding-bottom: 0;
+  }
+
+  .copy {
+    position: relative;
+    z-index: 1;
+  }
+
+  h3 {
+    font-size: clamp(20px, 2vw, 24px);
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+
+  .copy p {
+    margin-top: 10px;
+    max-width: 46ch;
+    color: var(--fg-muted);
+    text-wrap: pretty;
+  }
+
+  .copy .also {
+    margin-top: 8px;
+    font-size: 13px;
+  }
+
+  .sketch {
+    position: relative;
+    margin-top: auto;
+  }
+
+  /* The app's window, a fifth larger than life, runs past the card's right and bottom edges,
+     which cut it. All the computers fit above the bottom one. */
+  .is-computers {
+    --zoom: 1.2;
+    padding-bottom: 0;
+  }
+
+  .is-computers .sketch {
+    flex: 1;
+    min-height: 286px;
+  }
+
+  .is-computers .sketch > :global(.window) {
+    position: absolute;
+    inset: 0 calc(var(--pad) / var(--zoom) * -1) -20px 0;
+  }
+
+  /* The chat is as white as the page, so a hairline keeps the card's corner. */
+  .is-computers .sketch::after {
+    content: "";
+    position: absolute;
+    inset: 0 calc(var(--pad) * -1) 0 calc(256px * var(--zoom));
+    border: solid var(--line);
+    border-width: 0 1px 1px 0;
+    border-radius: 0 0 20px;
+    pointer-events: none;
+  }
+
+  /* The narrowest phones would cut the chat counts at the sidebar's right end. */
+  @media (max-width: 359px) {
+    .is-computers {
+      --zoom: 1.06;
+    }
+  }
+
+  .is-meadow {
+    padding-bottom: 0;
+    color: #fff;
+    background: var(--sky-top);
+  }
+
+  .is-phone {
+    --sky-top: #1f69bb;
+  }
+
+  /* The sky behind the words is deeper, so white text reads. */
+  .is-meadow::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 280px;
+    background: linear-gradient(var(--sky-top) 0, color-mix(in srgb, var(--sky-top) 88%, transparent) 52%, transparent);
+    pointer-events: none;
+  }
+
+  .is-meadow .copy p {
+    color: #fff;
+  }
+
+  .copy a {
+    text-decoration: underline;
+    text-decoration-color: rgba(255, 255, 255, 0.5);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+    white-space: nowrap;
+    transition: text-decoration-color 0.15s ease;
+  }
+
+  .copy a:hover {
+    text-decoration-color: currentColor;
+  }
+
+  .is-meadow .copy a:focus-visible {
+    outline-color: #fff;
+  }
+
+  /* The text's end, in the color of the headline. */
+  .is-bots .copy a {
+    color: var(--fg);
+    text-decoration-color: currentColor;
+  }
+
+  .is-bots .copy a:hover {
+    text-decoration-thickness: 2px;
+  }
+
+  /* The phone stands in the grass and runs past the card's bottom edge. */
+  .is-phone .sketch {
+    z-index: 1;
+    display: flex;
+    justify-content: center;
+  }
+
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .is-phone :global(.phone) {
+      transition: transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+    }
+
+    .is-phone:hover :global(.phone) {
+      transform: translateY(-12px);
+    }
+  }
+
+  /* Two columns: the bots card on its own row, then two pairs. */
+  @media (max-width: 1100px) {
+    .card {
+      grid-column: span 3;
+    }
+
+    .is-bots {
+      grid-column: span 6;
+    }
+  }
+
+  /* One column. */
+  @media (max-width: 680px) {
+    .card {
+      grid-column: span 6;
+    }
+
+    .is-bots {
+      min-height: 520px;
+    }
+  }
+</style>

@@ -1,0 +1,122 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  type ArtifactRef,
+  createShownVersions,
+} from "@t3tools/tasks-client/artifacts/artifactKeys";
+import {
+  createArtifactListsSource,
+  type ScopedArtifactList,
+} from "@t3tools/tasks-client/artifacts/artifactLists";
+import { createArtifactSource } from "@t3tools/tasks-client/artifacts/artifactSource";
+import {
+  type ArtifactChat,
+  type ArtifactVersionKey,
+  createArtifactStore,
+} from "@t3tools/tasks-client/artifacts/artifactStore";
+import { getMessages, msg } from "gt-react-native";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+
+import * as Dialog from "../../components/ui/Dialog";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { connectedEnvironmentIdsAtom } from "../../state/presentation";
+import { readTasksAccess, readTasksClient, subscribeTasksAccess } from "../tasks/tasksRpc";
+import { artifactDiskCache } from "./artifactDiskCache";
+
+export const artifactStore = createArtifactStore({
+  client: readTasksClient,
+  onSaveRefused: async () => {
+    const m = await getMessages();
+    Dialog.alert(m(msg("Couldn't save what you changed in this artifact")));
+  },
+  cache: artifactDiskCache,
+  // Enough to go back and forth between a few pages. Android runs out of memory with large ones,
+  // which come back from the disk instead.
+  pageKeep: { pages: 3, maxLength: 4 * 1024 * 1024 },
+});
+
+export function useArtifacts(environmentIds: ReadonlyArray<EnvironmentId>): ScopedArtifactList {
+  const key = environmentIds.join("\n");
+  const source = useMemo(
+    () =>
+      createArtifactListsSource(
+        {
+          store: artifactStore,
+          readAccess: readTasksAccess,
+          subscribeAccess: subscribeTasksAccess,
+        },
+        key === "" ? [] : (key.split("\n") as EnvironmentId[]),
+      ),
+    [key],
+  );
+  return useSyncExternalStore(source.subscribe, source.read, source.read);
+}
+
+const ARTIFACT_SOURCE: Parameters<typeof createArtifactSource>[0] = {
+  store: artifactStore,
+  readAccess: readTasksAccess,
+  subscribeAccess: subscribeTasksAccess,
+  readConnected: () => appAtomRegistry.get(connectedEnvironmentIdsAtom),
+  subscribeConnected: (listener) =>
+    appAtomRegistry.subscribe(connectedEnvironmentIdsAtom, listener),
+};
+
+/**
+ * One artifact by its id, from the environment named or, when that one does not have it, from
+ * another connected one.
+ */
+export function useArtifact({ environmentId, id }: ArtifactRef) {
+  const source = useMemo(
+    () => createArtifactSource(ARTIFACT_SOURCE, { environmentId, id }),
+    [environmentId, id],
+  );
+  const found = useSyncExternalStore(source.subscribe, source.read, source.read);
+  return { ...found, retry: source.retry };
+}
+
+/** What the server has for a chat; undefined while nothing asks or it cannot be asked. */
+export function useChatArtifacts(chat: ArtifactChat | null) {
+  const list = useArtifacts(chat === null ? [] : [chat.environmentId]);
+  return useKeyedLoad(artifactStore.chats, list.loaded && !list.unsupported ? chat : null);
+}
+
+const doNothing = () => {};
+
+/** One value of a keyed store, loaded while the caller shows it; `null` loads nothing. */
+function useKeyedLoad<Input extends object, Value>(
+  loads: {
+    readonly read: (input: Input) => Value;
+    readonly subscribe: (input: Input, listener: () => void) => () => void;
+  },
+  input: Input | null,
+): Value | undefined {
+  // Compared by value: a caller builds its key while rendering.
+  const signature = JSON.stringify(input);
+  const key = useMemo(() => JSON.parse(signature) as Input | null, [signature]);
+  const subscribe = useCallback(
+    (listener: () => void) => (key === null ? doNothing : loads.subscribe(key, listener)),
+    [key, loads],
+  );
+  const read = () => (key === null ? undefined : loads.read(key));
+  return useSyncExternalStore(subscribe, read, read);
+}
+
+export const useArtifactPage = (key: ArtifactVersionKey) => useKeyedLoad(artifactStore.pages, key);
+export const useArtifactHistory = (key: ArtifactVersionKey | null) =>
+  useKeyedLoad(artifactStore.histories, key);
+export const useArtifactPicture = (key: Parameters<typeof artifactStore.thumbnails.read>[0]) =>
+  useKeyedLoad(artifactStore.thumbnails, key);
+
+/** The last value there was, so what is on screen stays until the next one is ready. */
+export function useLastValue<Value>(value: Value | undefined): Value | undefined {
+  const [last, setLast] = useState(value);
+  if (value !== undefined && value !== last) setLast(value);
+  return value ?? last;
+}
+
+const shownVersions = createShownVersions();
+export const showVersion = shownVersions.show;
+
+export function useShownVersion(ref: ArtifactRef): number | null {
+  const read = () => shownVersions.read(ref);
+  return useSyncExternalStore(shownVersions.subscribe, read, read);
+}

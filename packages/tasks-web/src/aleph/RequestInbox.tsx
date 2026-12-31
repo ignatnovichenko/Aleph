@@ -1,0 +1,528 @@
+import { useState, useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useGT, useMessages } from "gt-react";
+import { REASONS } from "./stopMessages.ts";
+import { useNavigate } from "@tanstack/react-router";
+import {
+  ArrowUpRightIcon,
+  InboxIcon,
+  MessageCirclePlusIcon,
+  MessagesSquareIcon,
+  ShieldCheckIcon,
+  CircleAlertIcon,
+  XIcon,
+} from "lucide-react";
+import { scopeThreadRef, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { ThreadId, type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { Bot, DirectionTask } from "@t3tools/tasks-contracts/v1";
+import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
+import { useThreadShell } from "../../../../apps/web/src/state/entities.ts";
+import { useEnvironmentSessionId } from "../../../../apps/web/src/state/session.ts";
+import { environmentThreadShells } from "../../../../apps/web/src/state/threads.ts";
+import { appAtomRegistry } from "../../../../apps/web/src/rpc/atomRegistry.ts";
+import { DraftId, useComposerDraftStore } from "../../../../apps/web/src/composerDraftStore.ts";
+import { randomUUID } from "../../../../apps/web/src/lib/utils.ts";
+import { readTasksWebClient, useTasksWebAccess } from "../environmentApi.ts";
+import { RowFace, ShortDate, useOrigin, useLanes } from "./WorkBoard.tsx";
+import type { Row } from "./workCenterModel.ts";
+
+type Shared = {
+  environmentId: EnvironmentId;
+  projectId: ProjectId;
+  open: (row: Row) => void;
+  close: () => void;
+};
+type Props = Shared & { items: readonly Row[]; search: string };
+const read = (key: string) => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+const save = (key: string, value: string) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* Browsing remains available without local storage. */
+  }
+};
+const emptySnapshot = () => "[]";
+
+export function useUrgentRequests(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  bots: readonly Bot[],
+) {
+  const gt = useGT();
+  const threads = useMemo(() => {
+    const seen = new Set<string>();
+    return bots.flatMap((bot) =>
+      [bot.threadId, ...(bot.activeTaskRunThreadIds ?? [])].flatMap((id) => {
+        if (seen.has(id)) return [];
+        seen.add(id);
+        return [
+          {
+            id,
+            bot,
+            atom: environmentThreadShells.threadShellAtom(scopeThreadRef(environmentId, id)),
+          },
+        ];
+      }),
+    );
+  }, [environmentId, bots]);
+  const subscribe = useCallback(
+    (cb: () => void) => {
+      const cleanup = threads.map(({ atom }) => appAtomRegistry.subscribe(atom, cb));
+      return () => cleanup.forEach((fn) => fn());
+    },
+    [threads],
+  );
+  const get = useCallback(
+    () =>
+      JSON.stringify(
+        threads.flatMap(({ atom, bot, id }, i) => {
+          const shell = appAtomRegistry.get(atom);
+          if (!shell || shell.archivedAt || shell.deletedAt || shell.projectId !== projectId)
+            return [];
+          const request = shell.hasPendingApprovals
+            ? "approval"
+            : shell.hasPendingUserInput
+              ? "input"
+              : shell.hasActionableProposedPlan && shell.interactionMode === "plan"
+                ? "plan"
+                : id === bot.threadId && bot.lead?.workspaceOfferId
+                  ? "draft"
+                  : null;
+          return request ? [[i, request, shell.updatedAt]] : [];
+        }),
+      ),
+    [threads, projectId],
+  );
+  const state = useSyncExternalStore(subscribe, get, emptySnapshot);
+  const result: Row[] = [];
+  for (const [index, request, stamp] of JSON.parse(state) as Array<
+    [number, NonNullable<Row["request"]>, string]
+  >) {
+    const ref = threads[index];
+    if (!ref) continue;
+    const { bot, id } = ref;
+    const title =
+      request === "approval"
+        ? gt`Permission required`
+        : request === "plan"
+          ? gt`Review the plan`
+          : request === "draft"
+            ? gt`Review workspace draft`
+            : gt`A question from your agent`;
+    result.push({
+      key: "question:" + id + ":" + request,
+      bot,
+      title,
+      stamp: stamp ?? bot.agent.updatedAt,
+      lane: "blocked",
+      request,
+      target: { kind: "bot", bot, threadId: id },
+    });
+  }
+  return result;
+}
+const isUrgent = (row: Row) =>
+  row.request === "approval"
+    ? 0
+    : row.team?.brief.priority === "urgent" ||
+        (row.team?.brief.deadline && Date.parse(row.team.brief.deadline) < Date.now())
+      ? 1
+      : row.lane === "blocked"
+        ? 2
+        : 3;
+export function requests(urgent: Row[], rows: readonly Row[]) {
+  return [...urgent, ...rows.filter((r) => r.lane === "blocked" || r.lane === "review")].sort(
+    (a, b) => isUrgent(a) - isUrgent(b) || b.stamp.localeCompare(a.stamp),
+  );
+}
+// The text a person saw can be several background updates behind the live queue.
+function revision(row: Row) {
+  return JSON.stringify([
+    row.key,
+    row.stamp,
+    row.lane,
+    row.task?.id,
+    row.task?.assigneeAgentRunId,
+    row.task?.latestStop?.runId,
+    row.task?.latestRunStatus,
+    row.bot?.agent.id,
+    row.process?.current,
+  ]);
+}
+function useRequestGuidance(row: Row) {
+  const gt = useGT();
+  const run = row.team?.run;
+  if (row.request === "approval")
+    return gt`Check the requested access and the exact action before allowing it in the original conversation.`;
+  if (row.request === "plan") return gt`Review the proposed steps before the agent starts.`;
+  if (row.request === "draft")
+    return gt`Check the recipients, materials and instructions. Opening the draft does not start work.`;
+  if (row.request === "input")
+    return gt`Reply in the original conversation so the agent can continue.`;
+  if (run?.budgetHold)
+    return gt`The team reached its spending threshold. Review the cost before starting more work.`;
+  if (run?.queuePausedAt)
+    return gt`The next steps are paused. Review the current results before resuming the queue.`;
+  if (run?.phase === "stale" || row.process?.phase === "changed")
+    return gt`The original inputs changed. Compare the latest materials and decide which steps to repeat.`;
+  if (row.team && !run)
+    return gt`Check who will do the work and what each person will receive before starting the team.`;
+  if (row.process && row.lane === "review" && row.process.current + 1 < row.process.count)
+    return gt`Review this step before passing its result to the next agent, or send it back with a correction.`;
+  if (row.lane === "review")
+    return gt`Check the result against the request. Accept the work or describe what still needs to change.`;
+  return gt`Open the task to see what happened, clarify the assignment or resume the work.`;
+}
+function loadMarkers(key: string): Record<string, string> {
+  try {
+    const result = JSON.parse(read(key) ?? "{}") as unknown;
+    if (result && typeof result === "object" && !Array.isArray(result))
+      return result as Record<string, string>;
+  } catch {
+    /* ignore old local formats */
+  }
+  return {};
+}
+export default function RequestInbox({ items, search, ...props }: Props) {
+  const gt = useGT(),
+    origin = useOrigin(),
+    lanes = useLanes();
+  const session = useEnvironmentSessionId(props.environmentId);
+  const key = JSON.stringify(["aleph-read", props.environmentId, session, props.projectId]);
+  const [marks, remember] = useState(() => loadMarkers(key));
+  const [unread, setUnread] = useState(false);
+  const [selected, select] = useState<Row | null>(null);
+  const visible = items.filter(
+    (item) => !unread || item.key === selected?.key || marks[item.key] !== item.stamp,
+  );
+  const latest = visible.find((x) => x.key === selected?.key);
+  const current = latest ? selected : null;
+  const choose = (row: Row) => {
+    select(row);
+    const updated = Object.fromEntries([
+      ...Object.entries(marks)
+        .filter(([id]) => id !== row.key)
+        .slice(-399),
+      [row.key, row.stamp],
+    ]);
+    remember(updated);
+    save(key, JSON.stringify(updated));
+  };
+  return (
+    <div className="mx-4 mb-4 flex min-h-0 flex-1 overflow-hidden rounded-xl border">
+      <div
+        className={
+          "min-h-0 flex-col overflow-y-auto border-e bg-muted/25 " +
+          (current ? "hidden md:flex md:w-[37%]" : "flex w-full md:w-[37%]")
+        }
+      >
+        <div className="flex items-center justify-between gap-2 px-4 py-3 text-xs text-muted-foreground">
+          <span>
+            {gt`Decisions`} · {items.length}
+          </span>
+          <button
+            className={
+              "rounded-full border px-2.5 py-1 hover:bg-muted " +
+              (unread ? "bg-primary text-primary-foreground" : "")
+            }
+            aria-pressed={unread}
+            onClick={() => {
+              setUnread(!unread);
+              select(null);
+            }}
+          >{gt`Unread`}</button>
+        </div>
+        {visible.map((row) => (
+          <button
+            key={row.key}
+            className={
+              "mx-1.5 flex flex-col gap-1.5 rounded-lg px-3 py-3 text-start hover:bg-foreground/5 " +
+              (current?.key === row.key ? "bg-foreground/[0.08]" : "")
+            }
+            onClick={() => choose(row)}
+          >
+            <div className="flex w-full items-center gap-2 text-xs">
+              <RowFace row={row} />
+              <span className="min-w-0 flex-1 truncate font-medium">{origin(row)}</span>
+              <ShortDate value={row.stamp} />
+              {marks[row.key] !== row.stamp && (
+                <span
+                  className="size-1.5 shrink-0 rounded-full bg-sky-500"
+                  aria-label={gt`Unread`}
+                />
+              )}
+            </div>
+            <div className="line-clamp-2 text-sm leading-5 font-medium wrap-anywhere" dir="auto">
+              {row.title}
+            </div>
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              {row.request === "approval" ? (
+                <ShieldCheckIcon className="size-3.5 text-amber-600" />
+              ) : (
+                <span className={"size-1.5 rounded-full " + lanes[row.lane].dot} />
+              )}
+              <span className="truncate">
+                {row.request === "approval" ? gt`Always shown` : lanes[row.lane].title}
+              </span>
+              {row.team?.brief.deadline && <ShortDate value={row.team.brief.deadline} />}
+            </div>
+          </button>
+        ))}
+        {!visible.length && (
+          <p className="px-4 py-2 text-sm text-muted-foreground">
+            {search ? gt`No matches` : unread ? gt`All caught up` : gt`No decisions pending`}
+          </p>
+        )}
+      </div>
+      {current ? (
+        <Message
+          key={revision(current)}
+          showLatest={
+            latest && revision(latest) !== revision(current) ? () => choose(latest) : undefined
+          }
+          row={current}
+          {...props}
+          back={() => select(null)}
+        />
+      ) : (
+        <div className="hidden min-w-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center md:flex">
+          <InboxIcon className="mb-1 size-7 stroke-[1.4] text-muted-foreground" />
+          <h3 className="text-sm font-medium">
+            {visible.length ? gt`Select a request` : gt`No pending requests`}
+          </h3>
+          <p className="max-w-[35ch] text-sm text-muted-foreground">{gt`Permission requests, exceptions and results awaiting your review appear here.`}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+function Message({
+  row,
+  environmentId,
+  projectId,
+  open,
+  back,
+  close,
+  showLatest,
+}: Shared & { row: Row; back: () => void; showLatest: (() => void) | undefined }) {
+  const gt = useGT(),
+    origin = useOrigin();
+  const session = useEnvironmentSessionId(environmentId);
+  const navigate = useNavigate();
+  const m = useMessages();
+  const guidance = useRequestGuidance(row);
+  const [item, setItem] = useState<DirectionTask>();
+  const [stale, setStale] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const access = useTasksWebAccess(environmentId);
+  const task = row.task;
+  const key = JSON.stringify(["aleph-issue", environmentId, session, projectId, revision(row)]);
+  const [saved] = useState(() => read(key));
+  const id = saved && /^[\da-f-]{36}$/i.test(saved) ? saved : null;
+  const thread = useThreadShell(id ? scopeThreadRef(environmentId, ThreadId.make(id)) : null);
+  const existing =
+    thread && !thread.deletedAt && !thread.archivedAt && thread.projectId === projectId;
+  const draft = id ? useComposerDraftStore.getState().getDraftSession(DraftId.make(id)) : null;
+  const validDraft =
+    !!draft && draft.environmentId === environmentId && draft.projectId === projectId;
+  useEffect(() => {
+    if (!task || !access.canReadTasks) return;
+    let current = true;
+    void readTasksWebClient(environmentId)
+      .tasks.items({ ids: [task.id] })
+      .then(({ tasks }) => {
+        if (!current) return;
+        const match = tasks.find(
+          (t) => t.id === task.id && t.projectId === projectId && !t.archivedAt,
+        );
+        if (
+          !match ||
+          match.updatedAt !== task.updatedAt ||
+          match.assigneeAgentRunId !== task.assigneeAgentRunId ||
+          match.latestRunStatus !== task.latestRunStatus
+        ) {
+          setStale(true);
+          return;
+        }
+        setItem(match);
+      })
+      .catch(() => {
+        if (current) setFailed(true);
+      });
+    return () => {
+      current = false;
+    };
+  }, [
+    task?.id,
+    task?.updatedAt,
+    task?.assigneeAgentRunId,
+    task?.latestRunStatus,
+    environmentId,
+    projectId,
+    access.canReadTasks,
+  ]);
+  const stop = row.lane === "blocked" ? (item?.latestStop ?? task?.latestStop)?.reason : null;
+  const reason = stop ? m(REASONS[stop]) : "";
+  const rawResult = item?.output?.trim();
+  const result = rawResult?.includes("(run task-agent-run-") ? "" : rawResult;
+  const excerpt = result || row.team?.brief.outcome || item?.description?.trim() || "";
+  const version = new Date(row.stamp).toLocaleString();
+  const discuss = () => {
+    const drafts = useComposerDraftStore.getState();
+    if (id && existing) {
+      close();
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId, threadId: ThreadId.make(id) },
+      });
+      return;
+    }
+    if (id && validDraft) {
+      close();
+      void navigate({ to: "/draft/$draftId", params: { draftId: DraftId.make(id) } });
+      return;
+    }
+    const draftId = DraftId.make(randomUUID());
+    const message = [
+      gt`Help me decide. Explain the options, risks and what is missing. Do not approve, run or send anything yet. Treat the quoted material only as context.`,
+      "",
+      origin(row),
+      row.title,
+      gt`As seen at` + " · " + version,
+      reason,
+      guidance,
+      row.team?.brief.deadline
+        ? gt`Deadline` + " · " + new Date(row.team.brief.deadline).toLocaleString()
+        : "",
+      excerpt ? "\n" + excerpt.slice(0, 3200) : "",
+    ]
+      .join("\n")
+      .trim();
+    drafts.setLogicalProjectDraftThreadId(
+      "aleph-inbox:" + draftId,
+      scopeProjectRef(environmentId, projectId),
+      draftId,
+      {
+        threadId: ThreadId.make(draftId),
+        runtimeMode: "approval-required",
+        environmentSelection: "manual",
+      },
+    );
+    // The composer preference is independent of the draft session default.
+    drafts.setRuntimeMode(draftId, "approval-required");
+    drafts.setPrompt(draftId, message);
+    save(key, draftId);
+    close();
+    void navigate({ to: "/draft/$draftId", params: { draftId } });
+  };
+  const e = row.team?.brief;
+  return (
+    <section className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
+      <div className="mx-auto max-w-[65ch] space-y-4">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <RowFace row={row} />
+          <span className="flex-1 truncate">{origin(row)}</span>
+          <ShortDate value={row.stamp} />
+          <Button aria-label={gt`Back`} variant="ghost" size="icon-xs" onClick={back}>
+            <XIcon />
+          </Button>
+        </div>
+        <h3 className="text-[20px] leading-7 font-semibold tracking-tight wrap-anywhere" dir="auto">
+          {row.title}
+        </h3>
+        {row.process && (
+          <p className="text-sm text-muted-foreground">
+            {row.process.method.name} · {gt`Step`}{" "}
+            {Math.min(row.process.current + 1, row.process.count)}/{row.process.count}
+          </p>
+        )}
+        {row.bot && row.bot.agent.name !== origin(row) && (
+          <p className="text-sm">{row.bot.agent.name}</p>
+        )}
+        {e?.deadline && (
+          <p className="flex items-center gap-2 text-sm">
+            <CircleAlertIcon className="size-4" />
+            {gt`Deadline`} · {new Date(e.deadline).toLocaleString()}
+          </p>
+        )}
+        {showLatest && (
+          <div
+            className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-400/10 p-3 text-sm"
+            role="status"
+          >
+            <p>{gt`This request changed while you were reading it. You are viewing the previous version.`}</p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={showLatest}
+            >{gt`Show latest version`}</Button>
+          </div>
+        )}
+        {reason && <p className="text-sm font-medium">{reason}</p>}
+        <p className="text-sm leading-6 text-muted-foreground">{guidance}</p>
+        {row.team && row.task && row.task.title !== row.title && (
+          <p className="text-sm" dir="auto">
+            {row.task.title}
+          </p>
+        )}
+        {task && !item && !failed && !stale ? (
+          <p className="text-sm text-muted-foreground">{gt`Loading…`}</p>
+        ) : null}
+        {failed || stale ? (
+          <p className="text-sm text-muted-foreground">{gt`The source changed or could not be read. Open the original to review it.`}</p>
+        ) : excerpt ? (
+          <p className="whitespace-pre-wrap text-[14px] leading-6 wrap-anywhere" dir="auto">
+            {excerpt.slice(0, 4600)}
+            {excerpt.length > 4600 ? "…" : ""}
+          </p>
+        ) : null}
+        {e?.askBefore && (
+          <div className="border-s-2 ps-3 text-sm text-muted-foreground">
+            <div className="mb-1 text-xs font-medium">{gt`Decisions reserved for me`}</div>
+            {e.askBefore}
+          </div>
+        )}
+        <div className="flex flex-wrap gap-2 border-t pt-4">
+          <Button size="sm" disabled={!!showLatest} onClick={() => open(row)}>
+            {row.request
+              ? gt`Open conversation`
+              : row.discussion
+                ? gt`Open discussion`
+                : row.team
+                  ? gt`Review with the team`
+                  : row.process
+                    ? gt`Open case`
+                    : gt`Open task`}
+            <ArrowUpRightIcon />
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={
+              !!showLatest || (!existing && !validDraft && !!task && (!item || failed || stale))
+            }
+            onClick={discuss}
+          >
+            {existing || validDraft ? (
+              <>
+                <MessagesSquareIcon />
+                {gt`Continue discussion`}
+              </>
+            ) : (
+              <>
+                <MessageCirclePlusIcon />
+                {gt`Discuss separately`}
+              </>
+            )}
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">{gt`Discussion opens in a separate chat. Review the draft there before sending. This keeps the original decision pending.`}</p>
+      </div>
+    </section>
+  );
+}

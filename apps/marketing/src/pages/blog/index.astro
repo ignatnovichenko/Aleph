@@ -1,0 +1,131 @@
+---
+import Cover from "../../components/blog/Cover.astro";
+import Layout from "../../layouts/Layout.astro";
+import { BLOG_PAGES, blogPostPath, formatPostDate, getBlogPosts } from "../../lib/blog";
+
+const posts = await getBlogPosts();
+---
+
+<Layout
+  title="Blog · Up.computer"
+  description="How to run coding agents in parallel, hand work between them and keep track of it all, from the people building Up.computer."
+>
+  <section class="page">
+    <div class="home-container">
+      <header class="page-head">
+        <h1 class="page-title">Notes on running coding agents.</h1>
+        <p class="home-lead">
+          How we run several agent CLIs at once, let them manage their own tasks, and keep track of
+          what they did.
+        </p>
+      </header>
+
+      <ol class="post-list">
+        {BLOG_PAGES.map(({ path, title, description, date, cover }, index) => (
+          <li class:list={{ "is-lead": index === 0 }}>
+            <a class="post-card has-cover" href={path}>
+              <Cover name={cover} wide={index === 0} />
+              <div class="post-text">
+                <p class="post-meta">
+                  <time datetime={date.toISOString()}>{formatPostDate(date)}</time>
+                </p>
+                <h2>{title}</h2>
+                <p class="post-summary">{description}</p>
+              </div>
+            </a>
+          </li>
+        ))}
+        {posts.map((post) => (
+          <li>
+            <a class="post-card" href={blogPostPath(post)}>
+              <div class="post-text">
+                <p class="post-meta">
+                  {post.data.draft && (
+                    <span class="post-draft">{post.data.releaseCandidate ? "Release candidate" : "Draft"}</span>
+                  )}
+                  <time datetime={post.data.date.toISOString()}>{formatPostDate(post.data.date)}</time>
+                </p>
+                <h2>{post.data.title}</h2>
+                <p class="post-summary">{post.data.description}</p>
+              </div>
+            </a>
+          </li>
+        ))}
+      </ol>
+    </div>
+  </section>
+</Layout>
+
+<style>
+  .post-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: clamp(28px, 4vw, 48px);
+  }
+
+  .post-list li {
+    display: flex;
+  }
+
+  .is-lead {
+    grid-column: 1 / -1;
+  }
+
+  .post-card {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    overflow: hidden;
+    border-radius: 20px;
+    background: var(--bg-soft);
+    transition:
+      background-color 0.15s ease,
+      transform 0.2s ease;
+  }
+
+  .post-card:hover {
+    background: color-mix(in srgb, var(--bg-soft) 92%, var(--fg));
+    transform: translateY(-2px);
+  }
+
+  .post-text {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: clamp(22px, 2.6vw, 32px);
+  }
+
+  .post-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    font-size: 14px;
+    color: var(--fg-muted);
+  }
+
+  .post-draft {
+    color: var(--warn);
+    font-weight: 500;
+  }
+
+  .post-card h2 {
+    font-size: clamp(20px, 2vw, 24px);
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+
+  .post-summary {
+    color: var(--fg-muted);
+    text-wrap: pretty;
+  }
+
+  @media (max-width: 720px) {
+    .post-list {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
