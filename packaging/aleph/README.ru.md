@@ -6,24 +6,15 @@ Aleph помогает вести несколько рабочих процес
 
 ## Установка на Linux x86_64
 
-1. Скачайте [Aleph-Omarchy-x86_64.run](https://github.com/ignatnovichenko/Aleph/releases/download/v0.1.0/Aleph-Omarchy-x86_64.run).
-2. В папке загрузок выполните `bash Aleph-Omarchy-x86_64.run`.
-3. Приложение откроется само. В следующий раз запустите Aleph из меню приложений.
+Скачайте [готовый ZIP для Omarchy Linux x86_64](https://github.com/ignatnovichenko/Aleph/archive/refs/tags/omarchy-0.1.0-x86_64.zip) и распакуйте целиком. В папке с `install.sh` выполните `bash install.sh` без sudo. Установщик проверит контрольную сумму, добавит Aleph в меню и откроет приложение.
 
-Второй вариант для терминала скачивает установщик, сверяет контрольную сумму из того же релиза и устанавливает приложение без sudo.
+Для установки через терминал можно выполнить одну команду.
 
 ```bash
-(
-  set -e
-  dir=$(mktemp -d)
-  cd "$dir"
-  url=https://github.com/ignatnovichenko/Aleph/releases/download/v0.1.0
-  curl -fL --retry 2 -O "$url/Aleph-Omarchy-x86_64.run"
-  curl -fsSL --retry 2 -O "$url/SHA256SUMS"
-  sha256sum --check SHA256SUMS
-  bash Aleph-Omarchy-x86_64.run
-)
+curl -fsSL --retry 2 https://raw.githubusercontent.com/ignatnovichenko/Aleph/omarchy-0.1.0-x86_64/install.sh -o Aleph-0.1.0.run && bash Aleph-0.1.0.run
 ```
+
+[Скрипт установки](https://raw.githubusercontent.com/ignatnovichenko/Aleph/omarchy-0.1.0-x86_64/install.sh) скачивает недостающие части сборки с GitHub и проверяет SHA-256 перед запуском. Из распакованного ZIP установка работает без доступа к сети.
 
 Установщик использует bash, GNU tar, zstd и стандартные библиотеки рабочего стола Linux. Он пишет в пользовательский каталог `~/.local/share/aleph`, создаёт ярлык и, если имя свободно, команду `~/.local/bin/aleph`. Учитывает XDG_DATA_HOME. Параметр `--no-start` позволяет установить без запуска. Отдельные профили Aleph по умолчанию находятся в `~/.aleph` и `~/.config/Aleph`. Системные настройки Hyprland и папку Up.computer установщик не меняет.
 
