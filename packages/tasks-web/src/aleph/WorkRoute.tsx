@@ -24,9 +24,22 @@ export default function WorkRoute() {
   const session = useEnvironmentSessionId(environmentId ?? null);
   return environmentId ? (
     <WorkRouteContent
-      key={JSON.stringify([environmentId, session, search.capture])}
+      key={JSON.stringify([
+        environmentId,
+        session,
+        search.capture,
+        search.desktop,
+        search.deskProject,
+      ])}
       environmentId={environmentId}
       view={search.view}
+      desktop={
+        search.view === "screens" &&
+        typeof search.desktop === "string" &&
+        typeof search.deskProject === "string"
+          ? { id: search.desktop, project: search.deskProject }
+          : undefined
+      }
       token={typeof search.capture === "string" ? search.capture : ""}
     />
   ) : null;
@@ -36,10 +49,12 @@ function WorkRouteContent({
   environmentId,
   view,
   token,
+  desktop,
 }: {
   environmentId: EnvironmentId;
   view: unknown;
   token: string;
+  desktop: { id: string; project: string } | undefined;
 }) {
   const [capture] = useState(() => readCapture(token));
   const gt = useGT();
@@ -71,6 +86,7 @@ function WorkRouteContent({
   return (
     <WorkCenter
       initial={page}
+      desktop={desktop}
       capture={capture?.environmentId === environmentId && page === "workspaces" ? capture : null}
       environmentId={environmentId}
       bots={bots}

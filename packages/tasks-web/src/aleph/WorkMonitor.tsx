@@ -1,3 +1,4 @@
+import { quickLook } from "./QuickLook.tsx";
 import { useState, type ReactNode } from "react";
 import { useGT } from "gt-react";
 import {
@@ -77,9 +78,15 @@ function Activity({ row, onOpen }: { row: Row; onOpen: () => void }) {
     <button
       type="button"
       className="group flex w-full items-start gap-3 rounded-lg px-2 py-3 text-start hover:bg-foreground/[0.035] focus-visible:bg-muted"
+      {...quickLook({ kind: "task", row, open: onOpen })}
       onClick={onOpen}
     >
-      <span className="pt-0.5" title={lanes[row.lane].title}>
+      <span
+        key={row.lane}
+        className="pt-0.5 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-90 motion-safe:duration-200"
+        aria-label={lanes[row.lane].title}
+        role="img"
+      >
         <StatusMark lane={row.lane} />
       </span>
       <span className="min-w-0 flex-1">
@@ -516,6 +523,9 @@ export function WorkMonitor({
                   <button
                     type="button"
                     className="flex min-w-0 flex-1 items-center gap-2.5 py-2.5 text-start"
+                    {...(s.agent
+                      ? quickLook({ kind: "agent", bot: s.agent, work: s.rows, open: s.open })
+                      : {})}
                     aria-pressed={key === s.key}
                     onClick={() => {
                       select(key === s.key ? "" : s.key);
@@ -530,7 +540,7 @@ export function WorkMonitor({
                       <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                         <span
                           className={
-                            "size-1.5 shrink-0 rounded-full " +
+                            "size-1.5 shrink-0 rounded-full motion-safe:transition-colors motion-safe:duration-300 " +
                             (s.live
                               ? "bg-emerald-500"
                               : s.needs

@@ -230,6 +230,8 @@ export const CaseHeader = Schema.Struct({
   // Only identifiers and the public step label are needed by board projections.
   // Never project specialist reports, private prompts or files into an index.
   stepLabel: Schema.optional(Title),
+  // Count only the next recipients in the running case, never the editable template.
+  waitingRecipients: Schema.optional(NonNegativeInt),
   groupTaskIds: Schema.optional(Schema.Array(TaskId)),
   intake: Schema.optional(Schema.Struct({ id: Key, taskId: TaskId, label: Title })),
   id: Key,

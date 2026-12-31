@@ -1,4 +1,6 @@
+import { quickLook } from "./QuickLook.tsx";
 import { useState, useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useNowMinute } from "../../../../apps/web/src/hooks/useNowMinute.ts";
 import { useGT, useMessages } from "gt-react";
 import { REASONS } from "./stopMessages.ts";
 import { useNavigate } from "@tanstack/react-router";
@@ -31,7 +33,7 @@ type Shared = {
   projectId: ProjectId;
   open: (row: Row) => void;
 };
-type Props = Shared & { items: readonly Row[]; search: string };
+type Props = Shared & { items: readonly Row[]; search: string; ready: boolean };
 const read = (key: string) => {
   try {
     return localStorage.getItem(key);
@@ -127,6 +129,7 @@ export function useUrgentRequests(
             : gt`A question from your agent`;
     result.push({
       key: "question:" + id + ":" + request,
+      wait: { count: request === "draft" ? 0 : 1, since: stamp ?? bot.agent.updatedAt },
       bot,
       title,
       stamp: stamp ?? bot.agent.updatedAt,
@@ -137,18 +140,56 @@ export function useUrgentRequests(
   }
   return { urgent: result, talking };
 }
-const isUrgent = (row: Row) =>
-  row.request === "approval"
-    ? 0
-    : row.team?.brief.priority === "urgent" ||
-        (row.team?.brief.deadline && Date.parse(row.team.brief.deadline) < Date.now())
-      ? 1
-      : row.lane === "blocked"
-        ? 2
-        : 3;
-export function requests(urgent: Row[], rows: readonly Row[]) {
-  return [...urgent, ...rows.filter((r) => r.lane === "blocked" || r.lane === "review")].sort(
-    (a, b) => isUrgent(a) - isUrgent(b) || b.stamp.localeCompare(a.stamp),
+const urgent = (row: Row, now: number) =>
+  row.duty?.priority ||
+  row.task?.priority?.toLowerCase() === "high" ||
+  row.team?.brief.priority === "urgent" ||
+  (!!row.team?.brief.deadline && Date.parse(row.team.brief.deadline) < now);
+export function requests(questions: Row[], rows: readonly Row[], now: number) {
+  const queue = [...questions, ...rows.filter((r) => r.lane === "blocked" || r.lane === "review")];
+  const rank = (r: Row) =>
+    r.request === "approval" ? 0 : (r.wait?.count ?? 0) > 0 ? 1 : r.lane === "blocked" ? 2 : 3;
+  return queue.sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      (b.wait?.count ?? 0) - (a.wait?.count ?? 0) ||
+      Number(urgent(b, now)) - Number(urgent(a, now)) ||
+      (a.wait?.since ?? a.stamp).localeCompare(b.wait?.since ?? b.stamp) ||
+      a.key.localeCompare(b.key),
+  );
+}
+function Impact({ row }: { row: Row }) {
+  const gt = useGT();
+  const minute = useNowMinute();
+  if (!row.wait?.count) return null;
+  const elapsed = Math.max(
+    0,
+    Math.floor((Date.parse(minute + "Z") - Date.parse(row.wait.since)) / 60000),
+  );
+  const duration =
+    elapsed < 1
+      ? gt`Just now`
+      : elapsed < 60
+        ? elapsed + " " + gt`min`
+        : elapsed < 1440
+          ? Math.floor(elapsed / 60) +
+            " " +
+            gt`hr` +
+            (elapsed % 60 ? " " + (elapsed % 60) + " " + gt`min` : "")
+          : Math.floor(elapsed / 1440) + " " + gt`days`;
+  return (
+    <span className="flex w-full items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+      <span className="tabular-nums">
+        {gt`Agents waiting`} · {row.wait.count}
+      </span>
+      <time
+        className="ms-auto font-normal tabular-nums text-muted-foreground"
+        dateTime={row.wait.since}
+        aria-label={gt`Since the last status update` + " · " + duration}
+      >
+        {duration}
+      </time>
+    </span>
   );
 }
 // The text a person saw can be several background updates behind the live queue.
@@ -199,7 +240,7 @@ function loadMarkers(key: string): Record<string, string> {
   }
   return {};
 }
-export default function RequestInbox({ items, search, ...props }: Props) {
+export default function RequestInbox({ items, search, ready, ...props }: Props) {
   const gt = useGT(),
     origin = useOrigin(),
     lanes = useLanes();
@@ -215,7 +256,9 @@ export default function RequestInbox({ items, search, ...props }: Props) {
   // never acknowledges a request or sends an approval.
   const [preview, setPreview] = useState<Row | null>(null);
   const [previewClosed, hidePreview] = useState(false);
-  const first = visible[0];
+  // Thread questions can arrive before the first task snapshot. Let the
+  // unified queue choose its first item. Explicit choices remain immediate.
+  const first = ready ? visible[0] : undefined;
   const previewKey = preview?.key;
   const hasPreview = previewKey !== undefined && visible.some((v) => v.key === previewKey);
   useEffect(() => {
@@ -268,6 +311,7 @@ export default function RequestInbox({ items, search, ...props }: Props) {
               "mx-1.5 flex flex-col gap-1.5 rounded-lg px-3 py-3 text-start hover:bg-foreground/5 " +
               (current?.key === row.key ? "bg-foreground/[0.08]" : "")
             }
+            {...quickLook({ kind: "task", row, open: () => props.open(row) })}
             aria-current={current?.key === row.key ? "true" : undefined}
             onKeyDown={(e) => {
               if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -309,6 +353,7 @@ export default function RequestInbox({ items, search, ...props }: Props) {
               {row.step && <span className="min-w-0 flex-1 truncate">· {row.step}</span>}
               {row.team?.brief.deadline && <ShortDate value={row.team.brief.deadline} />}
             </div>
+            <Impact row={row} />
           </button>
         ))}
         {!visible.length && (
@@ -318,7 +363,13 @@ export default function RequestInbox({ items, search, ...props }: Props) {
         )}
       </div>
       {current ? (
-        <div className={"min-h-0 min-w-0 flex-1 " + (selected ? "flex" : "hidden @2xl:flex")}>
+        <div
+          key={current.key}
+          className={
+            "min-h-0 min-w-0 flex-1 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-right-1 motion-safe:duration-150 " +
+            (selected ? "flex" : "hidden @2xl:flex")
+          }
+        >
           <Message
             key={revision(current)}
             showLatest={

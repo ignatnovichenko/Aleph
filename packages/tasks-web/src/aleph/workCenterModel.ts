@@ -21,6 +21,7 @@ export type Destination =
   | { kind: "bot"; bot: Bot; threadId: ThreadId };
 export type Row = {
   duty?: DutyActivity;
+  wait?: { count: number; since: string } | undefined;
   key: string;
   request?: "approval" | "input" | "plan" | "draft" | undefined;
   title: string;
@@ -181,6 +182,35 @@ export const metadataOf = (task: DirectionTask): Record<string, unknown> =>
     : {};
 const isRequest = (lane: Lane) => lane === "blocked" || lane === "review";
 const latest = (a: string, b?: string) => (b && b > a ? b : a);
+// The run is a snapshot of the approved assignments. A later team edit must
+// not change the impact of a decision already in the owner's inbox.
+function teamWait(
+  team: LeadDirection,
+  blocked: readonly { part: { agentId: string }; task: DirectionTask }[],
+) {
+  const run = team.run;
+  if (!run || run.accepted) return undefined;
+  const paused = run.queuePausedAt || run.budgetHold || run.phase === "stale";
+  if (!paused && !blocked.length) return undefined;
+  const lead = team.brief.team?.leadId;
+  const affected = new Set(blocked.map(({ part }) => part.agentId));
+  const pending = run.assignments.filter((a) => !a.taskId && !a.reused);
+  // Walk only actual unstarted dependants. Other branches can keep running.
+  const children = new Map<string, string[]>();
+  for (const entry of pending) {
+    if (paused || entry.agentId === lead) affected.add(entry.agentId);
+    for (const id of entry.after ?? []) {
+      const group = children.get(id) ?? [];
+      group.push(entry.agentId);
+      children.set(id, group);
+    }
+  }
+  for (const id of affected) for (const child of children.get(id) ?? []) affected.add(child);
+  const since =
+    run.queuePausedAt ?? blocked.map(({ task }) => task.updatedAt).sort()[0] ?? team.updatedAt;
+  return { count: affected.size, since };
+}
+
 export function buildRows(data: Overview, bots: readonly Bot[]) {
   const ret: Row[] = [];
   const byBot = new Map<string, Bot>(bots.map((b) => [b.agent.id, b]));
@@ -288,6 +318,10 @@ export function buildRows(data: Overview, bots: readonly Bot[]) {
               : "waiting";
     ret.push({
       key: "team:" + team.id,
+      wait: teamWait(
+        team,
+        parts.filter((p) => p.lane === "blocked"),
+      ),
       title: team.brief.goal,
       lane,
       team,
@@ -385,6 +419,22 @@ export function buildRows(data: Overview, bots: readonly Bot[]) {
       if (duty.status === "held") item.lane = "blocked";
       else if (duty.status === "queued" && item.lane !== "running") item.lane = "waiting";
     }
+  for (const row of ret) {
+    if (row.wait || !isRequest(row.lane)) continue;
+    if (row.process?.phase === "review") {
+      row.wait = { count: row.process.waitingRecipients ?? 0, since: row.process.updatedAt };
+    } else if (row.lane === "blocked") {
+      const units = row.members ?? row.discussion?.participants ?? (row.task ? [row.task] : []);
+      const blocked = units.filter((t) => taskLane(t) === "blocked" || t.id === row.duty?.taskId);
+      const waiting = new Set(blocked.map((t) => botOf(t)?.agent.id).filter(Boolean));
+      // A paused specialist group also keeps the coordinator from starting.
+      const lead = row.members && blocked.length ? 1 : 0;
+      row.wait = {
+        count: waiting.size + lead,
+        since: blocked.map((t) => t.updatedAt).sort()[0] ?? row.stamp,
+      };
+    }
+  }
   return ret.sort((a, b) => b.stamp.localeCompare(a.stamp));
 }
 export function matches(row: Row, search: string) {

@@ -1,3 +1,5 @@
+import { MovingBoard } from "./WorkMotion.tsx";
+import { quickLook } from "./QuickLook.tsx";
 import { lazy, Suspense, useState, useRef } from "react";
 import { useGT } from "gt-react";
 import {
@@ -352,7 +354,7 @@ export default function WorkBoard(props: Props) {
     board.create();
   };
   return (
-    <div className="@container relative flex min-h-0 flex-1 flex-col">
+    <MovingBoard rows={matches} list={list}>
       {failed && (
         <p
           role="alert"
@@ -482,7 +484,10 @@ export default function WorkBoard(props: Props) {
                   ) : (
                     <h2>{label}</h2>
                   )}
-                  <span className="inline-flex h-[19px] min-w-[19px] items-center justify-center rounded-md bg-foreground/5 px-1 text-[11px] font-medium tabular-nums text-muted-foreground">
+                  <span
+                    key={col.length}
+                    className="inline-flex h-[19px] min-w-[19px] items-center justify-center rounded-md bg-foreground/5 px-1 text-[11px] font-medium tabular-nums text-muted-foreground motion-safe:animate-in motion-safe:zoom-in-75 motion-safe:duration-200"
+                  >
                     {col.length}
                   </span>
                   {lane === "waiting" && access.canMutateTasks && (
@@ -512,6 +517,7 @@ export default function WorkBoard(props: Props) {
                       return (
                         <article
                           key={row.key}
+                          data-work-card={row.key}
                           draggable={canMove}
                           onDragStart={(e) => {
                             if (!canMove) return;
@@ -559,6 +565,7 @@ export default function WorkBoard(props: Props) {
                             title={[row.title, row.process?.method.name, row.step]
                               .filter(Boolean)
                               .join(" · ")}
+                            {...quickLook({ kind: "task", row, open: () => open(row) })}
                             onClick={() => open(row)}
                           >
                             <Summary row={row} list={list} />
@@ -585,6 +592,6 @@ export default function WorkBoard(props: Props) {
           })}
         </div>
       )}
-    </div>
+    </MovingBoard>
   );
 }

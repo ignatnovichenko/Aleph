@@ -1,4 +1,6 @@
-import { useState, useRef, useEffect, useEffectEvent } from "react";
+import { quickLook } from "./QuickLook.tsx";
+import { useState, useRef, useEffect } from "react";
+import { DesktopFeed, PinButton } from "./DesktopWatch.tsx";
 import { useGT } from "gt-react";
 import {
   ArrowUpRightIcon,
@@ -112,7 +114,6 @@ export type HubProps = Place & {
   chat: (bot: Bot) => void;
   select: (id: string) => void;
   create: (lesson: boolean) => void;
-  preview: (id: string) => Promise<Screens>;
   take: (id: string) => Promise<void>;
   openDraft: (draft: WorkDraft) => void;
   openTeam: (id: string) => void;
@@ -124,62 +125,27 @@ export type HubProps = Place & {
 };
 function Tile({ row, ctx }: { row: Display; ctx: HubProps }) {
   const gt = useGT();
-  const host = useRef<HTMLDivElement>(null);
-  const [img, paint] = useState("");
   const bot = ctx.bots.find((b) =>
     row.worker ? b.agent.id === row.worker.agentId : b.threadId === row.thread,
   );
   const job = ctx.staff.data.items.find((j) => j.taskId === row.worker?.taskId);
-  const load = useEffectEvent((id: string) => ctx.preview(id));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to frames only while this desktop tile is on screen.
-  useEffect(() => {
-    let mounted = true,
-      visible = false,
-      inflight = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
-      if (!mounted || !visible || inflight || document.hidden) return;
-      clearTimeout(timer);
-      inflight = true;
-      try {
-        const r = await load(row.id);
-        if (mounted && r.frame) paint("data:image/jpeg;base64," + r.frame);
-      } catch {
-        if (mounted) paint("");
-      } finally {
-        inflight = false;
-        if (mounted && visible) timer = setTimeout(() => void refresh(), row.manual ? 4500 : 2000);
-      }
-    };
-    const observer = new IntersectionObserver((entries) => {
-      visible = !!entries[0]?.isIntersecting;
-      if (visible) void refresh();
-      else clearTimeout(timer);
-    });
-    if (host.current) observer.observe(host.current);
-    const onVisibility = () => void refresh();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      mounted = false;
-      observer.disconnect();
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [row.id, row.manual]);
   const state = row.manual ? gt`You have control` : gt`Agent has control`;
   return (
-    <div ref={host} className="group min-w-0">
+    <div className="group min-w-0">
       <button
         className="relative block aspect-[8/5] w-full overflow-hidden rounded-xl border bg-muted shadow-xs transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring"
         type="button"
+        {...quickLook({
+          kind: "display",
+          display: row,
+          goal: job?.goal,
+          open: () => ctx.select(row.id),
+        })}
         onClick={() => ctx.select(row.id)}
+        data-desktop-tile={row.id}
         aria-label={gt`Open desktop` + " · " + row.name}
       >
-        {img ? (
-          <img alt="" className="h-full w-full object-contain" src={img} />
-        ) : (
-          <MonitorIcon className="mx-auto size-7 stroke-1 text-muted-foreground" />
-        )}
+        <DesktopFeed display={row} environmentId={ctx.environmentId} />
         <span className="absolute end-2.5 top-2.5 flex size-7 items-center justify-center rounded-full bg-background/90 opacity-0 shadow-xs transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
           <Maximize2Icon className="size-3.5" />
         </span>
@@ -196,19 +162,35 @@ function Tile({ row, ctx }: { row: Display; ctx: HubProps }) {
         <button
           type="button"
           className="min-w-0 flex-1 text-start"
+          {...quickLook({
+            kind: "display",
+            display: row,
+            goal: job?.goal,
+            open: () => ctx.select(row.id),
+          })}
           onClick={() => ctx.select(row.id)}
         >
           <span className="block truncate text-[13px] font-medium">{job?.goal || row.name}</span>
-          <span className="block truncate text-xs text-muted-foreground">
+          <span
+            key={state}
+            className="block truncate text-xs text-muted-foreground motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200"
+          >
             {bot && bot.agent.name !== (job?.goal || row.name) ? bot.agent.name + " · " : ""}
             {state}
           </span>
         </button>
+        <PinButton display={row} environmentId={ctx.environmentId} projectId={ctx.projectId} />
         {row.manual ? (
           <Button
             variant="ghost"
             size="icon-sm"
             aria-label={gt`Open desktop`}
+            {...quickLook({
+              kind: "display",
+              display: row,
+              goal: job?.goal,
+              open: () => ctx.select(row.id),
+            })}
             onClick={() => ctx.select(row.id)}
           >
             <ArrowUpRightIcon />
@@ -438,7 +420,11 @@ export function DesktopHub(p: HubProps) {
           {live.length > 0 ? (
             <div className="grid gap-x-4 gap-y-3 @xl:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4">
               {live.map((item) => (
-                <Tile key={item.id} row={item} ctx={p} />
+                <Tile
+                  key={JSON.stringify([item.id, item.thread, item.worker?.taskId])}
+                  row={item}
+                  ctx={p}
+                />
               ))}
             </div>
           ) : (

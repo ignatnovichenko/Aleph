@@ -3,6 +3,8 @@ import { useEffect, useState, useRef } from "react";
 import { useGT } from "gt-react";
 import {
   CameraIcon,
+  ArchiveIcon,
+  CirclePlayIcon,
   CircleDotIcon,
   CircleStopIcon,
   FilePenLineIcon,
@@ -21,6 +23,7 @@ import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { Input } from "../../../../apps/web/src/components/ui/input.tsx";
 import { useDraftScope, saveWorkDraft, type WorkDraft } from "../workspaces/drafts.ts";
 import { Choice, Check, Field, type FilePick } from "../workspaces/Fields.tsx";
+import { useLessonDraft, loadLesson, savedLessons, discardLesson } from "./lessonDrafts.ts";
 import { type Place, StationChoice, SpokenNote, useStationNames, workerRef } from "./Station.tsx";
 
 type Step = {
@@ -34,7 +37,9 @@ type Step = {
   before?: string | undefined;
   after?: string | undefined;
 };
-type Session = {
+export type Session = {
+  version?: number;
+  assignee?: string;
   key: string;
   desktop: string;
   name: string;
@@ -73,10 +78,12 @@ function record(s: Session, action: string, app?: StationApp, appName?: string) 
     selected: target.key,
   };
 }
-export function useDemonstration() {
+export function useDemonstration({ environmentId, projectId }: Place) {
   const gt = useGT(),
     names = useStationNames();
   const [session, set] = useState<Session | null>(null);
+  const scope = useDraftScope(environmentId, projectId);
+  const { journal, status } = useLessonDraft(scope, session);
   const [ready, start] = useState(false);
   const [confirm, check] = useState(false);
   function begin(id: string) {
@@ -166,9 +173,133 @@ export function useDemonstration() {
     start(false);
     check(false);
   };
-  return { session, ready, confirm, begin, capture, update, change, clear, start, check };
+  const restore = (saved: Session, desk?: string) => {
+    check(false);
+    start(false);
+    set({
+      ...saved,
+      desktop: desk ?? saved.desktop,
+      phase: desk && saved.phase !== "review" ? "paused" : "review",
+    });
+  };
+  return {
+    session,
+    ready,
+    confirm,
+    begin,
+    capture,
+    update,
+    change,
+    clear,
+    start,
+    check,
+    scope,
+    restore,
+    journal,
+    status,
+  };
 }
 type Lesson = ReturnType<typeof useDemonstration>;
+export function SavedLessons({ lesson, resume }: { lesson: Lesson; resume: (s: Session) => void }) {
+  const gt = useGT();
+  const scope = lesson.scope;
+  const [entries, show] = useState<Awaited<ReturnType<typeof savedLessons>>>([]);
+  const [failed, warn] = useState(false);
+  const [confirm, ask] = useState("");
+  const [busy, wait] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- request the local metadata only while the project recovery list is mounted.
+  useEffect(() => {
+    if (!scope) return;
+    let live = true;
+    void savedLessons(scope).then(
+      (list) => {
+        if (live) show(list);
+      },
+      () => {
+        if (live) warn(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [scope]);
+  if (!scope || (!entries.length && !failed)) return null;
+  return (
+    <section className="space-y-1">
+      <h3 className="text-[13px] font-medium">{gt`Unfinished demonstrations`}</h3>
+      {failed && (
+        <p
+          role="alert"
+          className="text-xs text-destructive"
+        >{gt`Could not read the local draft. Reopen this view to refresh.`}</p>
+      )}
+      {entries.map((item) => (
+        <div key={item.key} className="flex items-center gap-2 rounded-lg bg-muted/50 px-3 py-2">
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] font-medium">
+              {item.name.trim() || gt`Untitled demonstration`}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {new Date(item.at).toLocaleString()} · {gt`Steps`} · {item.count}
+            </span>
+          </span>
+          {confirm === item.key ? (
+            <>
+              <Button size="xs" variant="ghost" onClick={() => ask("")}>{gt`Cancel`}</Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={busy}
+                onClick={async () => {
+                  wait(true);
+                  try {
+                    await discardLesson(scope, item);
+                    show((list) => list.filter((t) => t.key !== item.key));
+                    ask("");
+                  } catch {
+                    warn(true);
+                  } finally {
+                    wait(false);
+                  }
+                }}
+              >{gt`Discard`}</Button>
+            </>
+          ) : (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={async () => {
+                  wait(true);
+                  try {
+                    resume(await loadLesson(scope, item.key));
+                  } catch {
+                    warn(true);
+                  } finally {
+                    wait(false);
+                  }
+                }}
+              >
+                <CirclePlayIcon />
+                {gt`Continue`}
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                disabled={busy}
+                aria-label={gt`Discard demonstration` + " · " + item.name}
+                onClick={() => ask(item.key)}
+              >
+                <Trash2Icon />
+              </Button>
+            </>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
 export function LessonIntro({ lesson, id }: { lesson: Lesson; id: string }) {
   const gt = useGT();
   return (
@@ -180,7 +311,8 @@ export function LessonIntro({ lesson, id }: { lesson: Lesson; id: string }) {
         </Button>
       </div>
       <p className="text-[13px] leading-relaxed text-muted-foreground">{gt`Only actions on this desktop become steps. Typed text and pasted values are omitted. Use sample data and pause before entering anything private. Add pictures only when you choose.`}</p>
-      <p className="text-[13px] leading-relaxed text-muted-foreground">{gt`Review the steps before saving. Leaving this view discards an unsaved lesson.`}</p>
+      <p className="text-[13px] leading-relaxed text-muted-foreground">{gt`Steps, notes and pictures you select are saved on this device. Leaving pauses the demonstration. Resume it here or in the desktop overview.`}</p>
+      <SavedLessons lesson={lesson} resume={(saved) => lesson.restore(saved, id)} />
       <Button size="sm" onClick={() => lesson.begin(id)}>
         <CircleDotIcon />
         {gt`Start demonstration`}
@@ -208,6 +340,7 @@ type Props = Place & {
   open: (draft: WorkDraft) => void;
   send: (change: StaffAction["change"]) => Promise<void>;
   showJobs: () => void;
+  leave: () => void;
 };
 export function LessonEditor({
   lesson,
@@ -218,12 +351,12 @@ export function LessonEditor({
   open,
   send,
   showJobs,
+  leave,
   ...place
 }: Props) {
   const gt = useGT();
   const scope = useDraftScope(place.environmentId, place.projectId);
   const [keep, attach] = useState(false),
-    [agent, choose] = useState(""),
     [busy, wait] = useState(false),
     [error, warn] = useState("");
   const [practice, prepare] = useState(false);
@@ -247,9 +380,11 @@ export function LessonEditor({
     const list = eventList.current;
     if (list && s.phase === "live" && row.actions.length > 0) list.scrollTop = list.scrollHeight;
   }, [s.phase, row.actions.length]);
-  const bot = bots.find((b) => b.agent.id === (agent || owner?.agent.id)) ?? bots[0];
+  const bot = s.assignee
+    ? bots.find((b) => b.agent.id === s.assignee)
+    : (bots.find((b) => b.agent.id === owner?.agent.id) ?? bots[0]);
   const change = (patch: Partial<Step>) => lesson.change(row.key, patch);
-  const review = s.phase === "review";
+  const review = s.phase === "review" || !manual;
   const spoken = gt`What matters here? Add a rule or explain it by voice.`;
   const watching = manual && s.phase === "live";
   const add = () => {
@@ -288,6 +423,24 @@ export function LessonEditor({
     !!bot &&
     (bot.agent.config.runtimeMode ?? "approval-required") === "approval-required" &&
     s.steps.some((item) => item.app !== "none");
+  const closeDraft = async (discard: boolean) => {
+    if (sending.current) return;
+    wait(true);
+    try {
+      if (discard) await lesson.journal?.remove();
+      else {
+        if (!lesson.journal) throw new Error();
+        await lesson.journal.flush();
+      }
+      leave();
+    } catch {
+      warn(
+        gt`The draft could not be updated. Keep this view open and save your work before leaving.`,
+      );
+    } finally {
+      wait(false);
+    }
+  };
   const save = async (test: boolean) => {
     if (!s.name.trim() || missing !== -1 || !scope || sending.current || (test && !canTry)) return;
     sending.current = true;
@@ -387,6 +540,12 @@ export function LessonEditor({
         };
       }
       const saved = await saveWorkDraft(scope, draft);
+      await lesson.journal?.remove().catch(() =>
+        toastManager.add({
+          type: "warning",
+          title: gt`Workspace saved. The local demonstration could not be removed.`,
+        }),
+      );
       if (action) {
         try {
           await send(action);
@@ -442,6 +601,17 @@ export function LessonEditor({
           <Button
             size="icon-sm"
             variant="ghost"
+            disabled={busy || !lesson.journal}
+            aria-label={gt`Save and leave`}
+            title={gt`Save and leave`}
+            onClick={() => void closeDraft(false)}
+          >
+            <ArchiveIcon />
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            disabled={busy}
             aria-label={gt`Discard demonstration`}
             onClick={() => lesson.check(!lesson.confirm)}
           >
@@ -452,9 +622,31 @@ export function LessonEditor({
       {lesson.confirm && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-2 text-xs">
           {gt`Discard all unsaved steps?`}
-          <Button size="xs" variant="outline" onClick={lesson.clear}>{gt`Discard`}</Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => lesson.check(false)}
+          >{gt`Cancel`}</Button>
+          <Button
+            size="xs"
+            disabled={busy}
+            variant="outline"
+            onClick={() => void closeDraft(true)}
+          >{gt`Discard`}</Button>
         </div>
       )}
+      <div className="-mt-2 text-xs text-muted-foreground">
+        {lesson.status === "failed" ? (
+          <span
+            role="alert"
+            className="text-destructive"
+          >{gt`Autosave unavailable. Save before leaving.`}</span>
+        ) : lesson.status === "saving" ? (
+          gt`Saving…`
+        ) : (
+          gt`Saved on this device`
+        )}
+      </div>
       <Input
         value={s.name}
         maxLength={140}
@@ -650,7 +842,7 @@ export function LessonEditor({
               label={gt`Assigned bot`}
               value={bot?.agent.id ?? null}
               options={bots.map((b) => ({ id: b.agent.id, name: b.agent.name }))}
-              onChange={choose}
+              onChange={(id) => lesson.update({ assignee: id })}
             />
           </div>
           {frames && (

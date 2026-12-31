@@ -1,3 +1,4 @@
+import { quickLook } from "./QuickLook.tsx";
 import { useState } from "react";
 import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/extensionApi.ts";
 import { useGT, useMessages } from "gt-react";
@@ -86,6 +87,13 @@ function Agent({
       <div className="flex flex-wrap items-center gap-3">
         <button
           className="flex min-w-0 flex-1 items-center gap-3 text-start"
+          {...quickLook({
+            kind: "agent",
+            bot,
+            work,
+            detail: label || undefined,
+            open: () => props.chat(bot),
+          })}
           onClick={() => props.chat(bot)}
         >
           <BotAvatar id={bot.agent.id} appearance={bot.appearance} size={26} state={status.state} />

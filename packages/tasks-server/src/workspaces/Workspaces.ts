@@ -150,11 +150,18 @@ function describe(record: WorkspaceCase, specialist?: StageSpecialist) {
 
 function header(record: WorkspaceCase): CaseHeader {
   const { id, name, method, revision, updatedAt, phase, current, count, taskId } = record;
+  const next = record.stages[current + 1];
+  const waitingRecipients =
+    phase === "review" && next
+      ? new Set(next.specialists?.length ? next.specialists.map((s) => s.agentId) : [next.agentId])
+          .size
+      : 0;
   return {
     id,
     name,
     method,
     revision,
+    ...(waitingRecipients ? { waitingRecipients } : {}),
     updatedAt,
     phase,
     current,

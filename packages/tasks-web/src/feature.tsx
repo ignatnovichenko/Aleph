@@ -186,11 +186,17 @@ function ThreadRowRunCounts(props: ExperimentalWebThreadRowAccessoryProps) {
 }
 
 /** Task reminders as toasts and system notifications, wherever the app is. */
+const LazyPinnedDesktop = lazy(() => import("./aleph/DesktopWatch.tsx"));
 function TaskReminders() {
   return (
-    <Suspense fallback={null}>
-      <LazyTaskReminderNotifications />
-    </Suspense>
+    <>
+      <Suspense fallback={null}>
+        <LazyTaskReminderNotifications />
+      </Suspense>
+      <Suspense fallback={null}>
+        <LazyPinnedDesktop />
+      </Suspense>
+    </>
   );
 }
 

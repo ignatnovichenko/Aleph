@@ -1,4 +1,5 @@
 import { useMemo, useState, useEffect, useRef, lazy, Suspense } from "react";
+import { useNowMinute } from "../../../../apps/web/src/hooks/useNowMinute.ts";
 import { useNavigate } from "@tanstack/react-router";
 import type { ChatCapture } from "../../../../apps/web/src/lib/alephCapture.ts";
 import { CaptureFromChat } from "../workspaces/CaptureFromChat.tsx";
@@ -27,6 +28,7 @@ import { buildRows, overview, matches, type Overview, type Row } from "./workCen
 import RequestInbox, { requests, useUrgentRequests } from "./RequestInbox.tsx";
 import WorkBoard from "./WorkBoard.tsx";
 import { BoardSwitch, BoardTools, useBoardView } from "./BoardControls.tsx";
+import { QuickLook } from "./QuickLook.tsx";
 import ProcessDirectory from "./ProcessDirectory.tsx";
 import { useWorkTabs, type WorkTab } from "./WorkTabs.tsx";
 
@@ -43,6 +45,7 @@ type Props = {
   environmentId: EnvironmentId;
   bots: readonly Bot[];
   initial: WorkTab;
+  desktop?: { id: string; project: string } | undefined;
   changeTab: (tab: WorkTab) => void;
   close: () => void;
   chat: (b: Bot) => void;
@@ -65,7 +68,9 @@ export default function WorkCenter(props: Props) {
   const select = (id: ProjectId) => setOverride({ active, id });
   const selected =
     props.capture?.projectId ??
-    (override && active === override.active ? override.id : active) ??
+    (override && active === override.active
+      ? override.id
+      : (projects.find((p) => p.id === props.desktop?.project)?.id ?? active)) ??
     bots.find((b) => b.lead?.selected)?.projectId ??
     bots[0]?.projectId;
   const tab = props.initial;
@@ -125,6 +130,7 @@ function ForProject({
   settings,
   create,
   capture,
+  desktop,
 }: Props & {
   project: Project;
   projects: readonly Project[];
@@ -264,7 +270,8 @@ function ForProject({
     };
   }, [project.id, scope, environmentId, workspaces, permissions, hidden, tab, workforce]);
   const rows = useMemo(() => (data ? buildRows(data, bots) : []), [data, bots]);
-  const inbox = requests(urgent, rows);
+  const minute = useNowMinute();
+  const inbox = tab === "inbox" ? requests(urgent, rows, Date.parse(minute + "Z")) : [];
   const open = (row: Row) => {
     if (row.duty?.status === "held") return inspectJob(row.duty.taskId);
     const t = row.target;
@@ -386,6 +393,12 @@ function ForProject({
                 />
               </label>
             )}
+            {["board", "agents", "analytics", "screens"].includes(tab) && (
+              <span className="pointer-events-none mx-2 hidden items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground min-[1340px]:flex">
+                <kbd className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]">{gt`Space`}</kbd>
+                {gt`Preview`}
+              </span>
+            )}
             {tab === "board" && <BoardTools view={board} canCreate={access.canMutateTasks} />}
             {tab !== "screens" && tab !== "store" && (
               <Button
@@ -422,7 +435,10 @@ function ForProject({
           />
         </div>
       ) : (
-        <>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-150">
+          {["board", "agents", "analytics", "inbox", "screens"].includes(tab) && (
+            <QuickLook environmentId={environmentId} projectId={project.id} />
+          )}
           {(error || !!data?.issues.length) && (
             <div
               className="mx-4 mb-2 flex items-center justify-between gap-2 rounded-lg bg-muted px-3 py-1 text-[13px]"
@@ -434,6 +450,7 @@ function ForProject({
           )}
           {tab === "inbox" ? (
             <RequestInbox
+              ready={!!data || error}
               environmentId={environmentId}
               projectId={project.id}
               search={query}
@@ -444,6 +461,7 @@ function ForProject({
             <Suspense fallback={null}>
               <ScreensPanel
                 key={project.id}
+                initialDesktop={desktop?.project === project.id ? desktop.id : undefined}
                 environmentId={environmentId}
                 projectId={project.id}
                 bots={bots}
@@ -514,7 +532,7 @@ function ForProject({
               }}
             />
           )}
-        </>
+        </div>
       )}
     </WorkspaceViewLayout>
   );

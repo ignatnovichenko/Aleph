@@ -35,7 +35,7 @@ export function useDraftScope(environmentId: EnvironmentId, projectId: ProjectId
 }
 
 let cache: Promise<IDBDatabase> | undefined;
-function openDb() {
+export function openDraftDatabase() {
   if (!cache) {
     cache = new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open("aleph.workspace.drafts", 1);
@@ -65,21 +65,21 @@ function read<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 export async function listWorkDrafts(scope: string) {
-  const db = await openDb();
+  const db = await openDraftDatabase();
   const records: DraftInfo[] = await read(
     db.transaction("info").objectStore("info").index("scope").getAll(scope),
   );
   return records.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 export async function loadWorkDraft(scope: string, id: string): Promise<WorkDraft | undefined> {
-  const db = await openDb();
+  const db = await openDraftDatabase();
   return read(db.transaction("content").objectStore("content").get([scope, id]));
 }
 export class DraftConflict extends Error {}
 export const draftsChanged = "aleph.workspace.drafts.changed";
 
 async function change(scope: string, id: string, revision: number, data: WorkDraft | null) {
-  const db = await openDb();
+  const db = await openDraftDatabase();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(["info", "content"], "readwrite");
     const info = tx.objectStore("info"),

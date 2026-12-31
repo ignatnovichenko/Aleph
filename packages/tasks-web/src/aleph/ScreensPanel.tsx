@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef, useMemo, type KeyboardEvent, type MouseEvent } from "react";
+import { useDesktopEntrance } from "./WorkMotion.tsx";
+import { PinButton } from "./DesktopWatch.tsx";
 import { useGT } from "gt-react";
 import {
   MonitorIcon,
@@ -22,7 +24,7 @@ import {
 
 import { canRunWorkspaceStage, TaskId } from "@t3tools/tasks-contracts/v1";
 import { useOpenTask } from "../ui/openTask.ts";
-import { useDemonstration, LessonEditor, LessonIntro } from "./Demonstration.tsx";
+import { useDemonstration, LessonEditor, LessonIntro, SavedLessons } from "./Demonstration.tsx";
 import { DesktopHub, useWorkforce, type HubProps } from "./DesktopHub.tsx";
 import type {
   ScreenAction,
@@ -53,7 +55,7 @@ const keyNames: Record<string, string> = {
   " ": "space",
 };
 const deps =
-  "sudo pacman -S --needed xorg-server-xvfb python-gobject gtk3 libxtst dbus openbox chromium mousepad";
+  "sudo pacman -S --needed xorg-server-xvfb python-gobject at-spi2-core gtk3 libxtst dbus openbox chromium mousepad";
 type Props = Pick<
   HubProps,
   | "environmentId"
@@ -65,7 +67,7 @@ type Props = Pick<
   | "openDraft"
   | "workspace"
   | "openTeam"
->;
+> & { initialDesktop?: string | undefined };
 
 export default function ScreensPanel({
   environmentId,
@@ -77,15 +79,16 @@ export default function ScreensPanel({
   openDraft,
   openTeam,
   workspace,
+  initialDesktop,
 }: Props) {
   const [panel, show] = useState<HubProps["initial"]>(focusTask ? "jobs" : "home");
-  const lesson = useDemonstration();
+  const lesson = useDemonstration({ environmentId, projectId });
   const task = useOpenTask();
   const candidates = bots.filter((b) => canRunWorkspaceStage(b.agent, projectId));
   const gt = useGT();
   const api = useMemo(() => createComputerUseWebRpcClient(environmentId), [environmentId]);
   const [data, setData] = useState<Screens>();
-  const [focus, select] = useState("");
+  const [focus, select] = useState(initialDesktop ?? "");
   const [chosen, pick] = useState("");
   const [title, rename] = useState("");
   const [form, creating] = useState(false);
@@ -128,6 +131,7 @@ export default function ScreensPanel({
   const gallery = !form && !current && !lesson.session;
   const staff = useWorkforce({ environmentId, projectId }, gallery, focusTask);
   const id = opened ? "" : (current?.id ?? "");
+  const entry = useDesktopEntrance(id);
   const manual = !!current?.manual;
   const message = gt`Cannot open the display. Check the Linux packages below and try again.`;
   const refreshFailure = gt`Could not refresh the display. Try reconnecting.`;
@@ -294,6 +298,7 @@ export default function ScreensPanel({
       open={openDraft}
       send={staff.send}
       showJobs={goLesson}
+      leave={back}
     />
   ) : null;
   const caution = gt`Each desktop has its own screen, input and temporary app profile. It shares your Linux account and file permissions. Save your work outside the temporary profile before closing.`;
@@ -362,6 +367,16 @@ export default function ScreensPanel({
           {problem}
         </p>
       )}
+      {gallery && panel === "home" && (
+        <SavedLessons
+          lesson={lesson}
+          resume={(saved) => {
+            const desk = live.find((d) => d.id === saved.desktop && d.manual);
+            select(desk?.id ?? "");
+            lesson.restore(saved, desk?.id);
+          }}
+        />
+      )}
       {gallery ? (
         <DesktopHub
           environmentId={environmentId}
@@ -380,7 +395,10 @@ export default function ScreensPanel({
           initial={panel}
           report={show}
           restore={!!detached.length}
-          select={select}
+          select={(target) => {
+            entry.capture(target);
+            select(target);
+          }}
           create={(training) => {
             warn("");
             lesson.start(training);
@@ -388,7 +406,6 @@ export default function ScreensPanel({
             if (first) select(first.id);
             else creating(true);
           }}
-          preview={(currentId) => api.screen({ kind: "preview", id: currentId })}
           take={async (currentId) => {
             await act({ kind: "take", id: currentId });
             select(currentId);
@@ -500,6 +517,9 @@ export default function ScreensPanel({
                   </span>
                 </span>
               </span>
+              {!lesson.session && !lesson.ready && (
+                <PinButton display={current} environmentId={environmentId} projectId={projectId} />
+              )}
               {manual && !lesson.session && !lesson.ready && (
                 <Button size="sm" variant="outline" onClick={() => lesson.start(true)}>
                   <CircleDotIcon />
@@ -605,7 +625,10 @@ export default function ScreensPanel({
                     )}
                   </div>
                 )}
-                <div className="relative mx-auto aspect-[8/5] w-full max-w-[max(460px,calc(160dvh-490px))] overflow-hidden rounded-[12px] border bg-muted shadow-sm">
+                <div
+                  ref={entry.screen}
+                  className="relative mx-auto aspect-[8/5] w-full max-w-[max(460px,calc(160dvh-490px))] overflow-hidden rounded-[12px] border bg-muted shadow-sm"
+                >
                   {preview.id === id && preview.image ? (
                     <img
                       src={preview.image}
