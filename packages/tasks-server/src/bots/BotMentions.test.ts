@@ -18,7 +18,7 @@ import {
 } from "../../../../apps/server/src/extensionApi.ts";
 import { TASK_MIGRATION_CONTRIBUTION } from "../persistence/migrations/index.ts";
 import { BotMentions, layer as BotMentionsLayer } from "./BotMentions.ts";
-import { BotService } from "./BotService.ts";
+import { mockBotService } from "./mockBotService.ts";
 
 const project = ProjectId.make("project-bot");
 const botId = TaskAgentId.make("bot:b");
@@ -149,7 +149,7 @@ const harness = Effect.gen(function* () {
         return new Map(ids.flatMap((id) => (store.has(id) ? [[id, store.get(id)!]] : []))) as never;
       }),
   });
-  const bots = Layer.mock(BotService)({
+  const bots = mockBotService({
     get: () =>
       Effect.sync(
         () =>

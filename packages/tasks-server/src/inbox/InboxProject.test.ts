@@ -25,6 +25,7 @@ import {
   runExperimentalFeatureMigrations,
 } from "../../../../apps/server/src/extensionApi.ts";
 import { ProjectService } from "../../../../apps/server/src/project/ProjectService.ts";
+import { mockBotService } from "../bots/mockBotService.ts";
 import { TaskAgentService } from "../agents/TaskAgentService.ts";
 import { TASK_MIGRATION_CONTRIBUTION } from "../persistence/migrations/index.ts";
 import { TaskPromptSettingsStore } from "../persistence/TaskPromptSettingsStore.ts";
@@ -163,6 +164,7 @@ it.effect("an Inbox whose folder is missing moves back, keeping its id", () => {
 it.effect("a task created over RPC without a project goes to the Inbox, at its placement", () => {
   const { layer } = harness();
   const services = Layer.mergeAll(
+    mockBotService(),
     Layer.succeed(TaskAgentService, { scheduleTaskChanged: () => Effect.void } as never),
     Layer.succeed(TaskScheduleService, {} as never),
     Layer.succeed(InstructionUpdatesService, {} as never),

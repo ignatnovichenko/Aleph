@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as RpcTest from "effect/rpc/RpcTest";
 
 import { runExperimentalFeatureMigrations } from "../../../../apps/server/src/extensionApi.ts";
+import { mockBotService } from "../bots/mockBotService.ts";
 import { TaskAgentService } from "../agents/TaskAgentService.ts";
 import { InboxProject } from "../inbox/InboxProject.ts";
 import { TASK_MIGRATION_CONTRIBUTION } from "../persistence/migrations/index.ts";
@@ -29,6 +30,7 @@ const layer = Layer.mergeAll(
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   ),
   Layer.succeed(InboxProject, { ensure: Effect.succeed(project) }),
+  mockBotService(),
   Layer.succeed(TaskAgentService, { scheduleTaskChanged: () => Effect.void } as never),
   Layer.succeed(TaskScheduleService, {} as never),
   Layer.succeed(InstructionUpdatesService, {} as never),
