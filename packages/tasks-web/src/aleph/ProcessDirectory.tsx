@@ -103,7 +103,13 @@ function Agent({
               {!active
                 ? gt`Disabled`
                 : (label ??
-                  (work.some((w) => w.lane === "running") ? gt`In progress` : gt`Available`))}
+                  (work.some((w) => w.lane === "running")
+                    ? gt`In progress`
+                    : work.some((w) => w.lane === "review" || w.lane === "blocked")
+                      ? gt`Needs you`
+                      : work.length
+                        ? gt`Queue`
+                        : gt`No open tasks`))}
             </div>
           </div>
         </button>
@@ -521,7 +527,7 @@ export default function ProcessDirectory(props: Props) {
                         >{gt`Allow delegation`}</Button>
                       )}
                     <Button size="sm" variant="ghost" onClick={() => team(d.id)}>
-                      {gt`Open`}
+                      {gt`Open team`}
                       <ArrowUpRightIcon />
                     </Button>
                   </div>

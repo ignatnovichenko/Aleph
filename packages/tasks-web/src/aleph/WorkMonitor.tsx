@@ -19,7 +19,7 @@ import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { BotAvatar } from "../bots/botData.tsx";
 import { useTasksWebAccess } from "../environmentApi.ts";
 import type { DirectoryProps } from "./ProcessDirectory.tsx";
-import { matches, type Row, type Lane } from "./workCenterModel.ts";
+import { matches, metadataOf, type Row, type Lane } from "./workCenterModel.ts";
 import { ShortDate, StatusMark, useLanes } from "./WorkBoard.tsx";
 
 type Source = {
@@ -208,7 +208,6 @@ export function WorkMonitor({
   const [mode, setMode] = useState<"current" | "action" | "done">("current");
   const query = d.search.trim().toLocaleLowerCase();
   const projected = [...d.urgent, ...d.rows];
-  const visible = projected.filter((r) => matches(r, query));
   const open = projected.filter((r) => r.lane !== "done");
   const pending = open.filter((r) => r.lane === "blocked" || r.lane === "review");
   const sources: Record<Section, Source[]> = { agents: [], teams: [], workspaces: [] };
@@ -230,7 +229,14 @@ export function WorkMonitor({
     if (method) append(byMethod, method, r);
     if (r.team) append(byTeam, r.team.id, r);
     if (r.bot) link(r.bot.agent.id, r);
-    if (r.lane === "done") for (const a of r.team?.run?.assignments ?? []) link(a.agentId, r);
+    // A completed joint discussion also belongs to each participant's history.
+    if (r.lane === "done") {
+      for (const a of r.team?.run?.assignments ?? []) link(a.agentId, r);
+      for (const task of r.discussion?.participants ?? []) {
+        const id = task.activeAgentId ?? metadataOf(task).botId;
+        if (typeof id === "string") link(id, r);
+      }
+    }
   }
   for (const [id, rows] of owned) for (const r of rows) link(id, r);
   for (const b of d.bots) {
@@ -280,11 +286,20 @@ export function WorkMonitor({
     { id: "teams", name: gt`Teams`, icon: UsersRoundIcon },
   ] as const;
   const selected = sources[section].find((s) => s.key === key);
+  // Group by source first, then project back into the chronological feed.
+  // Never count a joint task once per participant or mix personal items into a process.
+  const sourceKeys = new Set<string>();
+  for (const source of sources[section]) {
+    const nameMatches = source.name.toLocaleLowerCase().includes(query);
+    for (const r of source.rows) {
+      if (nameMatches || matches(r, query)) sourceKeys.add(r.key);
+    }
+  }
   const scope = selected
     ? selected.rows.filter(
         (r) => selected.name.toLocaleLowerCase().includes(query) || matches(r, query),
       )
-    : visible;
+    : projected.filter((r) => sourceKeys.has(r.key));
   const work = scope.filter((r) => r.lane !== "done");
   const decisions = work.filter((r) => r.lane === "blocked" || r.lane === "review");
   const ended = scope.filter((r) => r.lane === "done");
@@ -308,8 +323,10 @@ export function WorkMonitor({
         a.name.localeCompare(b.name),
     );
   const highlight = current.filter((s) => s.live || s.ongoing.length);
+  const collapsible =
+    current.length > 8 && highlight.length > 0 && highlight.length < current.length;
   const items =
-    all || query || highlight.length === 0
+    all || query || !collapsible
       ? current
       : current.filter((s) => s.live || s.ongoing.length || s.key === key);
   const openSection = (id: Section) => {
@@ -335,13 +352,42 @@ export function WorkMonitor({
     </button>
   );
   const group = (lane: Lane) => work.filter((row) => row.lane === lane);
+  // One short mark per agent or process. Large directories use the same
+  // proportions in three spans so the header stays cheap when the team grows.
+  const strip = (parts: Array<[number, string, string]>) => {
+    const total = parts.reduce((sum, [n]) => sum + n, 0);
+    return (
+      <span
+        className="mt-2 flex h-[3px] gap-0.5 overflow-hidden rounded-sm bg-transparent"
+        aria-hidden
+        title={parts
+          .filter(([n]) => n)
+          .map(([n, , label]) => label + " · " + n)
+          .join("   ")}
+      >
+        {parts.map(
+          ([n, color], i) =>
+            n > 0 && (
+              <span key={i} style={{ flex: n }} className="flex min-w-[2px] gap-0.5">
+                {Array.from({ length: total <= 20 ? n : 1 }, (_, j) => (
+                  <span className={"flex-1 rounded-full " + color} key={j} />
+                ))}
+              </span>
+            ),
+        )}
+      </span>
+    );
+  };
   return (
     <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="mx-auto w-full max-w-[1320px] px-4 pb-7 @3xl:px-6">
         <div className="mb-4 grid grid-cols-2 gap-1 border-y py-2 @2xl:grid-cols-4">
           {kinds.map(({ name, id, icon: Icon }) => {
             const total = sources[id].length,
-              busy = sources[id].filter((r) => r.live).length;
+              busy = sources[id].filter((r) => r.live).length,
+              waiting = sources[id].filter(
+                (s) => !s.live && s.rows.some((r) => r.lane === "blocked" || r.lane === "review"),
+              ).length;
             return (
               <button
                 type="button"
@@ -362,6 +408,11 @@ export function WorkMonitor({
                   <span className="text-[13px] font-normal text-muted-foreground">/ {total}</span>
                   <span className="ms-1 truncate text-xs font-normal tracking-normal text-muted-foreground">{gt`In progress`}</span>
                 </span>
+                {strip([
+                  [busy, "bg-emerald-500", gt`In progress`],
+                  [waiting, "bg-orange-500", gt`Needs you`],
+                  [total - busy - waiting, "bg-foreground/10", gt`Other`],
+                ])}
               </button>
             );
           })}
@@ -379,6 +430,18 @@ export function WorkMonitor({
               {pending.length}
               <span className="truncate text-xs font-normal tracking-normal text-muted-foreground">{gt`Needs you`}</span>
             </span>
+            {strip([
+              [
+                pending.filter((r) => r.lane === "blocked").length,
+                lanes.blocked.dot,
+                lanes.blocked.title,
+              ],
+              [
+                pending.filter((r) => r.lane === "review").length,
+                lanes.review.dot,
+                lanes.review.title,
+              ],
+            ])}
           </button>
         </div>
         <div className="grid min-w-0 gap-5 @3xl:grid-cols-[minmax(0,1.9fr)_minmax(235px,1fr)] @3xl:gap-6">
@@ -435,7 +498,7 @@ export function WorkMonitor({
                                 ? gt`Queue`
                                 : s.agent && !s.agent.agent.enabled
                                   ? gt`Disabled`
-                                  : gt`Available`}
+                                  : gt`No open tasks`}
                         </span>
                         {!!s.ongoing.length && (
                           <span className="tabular-nums">· {s.ongoing.length}</span>
@@ -461,7 +524,7 @@ export function WorkMonitor({
                 </p>
               )}
             </div>
-            {highlight.length > 0 && highlight.length < current.length && !query && (
+            {collapsible && !query && (
               <button
                 type="button"
                 onClick={() => expand(!all)}
@@ -483,7 +546,10 @@ export function WorkMonitor({
               <ArrowUpRightIcon className="ms-auto size-3.5" />
             </button>
           </aside>
-          <main className="min-w-0 @3xl:col-start-1 @3xl:row-start-1">
+          <main
+            key={selected?.key ?? section}
+            className="min-w-0 @3xl:col-start-1 @3xl:row-start-1"
+          >
             {selected && (
               <div className="mb-2 flex items-center gap-2.5 rounded-lg bg-muted/50 px-3 py-2">
                 {selected.node}
@@ -544,7 +610,7 @@ export function WorkMonitor({
                   ? gt`No matches`
                   : mode === "action"
                     ? gt`No decisions pending`
-                    : selected?.live
+                    : selected?.live && mode === "current"
                       ? gt`Working in chat`
                       : mode === "done"
                         ? gt`Nothing here yet`
