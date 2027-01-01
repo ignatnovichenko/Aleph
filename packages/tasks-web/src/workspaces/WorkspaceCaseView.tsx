@@ -116,6 +116,7 @@ function PartialReview({
 }
 type Action = WorkspaceDecision["action"];
 export function WorkspaceCaseView({
+  extra,
   record,
   canWrite,
   busy,
@@ -129,6 +130,7 @@ export function WorkspaceCaseView({
   desktop,
   comparisons,
 }: {
+  readonly extra?: ReactNode;
   readonly desktop: ReactNode;
   readonly comparisons: ReactNode;
   readonly record: WorkspaceCase;
@@ -214,6 +216,7 @@ export function WorkspaceCaseView({
             </details>
           ) : null}
           <div className="flex flex-wrap items-center gap-2 pt-2">
+            {!selection && extra}
             {!selection && chat ? (
               <Button size="sm" variant="outline" disabled={busy} onClick={chat}>
                 <MessageCircleIcon />

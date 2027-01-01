@@ -15,7 +15,7 @@ if (
   !/^\d+\.\d+\.\d+$/.test(version ?? "")
 ) {
   throw new Error(
-    "Usage on Linux x86_64: node packaging/aleph/stage.mjs NEW_DIRECTORY 0.2.1 NATIVE_BIN_DIRECTORY",
+    "Usage on Linux x86_64: node packaging/aleph/stage.mjs NEW_DIRECTORY 0.3.0 NATIVE_BIN_DIRECTORY",
   );
 }
 const root = path.resolve(import.meta.dirname, "../..");

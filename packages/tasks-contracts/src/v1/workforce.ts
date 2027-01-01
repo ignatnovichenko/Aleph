@@ -75,6 +75,7 @@ export const StaffQuery = Schema.Struct({
   before: Schema.optional(Schema.Int),
   summary: Schema.optional(Schema.Boolean),
   focus: Schema.optional(TaskId),
+  comparison: Schema.optional(key),
 });
 export const StaffAction = Schema.Struct({
   ...order,
@@ -93,6 +94,30 @@ export const StaffAction = Schema.Struct({
       goal: detail,
       priority: Schema.Boolean,
       tasks: Schema.Array(assignment).check(Schema.isMinLength(1), Schema.isMaxLength(48)),
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("variants"),
+      key,
+      goal: detail,
+      workers: Schema.Array(WorkerRef).check(Schema.isMinLength(2), Schema.isMaxLength(48)),
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("chooseVariant"),
+      key,
+      expected: Schema.Int,
+      choice: Schema.NullOr(Schema.Struct(item)),
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("combineVariants"),
+      key,
+      expected: Schema.Int,
+      lead: WorkerRef,
+      leadRevision: Schema.Int,
+      note,
+      inputs: Schema.Array(Schema.Struct(item)).check(
+        Schema.isMinLength(2),
+        Schema.isMaxLength(48),
+      ),
     }),
     Schema.Struct({ kind: Schema.Literal("stop"), ...item }),
     Schema.Struct({ kind: Schema.Literal("finish"), ...item }),
@@ -155,7 +180,17 @@ export const DutyActivity = Schema.Struct({
   needsScreen: Schema.Boolean,
 });
 export type DutyActivity = typeof DutyActivity.Type;
+export const VariantSet = Schema.Struct({
+  key,
+  revision: Schema.Int,
+  winner: Schema.NullOr(TaskId),
+  merged: Schema.NullOr(TaskId),
+  inputs: Schema.Array(TaskId),
+  tasks: Schema.Array(TaskId),
+});
+export type VariantSet = typeof VariantSet.Type;
 export const StaffSnapshot = Schema.Struct({
+  comparisons: Schema.optional(Schema.Array(VariantSet)),
   activity: Schema.optional(Schema.Array(DutyActivity)),
   crews: Schema.Array(
     Schema.Struct({ roster: Roster, revision: Schema.Int, archived: Schema.Boolean }),

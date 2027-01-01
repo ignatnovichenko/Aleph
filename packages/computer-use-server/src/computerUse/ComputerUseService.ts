@@ -587,6 +587,8 @@ export function createComputerUseService(
                 args: normalizeComputerUseBackendArgs(tool.backendName, input.args),
                 ...(input.signal ? { signal: input.signal } : {}),
               });
+        if (screen && input.thread && tool.mode === "action" && !result.isError)
+          screens.agentEvent(input.thread, screenVersion, tool.backendName);
         if (input.signal?.aborted) {
           return resultFromMcp({
             toolName: input.toolName,

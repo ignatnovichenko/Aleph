@@ -48,6 +48,7 @@ import { ImportTemplate, WorkspaceTemplate } from "./WorkspaceTemplate.tsx";
 import type { TemplateOrigin } from "./WorkspaceTransfer.ts";
 import { WorkspaceStarters, type WorkspaceStarter } from "./WorkspaceStarters.tsx";
 import { WorkspaceStart } from "./WorkspaceStart.tsx";
+import { FollowCase } from "../aleph/DesktopWatch.tsx";
 import { WorkspaceCaseView, useCasePhase } from "./WorkspaceCaseView.tsx";
 import { WorkspaceDesktop } from "./WorkspaceDesktop.tsx";
 import { WorkspaceConversation } from "./WorkspaceConversation.tsx";
@@ -516,6 +517,9 @@ export function WorkspaceHome({
       ) : view.kind === "case" ? (
         record?.id === view.id ? (
           <WorkspaceCaseView
+            extra={
+              <FollowCase environmentId={environmentId} projectId={projectId} record={record} />
+            }
             key={change}
             busy={busy}
             record={record}

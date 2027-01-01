@@ -1,3 +1,5 @@
+import { useNowMinute } from "../../../../apps/web/src/hooks/useNowMinute.ts";
+import { WorkActions } from "./WorkActions.tsx";
 import { quickLook } from "./QuickLook.tsx";
 import { useState, type ReactNode } from "react";
 import { useGT } from "gt-react";
@@ -48,8 +50,9 @@ function Activity({ row, onOpen }: { row: Row; onOpen: () => void }) {
     lanes = useLanes();
   const who = row.bot;
   const task = row.task;
-  const hint =
-    row.duty?.status === "held"
+  const hint = row.variants
+    ? gt`Compare results`
+    : row.duty?.status === "held"
       ? gt`Review handover`
       : row.duty?.status === "queued" && row.duty.needsScreen
         ? gt`Waiting for a desktop`
@@ -70,86 +73,91 @@ function Activity({ row, onOpen }: { row: Row; onOpen: () => void }) {
                       : (row.team?.brief.team?.name ??
                         (row.task?.audience === "person" ? gt`My task` : ""));
   const stage = row.process;
+  const minute = useNowMinute();
   const deadline = row.lane !== "done" ? row.team?.brief.deadline : null;
   const caption = [stage?.method.name, row.step, hint]
     .filter((s, i, a) => s && s !== row.title && a.indexOf(s) === i)
     .join(" · ");
   return (
-    <button
-      type="button"
-      className="group flex w-full items-start gap-3 rounded-lg px-2 py-3 text-start hover:bg-foreground/[0.035] focus-visible:bg-muted"
-      {...quickLook({ kind: "task", row, open: onOpen })}
-      onClick={onOpen}
-    >
-      <span
-        key={row.lane}
-        className="pt-0.5 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-90 motion-safe:duration-200"
-        aria-label={lanes[row.lane].title}
-        role="img"
+    <div className="group/actions relative">
+      <button
+        type="button"
+        className="group flex w-full items-start gap-3 rounded-lg px-2 py-3 text-start hover:bg-foreground/[0.035] focus-visible:bg-muted"
+        {...quickLook({ kind: "task", row, open: onOpen })}
+        onClick={onOpen}
       >
-        <StatusMark lane={row.lane} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="line-clamp-2 text-sm leading-5 font-medium wrap-anywhere" dir="auto">
-          {row.title}
+        <span
+          key={row.lane}
+          className="pt-0.5 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-90 motion-safe:duration-200"
+          aria-label={lanes[row.lane].title}
+          role="img"
+        >
+          <StatusMark lane={row.lane} />
         </span>
-        {caption && (
-          <span
-            className="mt-1 block truncate text-xs leading-4 text-muted-foreground"
-            title={caption}
-          >
-            {caption}
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 text-sm leading-5 font-medium wrap-anywhere" dir="auto">
+            {row.title}
           </span>
-        )}
-        <span className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-          {who && (
-            <>
-              <BotAvatar
-                id={who.agent.id}
-                appearance={who.appearance}
-                state={row.lane === "running" ? "working" : "idle"}
-                size={14}
-              />
-              <span className="truncate">{who.agent.name}</span>
-            </>
-          )}
-          {stage && (
-            <span className="ms-auto flex items-center gap-1.5 tabular-nums">
-              <span className="flex items-center gap-0.5" aria-hidden>
-                {Array.from({ length: Math.min(stage.count, 8) }, (_, i) => {
-                  const progress = row.lane === "done" ? 1 : stage.current / stage.count;
-                  const filled = Math.floor(progress * Math.min(stage.count, 8));
-                  return (
-                    <span
-                      key={i}
-                      className={
-                        "h-[5px] w-2 rounded-[1.5px] " +
-                        (i < filled
-                          ? "bg-foreground/50"
-                          : i === filled
-                            ? lanes[row.lane].dot
-                            : "bg-foreground/10")
-                      }
-                    />
-                  );
-                })}
-              </span>
-              {Math.min(stage.current + 1, stage.count)}/{stage.count}
+          {caption && (
+            <span className="mt-1 block truncate text-xs leading-4 text-muted-foreground">
+              {caption}
             </span>
           )}
+          <span className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+            {who && (
+              <>
+                <BotAvatar
+                  id={who.agent.id}
+                  appearance={who.appearance}
+                  state={row.lane === "running" ? "working" : "idle"}
+                  size={14}
+                />
+                <span className="truncate">{who.agent.name}</span>
+              </>
+            )}
+            {stage && (
+              <span className="ms-auto flex items-center gap-1.5 tabular-nums">
+                <span className="flex items-center gap-0.5" aria-hidden>
+                  {Array.from({ length: Math.min(stage.count, 8) }, (_, i) => {
+                    const progress = row.lane === "done" ? 1 : stage.current / stage.count;
+                    const filled = Math.floor(progress * Math.min(stage.count, 8));
+                    return (
+                      <span
+                        key={i}
+                        className={
+                          "h-[5px] w-2 rounded-[1.5px] " +
+                          (i < filled
+                            ? "bg-foreground/50"
+                            : i === filled
+                              ? lanes[row.lane].dot
+                              : "bg-foreground/10")
+                        }
+                      />
+                    );
+                  })}
+                </span>
+                {Math.min(stage.current + 1, stage.count)}/{stage.count}
+              </span>
+            )}
+          </span>
         </span>
-      </span>
-      <span className="flex shrink-0 items-center gap-1 pt-0.5">
-        <span
-          className={
-            deadline && Date.parse(deadline) < Date.now() ? "[&_time]:text-destructive" : ""
-          }
-        >
-          <ShortDate value={deadline ?? row.stamp} />
+        <span className="flex shrink-0 items-center gap-1 pt-0.5">
+          <span
+            className={
+              deadline && Date.parse(deadline) < Date.parse(minute + "Z")
+                ? "[&_time]:text-destructive"
+                : ""
+            }
+          >
+            <ShortDate value={deadline ?? row.stamp} />
+          </span>
+          <ChevronRightIcon className="size-3 text-muted-foreground opacity-0 group-hover:opacity-100" />
         </span>
-        <ChevronRightIcon className="size-3 text-muted-foreground opacity-0 group-hover:opacity-100" />
-      </span>
-    </button>
+      </button>
+      <div className="absolute end-1 top-2 hidden items-center rounded-md bg-popover shadow-sm ring-1 ring-border group-hover/actions:flex group-focus-within/actions:flex">
+        <WorkActions row={row} />
+      </div>
+    </div>
   );
 }
 
@@ -244,7 +252,7 @@ export function WorkMonitor({
     // A completed joint discussion also belongs to each participant's history.
     if (r.lane === "done") {
       for (const a of r.team?.run?.assignments ?? []) link(a.agentId, r);
-      for (const task of r.discussion?.participants ?? []) {
+      for (const task of r.discussion?.participants ?? r.members ?? []) {
         const id = task.activeAgentId ?? metadataOf(task).botId;
         if (typeof id === "string") link(id, r);
       }

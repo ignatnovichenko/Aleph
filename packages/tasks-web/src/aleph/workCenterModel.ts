@@ -7,6 +7,7 @@ import type {
   LeadScope,
   TeamPermit,
   WorkspaceIndex,
+  VariantSet,
   TaskPageResult,
 } from "@t3tools/tasks-contracts/v1";
 import { readTasksWebClient } from "../environmentApi.ts";
@@ -20,6 +21,7 @@ export type Destination =
   | { kind: "task"; task: DirectionTask }
   | { kind: "bot"; bot: Bot; threadId: ThreadId };
 export type Row = {
+  variants?: VariantSet;
   duty?: DutyActivity;
   wait?: { count: number; since: string } | undefined;
   key: string;
@@ -43,6 +45,7 @@ export type Row = {
   stamp: string;
 };
 export type Overview = {
+  comparisons?: readonly VariantSet[];
   activity?: readonly DutyActivity[];
   tasks: readonly DirectionTask[];
   workspace: WorkspaceIndex | null;
@@ -108,13 +111,8 @@ export async function overview(
 ): Promise<Overview> {
   const client = readTasksWebClient(environmentId);
   const issues: ("workspaces" | "teams" | "permits")[] = [];
-  const [activity, tasks, workspace, teams, permits] = await Promise.all([
-    staff
-      ? client.bots
-          .staff({ projectId, summary: true })
-          .then((snapshot) => snapshot.activity ?? [])
-          .catch(() => [])
-      : [],
+  const [personnel, tasks, workspace, teams, permits] = await Promise.all([
+    staff ? client.bots.staff({ projectId, summary: true }).catch(() => null) : null,
     loadTasks(environmentId, projectId, cancelled, delta),
     workspaces
       ? client.bots.workspaces({ projectId }).catch(() => {
@@ -135,7 +133,15 @@ export async function overview(
         })
       : [],
   ]);
-  return { activity, tasks, workspace, teams, permits, issues };
+  return {
+    activity: personnel?.activity ?? [],
+    comparisons: personnel?.comparisons ?? [],
+    tasks,
+    workspace,
+    teams,
+    permits,
+    issues,
+  };
 }
 export function taskLane(task: DirectionTask): Lane {
   const status = task.status
@@ -393,6 +399,36 @@ export function buildRows(data: Overview, bots: readonly Bot[]) {
       target: { kind: "chat", id: methodId, caseId, questionId },
     });
   }
+  for (const variants of data.comparisons ?? []) {
+    const members = variants.tasks.flatMap((id) => byTask.get(id) ?? []);
+    const first = members[0];
+    if (!first) continue;
+    for (const t of members) claimed.add(t.id);
+    const blocked = members.find((t) => taskLane(t) === "blocked");
+    const running = members.find((t) => taskLane(t) === "running");
+    const waiting = members.find((t) => taskLane(t) === "waiting");
+    const winner = members.find((t) => t.id === variants.winner);
+    const task = blocked ?? running ?? waiting ?? winner ?? first;
+    ret.push({
+      key: "variants:" + variants.key,
+      variants,
+      members,
+      task,
+      title: first.title,
+      bot: botOf(task),
+      lane: blocked
+        ? "blocked"
+        : running
+          ? "running"
+          : waiting
+            ? "waiting"
+            : winner
+              ? "done"
+              : "review",
+      target: { kind: "task", task },
+      stamp: members.reduce((at, t) => latest(at, t.updatedAt), first.updatedAt),
+    });
+  }
   for (const task of data.tasks) {
     if (claimed.has(task.id)) continue;
     const lane = taskLane(task);
@@ -428,7 +464,7 @@ export function buildRows(data: Overview, bots: readonly Bot[]) {
       const blocked = units.filter((t) => taskLane(t) === "blocked" || t.id === row.duty?.taskId);
       const waiting = new Set(blocked.map((t) => botOf(t)?.agent.id).filter(Boolean));
       // A paused specialist group also keeps the coordinator from starting.
-      const lead = row.members && blocked.length ? 1 : 0;
+      const lead = row.members && !row.variants && blocked.length ? 1 : 0;
       row.wait = {
         count: waiting.size + lead,
         since: blocked.map((t) => t.updatedAt).sort()[0] ?? row.stamp,

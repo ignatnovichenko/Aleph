@@ -1,3 +1,5 @@
+import { useNowMinute } from "../../../../apps/web/src/hooks/useNowMinute.ts";
+import { WorkActions } from "./WorkActions.tsx";
 import { MovingBoard } from "./WorkMotion.tsx";
 import { quickLook } from "./QuickLook.tsx";
 import { lazy, Suspense, useState, useRef } from "react";
@@ -93,13 +95,14 @@ export function RowFace({ row }: { row: Row }) {
 }
 export function ShortDate({ value }: { value: string }) {
   const d = new Date(value);
+  const today = useNowMinute();
   return (
     <time
       className="text-[11px] whitespace-nowrap tabular-nums text-muted-foreground"
       dateTime={value}
-      title={d.toLocaleString()}
+      aria-label={d.toLocaleString()}
     >
-      {d.toDateString() === new Date().toDateString()
+      {d.toDateString() === new Date(today + "Z").toDateString()
         ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
         : d.toLocaleDateString([], { month: "short", day: "numeric" })}
     </time>
@@ -154,14 +157,17 @@ function Summary({ row, list }: { row: Row; list: boolean }) {
   const task = row.task;
   const src = origin(row);
   const title = row.title;
+  const minute = useNowMinute();
   const deadline = row.lane !== "done" ? row.team?.brief.deadline : null;
   const step = row.process;
   const run = row.team?.run;
-  const owner = row.members?.length
-    ? gt`Parallel work`
-    : row.discussion
-      ? row.discussion.names.join(", ")
-      : (row.bot?.agent.name ?? (manual(row) ? gt`My task` : src));
+  const owner = row.variants
+    ? gt`Variants`
+    : row.members?.length
+      ? gt`Parallel work`
+      : row.discussion
+        ? row.discussion.names.join(", ")
+        : (row.bot?.agent.name ?? (manual(row) ? gt`My task` : src));
   const detail = row.members?.length
     ? row.members.filter((t) => ["done", "review"].includes(taskLane(t))).length +
       "/" +
@@ -172,28 +178,32 @@ function Summary({ row, list }: { row: Row; list: boolean }) {
         ? row.discussion.completed + "/" + row.discussion.participants.length
         : null;
   const reason =
-    row.duty?.status === "held"
-      ? gt`Review handover`
-      : row.duty?.status === "stopping"
-        ? gt`Stopping`
-        : step?.phase === "changed"
-          ? gt`Sources changed`
-          : run?.budgetHold
-            ? gt`Budget paused`
-            : run?.queuePausedAt
-              ? gt`Queue paused`
-              : run?.phase === "stale"
-                ? gt`Sources changed`
-                : run?.phase === "coordinator" && row.lane !== "done"
-                  ? gt`Final review`
-                  : task?.latestRunStatus === "failed" && row.lane === "blocked"
-                    ? gt`Run failed`
-                    : "";
-  const category = step
-    ? step.method.name
-    : row.discussion
-      ? gt`Conversation`
-      : (row.team?.brief.team?.name ?? (src !== owner ? src : ""));
+    row.variants?.winner && row.lane === "done"
+      ? gt`Selected variant`
+      : row.duty?.status === "held"
+        ? gt`Review handover`
+        : row.duty?.status === "stopping"
+          ? gt`Stopping`
+          : step?.phase === "changed"
+            ? gt`Sources changed`
+            : run?.budgetHold
+              ? gt`Budget paused`
+              : run?.queuePausedAt
+                ? gt`Queue paused`
+                : run?.phase === "stale"
+                  ? gt`Sources changed`
+                  : run?.phase === "coordinator" && row.lane !== "done"
+                    ? gt`Final review`
+                    : task?.latestRunStatus === "failed" && row.lane === "blocked"
+                      ? gt`Run failed`
+                      : "";
+  const category = row.variants
+    ? gt`Compare results`
+    : step
+      ? step.method.name
+      : row.discussion
+        ? gt`Conversation`
+        : (row.team?.brief.team?.name ?? (src !== owner ? src : ""));
   const sub =
     reason ||
     row.step ||
@@ -279,7 +289,7 @@ function Summary({ row, list }: { row: Row; list: boolean }) {
         <span
           className={
             "ms-auto flex shrink-0 items-center gap-1 " +
-            (deadline && Date.parse(deadline) < Date.now()
+            (deadline && Date.parse(deadline) < Date.parse(minute + "Z")
               ? "text-destructive [&_time]:text-destructive"
               : "")
           }
@@ -570,6 +580,9 @@ export default function WorkBoard(props: Props) {
                           >
                             <Summary row={row} list={list} />
                           </button>
+                          <div className="absolute end-1.5 top-1.5 z-[1] hidden gap-0.5 rounded-lg border bg-popover p-0.5 shadow-sm group-hover:flex group-focus-within:flex [@media(hover:none)]:flex">
+                            <WorkActions row={row} />
+                          </div>
                         </article>
                       );
                     })}

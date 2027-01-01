@@ -4,7 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import type { ChatCapture } from "../../../../apps/web/src/lib/alephCapture.ts";
 import { CaptureFromChat } from "../workspaces/CaptureFromChat.tsx";
 import { useGT } from "gt-react";
-import { ArrowLeftIcon, SearchIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { Columns2Icon, ArrowLeftIcon, SearchIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   BOTS_RPC_METHODS,
@@ -27,12 +27,15 @@ import { PermitEditor } from "./TeamPermits.tsx";
 import { buildRows, overview, matches, type Overview, type Row } from "./workCenterModel.ts";
 import RequestInbox, { requests, useUrgentRequests } from "./RequestInbox.tsx";
 import WorkBoard from "./WorkBoard.tsx";
+import { Tools, type WorkTool } from "./WorkActions.tsx";
 import { BoardSwitch, BoardTools, useBoardView } from "./BoardControls.tsx";
 import { QuickLook } from "./QuickLook.tsx";
 import ProcessDirectory from "./ProcessDirectory.tsx";
 import { useWorkTabs, type WorkTab } from "./WorkTabs.tsx";
 
 const noBots: readonly Bot[] = [];
+const Variants = lazy(() => import("./Variants.tsx"));
+const DependencyMap = lazy(() => import("./DependencyMap.tsx"));
 const ScreensPanel = lazy(() => import("./ScreensPanel.tsx"));
 const Store = lazy(() => import("../marketplace/Store.tsx"));
 const Direction = lazy(() =>
@@ -45,6 +48,7 @@ type Props = {
   environmentId: EnvironmentId;
   bots: readonly Bot[];
   initial: WorkTab;
+  follow?: { id: string; project: string } | undefined;
   desktop?: { id: string; project: string } | undefined;
   changeTab: (tab: WorkTab) => void;
   close: () => void;
@@ -70,7 +74,7 @@ export default function WorkCenter(props: Props) {
     props.capture?.projectId ??
     (override && active === override.active
       ? override.id
-      : (projects.find((p) => p.id === props.desktop?.project)?.id ?? active)) ??
+      : (projects.find((p) => p.id === (props.desktop ?? props.follow)?.project)?.id ?? active)) ??
     bots.find((b) => b.lead?.selected)?.projectId ??
     bots[0]?.projectId;
   const tab = props.initial;
@@ -131,6 +135,7 @@ function ForProject({
   create,
   capture,
   desktop,
+  follow,
 }: Props & {
   project: Project;
   projects: readonly Project[];
@@ -149,8 +154,11 @@ function ForProject({
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState(false);
   const [query, search] = useState("");
+  const [tool, launch] = useState<WorkTool | null>(null);
   const reconcileNow = useRef<() => void>(() => {});
-  const [view, setView] = useState<View | null>(null);
+  const [view, setView] = useState<View | null>(
+    follow?.project === project.id ? { kind: "case", id: follow.id } : null,
+  );
   const [capturing, setCapturing] = useState(!!capture);
   const [team, setTeam] = useState<string | null>(null);
   const [auth, setAuth] = useState<LeadDirection | null>(null);
@@ -175,6 +183,11 @@ function ForProject({
   );
   const workforce = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.staff);
   const canGrant = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.grantTeam);
+  const changeStaff = useExperimentalFeatureRpcPermission(
+    environmentId,
+    BOTS_RPC_METHODS.changeStaff,
+  );
+  const compare = workforce && changeStaff && access.canMutateTasks && access.canMutateAgents;
   const refresh = () => reconcileNow.current();
   useEffect(() => {
     if (hidden || tab === "screens") return;
@@ -273,6 +286,10 @@ function ForProject({
   const minute = useNowMinute();
   const inbox = tab === "inbox" ? requests(urgent, rows, Date.parse(minute + "Z")) : [];
   const open = (row: Row) => {
+    if (row.variants) {
+      launch({ kind: "variants", row });
+      return;
+    }
     if (row.duty?.status === "held") return inspectJob(row.duty.taskId);
     const t = row.target;
     if (t.kind === "chat") {
@@ -399,6 +416,17 @@ function ForProject({
                 {gt`Preview`}
               </span>
             )}
+            {tab === "board" && compare && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                title={gt`Get several variants`}
+                aria-label={gt`Get several variants`}
+                onClick={() => launch({ kind: "variants" })}
+              >
+                <Columns2Icon />
+              </Button>
+            )}
             {tab === "board" && <BoardTools view={board} canCreate={access.canMutateTasks} />}
             {tab !== "screens" && tab !== "store" && (
               <Button
@@ -436,102 +464,134 @@ function ForProject({
         </div>
       ) : (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-150">
-          {["board", "agents", "analytics", "inbox", "screens"].includes(tab) && (
-            <QuickLook environmentId={environmentId} projectId={project.id} />
-          )}
-          {(error || !!data?.issues.length) && (
-            <div
-              className="mx-4 mb-2 flex items-center justify-between gap-2 rounded-lg bg-muted px-3 py-1 text-[13px]"
-              role="alert"
-            >
-              <p>{gt`Some project data is unavailable. Refresh before making a decision.`}</p>
-              <Button variant="ghost" size="sm" onClick={refresh}>{gt`Retry`}</Button>
-            </div>
-          )}
-          {tab === "inbox" ? (
-            <RequestInbox
-              ready={!!data || error}
-              environmentId={environmentId}
-              projectId={project.id}
-              search={query}
-              items={inbox.filter((r) => matches(r, query))}
-              open={open}
-            />
-          ) : tab === "screens" ? (
-            <Suspense fallback={null}>
-              <ScreensPanel
-                key={project.id}
-                initialDesktop={desktop?.project === project.id ? desktop.id : undefined}
+          <Tools value={{ launch, create: compare }}>
+            {tool && (
+              <Suspense fallback={null}>
+                {tool.kind === "variants" ? (
+                  <Variants
+                    row={tool.row}
+                    lead={lead}
+                    bots={bots}
+                    environmentId={environmentId}
+                    projectId={project.id}
+                    refresh={refresh}
+                    close={() => launch(null)}
+                  />
+                ) : (
+                  data && (
+                    <DependencyMap
+                      environmentId={environmentId}
+                      projectId={project.id}
+                      row={rows.find((r) => r.key === tool.row.key) ?? tool.row}
+                      data={data}
+                      bots={bots}
+                      open={(r) => {
+                        launch(null);
+                        open(r);
+                      }}
+                      close={() => launch(null)}
+                    />
+                  )
+                )}
+              </Suspense>
+            )}
+            {["board", "agents", "analytics", "inbox", "screens"].includes(tab) && (
+              <QuickLook environmentId={environmentId} projectId={project.id} />
+            )}
+            {(error || !!data?.issues.length) && (
+              <div
+                className="mx-4 mb-2 flex items-center justify-between gap-2 rounded-lg bg-muted px-3 py-1 text-[13px]"
+                role="alert"
+              >
+                <p>{gt`Some project data is unavailable. Refresh before making a decision.`}</p>
+                <Button variant="ghost" size="sm" onClick={refresh}>{gt`Retry`}</Button>
+              </div>
+            )}
+            {tab === "inbox" ? (
+              <RequestInbox
+                ready={!!data || error}
                 environmentId={environmentId}
                 projectId={project.id}
-                bots={bots}
-                chat={chat}
-                lead={lead}
-                openDraft={(draft) => setView({ kind: "edit", original: null, draft })}
-                openTeam={showTeam}
-                workspace={(id) => setView({ kind: "case", id })}
-              />
-            </Suspense>
-          ) : !data ? (
-            <div className="p-6 text-sm text-muted-foreground">{!error && gt`Loading…`}</div>
-          ) : tab === "store" ? (
-            <Suspense fallback={null}>
-              <Store
                 search={query}
-                context={{
-                  environmentId,
-                  projectId: project.id,
-                  projectName: project.name,
-                  scope,
-                  bots,
-                  teams: data.teams,
-                  index: data.workspace,
-                  open: setView,
-                  chat,
-                  team: showTeam,
+                items={inbox.filter((r) => matches(r, query))}
+                open={open}
+              />
+            ) : tab === "screens" ? (
+              <Suspense fallback={null}>
+                <ScreensPanel
+                  key={project.id}
+                  initialDesktop={desktop?.project === project.id ? desktop.id : undefined}
+                  environmentId={environmentId}
+                  projectId={project.id}
+                  bots={bots}
+                  chat={chat}
+                  lead={lead}
+                  openDraft={(draft) => setView({ kind: "edit", original: null, draft })}
+                  openTeam={showTeam}
+                  workspace={(id) => setView({ kind: "case", id })}
+                />
+              </Suspense>
+            ) : !data ? (
+              <div className="p-6 text-sm text-muted-foreground">{!error && gt`Loading…`}</div>
+            ) : tab === "store" ? (
+              <Suspense fallback={null}>
+                <Store
+                  search={query}
+                  context={{
+                    environmentId,
+                    projectId: project.id,
+                    projectName: project.name,
+                    scope,
+                    bots,
+                    teams: data.teams,
+                    index: data.workspace,
+                    open: setView,
+                    chat,
+                    team: showTeam,
+                  }}
+                />
+              </Suspense>
+            ) : tab === "board" ? (
+              <WorkBoard
+                environmentId={environmentId}
+                projectId={project.id}
+                rows={rows.filter((r) => matches(r, query))}
+                bots={bots}
+                search={query}
+                refresh={refresh}
+                open={open}
+                board={board}
+                clearSearch={() => search("")}
+              />
+            ) : (
+              <ProcessDirectory
+                page={tab}
+                urgent={urgent}
+                talking={talking}
+                navigate={changeTab}
+                projectId={project.id}
+                search={query}
+                data={data}
+                rows={rows}
+                bots={bots}
+                scope={scope}
+                environmentId={environmentId}
+                permissions={canGrant && permissions && access.canMutateTasks}
+                workspace={setView}
+                team={showTeam}
+                grant={setAuth}
+                chat={chat}
+                open={open}
+                settings={settings}
+                create={create}
+                refresh={refresh}
+                assign={(b) => {
+                  board.create(b.agent.id);
+                  changeTab("board");
                 }}
               />
-            </Suspense>
-          ) : tab === "board" ? (
-            <WorkBoard
-              environmentId={environmentId}
-              projectId={project.id}
-              rows={rows.filter((r) => matches(r, query))}
-              bots={bots}
-              search={query}
-              refresh={refresh}
-              open={open}
-              board={board}
-              clearSearch={() => search("")}
-            />
-          ) : (
-            <ProcessDirectory
-              page={tab}
-              urgent={urgent}
-              talking={talking}
-              navigate={changeTab}
-              projectId={project.id}
-              search={query}
-              data={data}
-              rows={rows}
-              bots={bots}
-              scope={scope}
-              environmentId={environmentId}
-              permissions={canGrant && permissions && access.canMutateTasks}
-              workspace={setView}
-              team={showTeam}
-              grant={setAuth}
-              chat={chat}
-              open={open}
-              settings={settings}
-              create={create}
-              refresh={refresh}
-              assign={(b) => {
-                board.create(b.agent.id);
-                changeTab("board");
-              }}
-            />
-          )}
+            )}
+          </Tools>
         </div>
       )}
     </WorkspaceViewLayout>

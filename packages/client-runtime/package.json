@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./desktop-timeline": "./src/desktopTimeline.ts",
     "./workspace-rows": "./src/workspaceRows.ts",
     "./access-matrix": "./src/accessMatrix.ts",
     "./access-settings": "./src/accessSettings.ts",

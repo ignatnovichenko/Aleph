@@ -107,6 +107,8 @@ export function makeDutyRuntime(
     const note = noteOf(row);
     const task = Option.getOrNull(yield* repository.getById({ id: row.task_id }));
     if (!task) return;
+    // A compared draft is the deliverable. Only ordinary handover notes use the short summary.
+    const comparison = row.request_key.startsWith("variants-");
     const [summary] = yield* sql<{
       plan: string | null;
       answer: string | null;
@@ -119,7 +121,7 @@ export function makeDutyRuntime(
           WHERE thread_id=${run.threadId} AND kind='todo_list' AND status!='superseded'
           ORDER BY rowid DESC LIMIT 1) p,json_each(p.payload_json,'$.steps') s
       )) AS plan,
-      (SELECT substr(json_extract(m.payload_json,'$.text'),1,4000) FROM orchestration_v2_projection_messages m
+      (SELECT substr(json_extract(m.payload_json,'$.text'),1,${comparison ? 64000 : 4000}) FROM orchestration_v2_projection_messages m
        WHERE m.thread_id=${run.threadId} AND role='assistant' ORDER BY created_at DESC LIMIT 1) AS answer,
       EXISTS(SELECT 1 FROM orchestration_v2_projection_messages m WHERE m.thread_id=${run.threadId} AND role='user') AS started,
       EXISTS(SELECT 1 FROM orchestration_v2_projection_turn_items i WHERE thread_id=${run.threadId}
@@ -127,7 +129,8 @@ export function makeDutyRuntime(
         'system_notice','error','checkpoint','file_search','web_search','compaction')
         AND NOT(i.type='dynamic_tool' AND coalesce(json_extract(i.payload_json,'$.toolName'),'')='bot_work_checkpoint')
         ) AS unsafe`;
-    const output = task.output?.trim().slice(0, 4000) || summary?.answer || "";
+    const answer = task.output?.trim();
+    const output = (comparison ? answer : answer?.slice(0, 4000)) || summary?.answer || "";
     const plan = summary?.plan || "";
     const lost = a.app !== "none" && !pool?.has(run.threadId);
     // A worker cannot clear a side-effect warning by asserting success.

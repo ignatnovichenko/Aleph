@@ -110,7 +110,15 @@ function startHelper(onClose: () => void) {
     },
   };
 }
+type ScreenEvent = NonNullable<Screens["events"]>[number];
+function record(row: Screen, actor: ScreenEvent["actor"], kind: ScreenEvent["kind"]) {
+  const tape = row.trace;
+  if (!tape || tape.until < performance.now()) return;
+  tape.events.push({ seq: ++tape.seq, actor, kind });
+  if (tape.events.length > 24) tape.events.shift();
+}
 type Screen = {
+  trace?: { token: string; until: number; seq: number; events: ScreenEvent[] } | undefined;
   thread: string;
   name: string;
   id: string;
@@ -206,6 +214,7 @@ export class VirtualScreens {
             // The old holder remains permanently barred from all displays.
             this.active.delete(previous);
             this.bump(thread);
+            row.trace = undefined;
             row.thread = thread;
             row.name = name;
             row.worker = worker;
@@ -332,7 +341,21 @@ export class VirtualScreens {
       this.starting.delete(thread);
     }
   }
+  agentEvent(thread: string, version: number, tool: string) {
+    const row = this.active.get(thread);
+    if (!row || row.manual || version !== this.version(thread)) return;
+    const kind =
+      tool === "click" || tool === "drag" || tool === "scroll"
+        ? tool
+        : /key|paste|type|text/.test(tool)
+          ? "input"
+          : /open|launch/.test(tool)
+            ? "launch"
+            : "action";
+    record(row, "agent", kind);
+  }
   async request(action: ScreenAction): Promise<Screens> {
+    let events: ScreenEvent[] | undefined;
     let frame: string | undefined;
     let target: Packet["target"];
     if (action.kind === "create") await this.create(action);
@@ -346,9 +369,15 @@ export class VirtualScreens {
       this.persist(action.thread, false);
     } else if (action.kind !== "list") {
       const row = [...this.active.values()].find((s) => s.id === action.id);
-      if (!row || row.transferring) throw failure();
+      if (
+        !row ||
+        row.transferring ||
+        (action.expectedThread && action.expectedThread !== row.thread)
+      )
+        throw failure();
       if (action.kind === "close") row.helper.stop();
       else if (action.kind === "resume" || action.kind === "take") {
+        record(row, "person", action.kind);
         row.manual = action.kind === "take";
         this.bump(row.thread);
         row.actions.reset();
@@ -358,9 +387,37 @@ export class VirtualScreens {
           if (!row.manual) throw blocked();
           row.touched = true;
         }
-        const generation = this.version(row.thread);
+        const holder = row.thread;
+        const generation = this.version(holder);
         const packet = await row.helper.send(action);
-        if (this.version(row.thread) !== generation) throw blocked();
+        if (
+          row.thread !== holder ||
+          this.active.get(holder) !== row ||
+          this.version(holder) !== generation
+        )
+          throw blocked();
+        if (action.kind === "frame" && action.trace) {
+          const now = performance.now();
+          if (!row.trace || row.trace.token !== action.trace)
+            row.trace = { token: action.trace, seq: 0, events: [], until: 0 };
+          if (row.trace.until < now) row.trace.events = [];
+          row.trace.until = now + 5000;
+          events = row.trace.events.slice();
+        } else if (action.kind !== "frame" && action.kind !== "preview") {
+          record(
+            row,
+            "person",
+            action.kind === "launch"
+              ? "launch"
+              : action.kind === "click"
+                ? action.button >= 4
+                  ? "scroll"
+                  : "click"
+                : action.kind === "key" && action.keys.includes("Tab")
+                  ? "switch"
+                  : "input",
+          );
+        }
         frame = packet.frame;
         target = packet.target;
       }
@@ -379,6 +436,7 @@ export class VirtualScreens {
         manual,
       })),
       detached: [...this.bound].filter((t) => !this.active.has(t) && !this.starting.has(t)),
+      ...(events ? { events } : {}),
       ...(frame ? { frame } : {}),
       ...(target ? { target } : {}),
     };

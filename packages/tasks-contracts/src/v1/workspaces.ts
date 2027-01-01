@@ -435,7 +435,7 @@ export const WorkspaceIndex = Schema.Struct({
   cases: Schema.Array(CaseHeader),
 });
 export type WorkspaceIndex = typeof WorkspaceIndex.Type;
-export const WorkspaceRead = Schema.Struct({ ...Scope });
+export const WorkspaceRead = Schema.Struct({ ...Scope, focus: Schema.optional(Key) });
 export const WorkspaceLookup = Schema.Struct({ ...Scope, id: Key });
 export type WorkspaceLookup = typeof WorkspaceLookup.Type;
 

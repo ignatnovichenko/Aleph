@@ -1,3 +1,4 @@
+import { WorkActions } from "./WorkActions.tsx";
 import { useState, useEffect, useRef } from "react";
 import { useGT } from "gt-react";
 import { ArrowUpRightIcon, MonitorIcon } from "lucide-react";
@@ -15,7 +16,7 @@ import { useTasksWebAccess, readTasksWebClient } from "../environmentApi.ts";
 import { BotAvatar } from "../bots/botData.tsx";
 import type { Place } from "./Station.tsx";
 import type { Row } from "./workCenterModel.ts";
-import { DesktopFeed, PinButton, type Display } from "./DesktopWatch.tsx";
+import { DesktopFeed, FollowCase, PinButton, type Display } from "./DesktopWatch.tsx";
 import { StatusMark, useLanes, ShortDate } from "./WorkBoard.tsx";
 
 type Target = (
@@ -301,6 +302,10 @@ export function QuickLook(place: Place) {
           </div>
           <DialogFooter className="items-center">
             <span className="me-auto hidden text-xs text-muted-foreground sm:inline">{gt`Space to close`}</span>
+            {item.kind === "task" && <WorkActions row={item.row} before={() => select(null)} />}
+            {item.kind === "task" && item.row.process && (
+              <FollowCase {...place} record={item.row.process} />
+            )}
             {item.kind === "display" && <PinButton {...place} display={item.display} />}
             <Button
               size="sm"

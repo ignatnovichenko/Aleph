@@ -189,7 +189,21 @@ export function makeWorkspaces(
   const desktop = makeWorkspaceDesktop(sql, threads);
   const access = makeWorkspaceAccess(sql, repository, uuid, library);
   const offers = makeWorkspaceOffers(sql, repository, uuid, library, access);
-  const list = Effect.fn("Workspaces.list")(function* ({ projectId }: { projectId: ProjectId }) {
+  const list = Effect.fn("Workspaces.list")(function* ({
+    projectId,
+    focus,
+  }: {
+    projectId: ProjectId;
+    focus?: string | undefined;
+  }) {
+    // Following one run never needs the library, grants, files or other cases.
+    if (focus) {
+      const [row] = yield* sql<{
+        value: string;
+      }>`SELECT header_json AS value FROM aleph_cases WHERE project_id=${projectId} AND id=${focus}`;
+      const cases = row ? [yield* decodeSummary(row.value)] : [];
+      return { methods: [], cases, standing: [], access: [], nativeSkills: true, portable: true };
+    }
     const methods = yield* library.methods(projectId);
     const entries = yield* sql<{
       value: string;
