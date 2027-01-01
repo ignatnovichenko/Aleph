@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
 import { toTelemetryProvider } from "@t3tools/contracts/server";
-import { useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
@@ -56,10 +56,22 @@ export function FirstRunAgentSetup({
     setSetup((current) => ({ ...current, screen: "closed" }));
   }, [screenOpen, setSetup, setup.screen]);
 
+  const navigate = useNavigate();
+  const home = useLocation({ select: (location) => location.pathname === "/" });
+  function connectInstalled() {
+    // Leave deep links (including Settings) in place while the initial provider checks finish.
+    if (home) void navigate({ to: "/welcome", replace: true });
+  }
   const waiting = setup.start === null || setup.start === "wait";
   return (
     <>
-      <FirstRunAgentStarter environmentId={environmentId} askAgain={askAgain} />
+      <FirstRunAgentStarter
+        environmentId={environmentId}
+        askAgain={askAgain}
+        onConnectInstalled={
+          import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" ? connectInstalled : undefined
+        }
+      />
       {waiting ? (
         <BootSplash />
       ) : screenOpen ? (

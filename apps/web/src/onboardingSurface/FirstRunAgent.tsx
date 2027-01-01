@@ -204,8 +204,10 @@ export const turnRequestedAtom = Atom.make((get) =>
 export function FirstRunAgentStarter({
   environmentId,
   askAgain,
+  onConnectInstalled,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly onConnectInstalled?: (() => void) | undefined;
   /** A user who left the no-agent screen on an earlier launch without a working agent. */
   readonly askAgain: boolean;
 }) {
@@ -259,9 +261,15 @@ export function FirstRunAgentStarter({
       }).then((result) => settle(result._tag === "Success" ? "install" : "ask"));
       return;
     }
+    // A signed-out local provider should offer sign-in before downloading a different agent.
+    if (startDecision === "install" && onConnectInstalled) {
+      settle("skip");
+      onConnectInstalled();
+      return;
+    }
     settle(startDecision);
     if (startDecision === "install") void start(null);
-  }, [environmentId, setSetup, setup.start, start, startDecision, turnOnLocal]);
+  }, [environmentId, onConnectInstalled, setSetup, setup.start, start, startDecision, turnOnLocal]);
 
   const openCode = providers?.find(
     (provider) => provider.instanceId === FIRST_RUN_AGENT_INSTANCE_ID,
