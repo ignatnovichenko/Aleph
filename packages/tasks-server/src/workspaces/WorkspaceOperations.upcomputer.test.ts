@@ -23,7 +23,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
-import { runExperimentalFeatureMigrations } from "../../../../apps/server/src/extensionApi.ts";
+import {
+  ServerConfig,
+  runExperimentalFeatureMigrations,
+} from "../../../../apps/server/src/extensionApi.ts";
 import { holdWork, releaseWork } from "../../../../apps/server/src/agentPause.ts";
 import { TaskRepository } from "../persistence/TaskRepository.ts";
 import { TaskRepositoryLive } from "../persistence/TaskRepositoryLive.ts";
@@ -175,11 +178,11 @@ const build = Effect.gen(function* () {
   const finish = Effect.fn("Fixture.deliver")(function* (id: string, status = "completed") {
     const { taskId } = yield* read(id);
     yield* repository.createAgentRun({
-      id: TaskAgentRunId.make("run-" + id),
+      id: TaskAgentRunId.make("run-" + taskId),
       agentId,
       taskId,
       modelSelection,
-      threadId: ThreadId.make("task-" + id),
+      threadId: ThreadId.make("task-" + taskId),
       status,
       startedAt: at,
       completedAt: at,
@@ -487,4 +490,141 @@ it.effect(
       expect(locked?.state).toBe("locked");
       expect(calls).toHaveLength(1);
     }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+const linkedServices = ServerConfig.layerTest(process.cwd(), { prefix: "workspace-links-" }).pipe(
+  Layer.provideMerge(services),
+);
+const linked = Effect.gen(function* () {
+  const api = yield* build;
+  const sql = yield* SqlClient.SqlClient;
+  const doc = "pricing_facts";
+  yield* sql`INSERT INTO artifacts(id,project_id,title,tags_json,kind,current_version,created_by_json,created_at,updated_at)
+  VALUES(${doc},${projectId},'Pricing','[]','markdown',1,'{}',${at},${at})`;
+  const edit = Effect.fn("LinkedFixture.edit")(function* (version: number) {
+    yield* sql`INSERT INTO artifact_versions(artifact_id,version,content,assets_json,author_json,summary,created_at)
+      VALUES(${doc},${version},${"price " + version},'[]','{}','',${at})`;
+    yield* sql`UPDATE artifacts SET current_version=${version} WHERE id=${doc}`;
+  });
+  yield* edit(1);
+  const start = (id: string, parent?: WorkspaceCase, independent = false) =>
+    api.work.start({
+      projectId,
+      id,
+      name: id,
+      methodId,
+      versions: [{ id: methodId, version: independent ? 2 : 1 }],
+      files: [],
+      instructions: "Verify inputs",
+      assignments: Array.from({ length: independent ? 2 : 1 }, (_, i) => ({
+        agentId,
+        agentUpdatedAt: at,
+        receivePrevious: false,
+        files: i === 0 ? [0] : [],
+      })),
+      links: [
+        parent
+          ? { kind: "case", id: parent.id, version: parent.revision }
+          : { kind: "artifact", id: doc, version: 1 },
+      ],
+    });
+  const revise = (record: WorkspaceCase, action: "keep" | "update" = "update") =>
+    api.work.decide({
+      projectId,
+      ...bound(record),
+      action: "revise",
+      note: "Reviewed",
+      files: [],
+      inputs: {
+        proof: record.inputs!.proof,
+        choices: record
+          .inputs!.items.filter((i) => i.changed || i.retained)
+          .map((i) => ({ key: i.key, action })),
+      },
+    });
+  return { ...api, edit, start, revise };
+});
+
+it.effect(
+  "propagates another edit through accepted cases, pins the actual review and admits one replay",
+  () =>
+    Effect.gen(function* () {
+      const { start, edit, read, approve, finish, revise, work } = yield* linked;
+      const a = "source_case",
+        b = "follow_case",
+        c = "letter_case";
+      yield* start(a);
+      yield* finish(a);
+      yield* approve(a);
+      yield* start(b, yield* read(a));
+      yield* finish(b);
+      yield* approve(b);
+      yield* start(c, yield* read(b));
+      yield* finish(c);
+      yield* edit(2);
+      const draft = yield* read(c);
+      expect(draft.inputNotice?.count).toBe(1);
+      expect((yield* work.list({ projectId, focus: c })).cases[0]?.inputNotice?.token).toBe(
+        draft.inputNotice?.token,
+      );
+      expect(yield* Effect.isFailure(approve(c))).toBe(true);
+      expect(yield* Effect.isFailure(revise(draft))).toBe(true);
+      const original = yield* read(a);
+      yield* edit(3);
+      expect((yield* read(c)).inputNotice?.token).not.toBe(draft.inputNotice?.token);
+      expect(yield* Effect.isFailure(revise(original))).toBe(true);
+      expect(yield* Effect.isFailure(revise(draft, "keep"))).toBe(true);
+      const current = yield* read(a);
+      yield* revise(current);
+      expect(yield* Effect.isFailure(revise(current))).toBe(true);
+      expect((yield* read(a)).current).toBe(0);
+      expect((yield* read(c)).inputNotice).toBeDefined();
+      yield* finish(a);
+      yield* approve(a);
+      yield* revise(yield* read(b));
+      yield* finish(b);
+      yield* approve(b);
+      yield* revise(yield* read(c));
+      const result = yield* read(c);
+      expect(result.taskId).not.toBe(draft.taskId);
+      expect(result.inputNotice).toBeUndefined();
+      expect(result.inputHistory?.[0]?.changes[0]?.latest).toBe((yield* read(b)).revision);
+    }).pipe(Effect.scoped, Effect.provide(linkedServices)),
+);
+
+it.effect(
+  "keeps a second independent review intact through a rewind and restart",
+  () =>
+    Effect.gen(function* () {
+      const { start, read, finish, approve, edit, revise, work, open } = yield* linked;
+      const id = "independent_work";
+      yield* work.save({
+        projectId,
+        method: {
+          id: methodId,
+          name: "Sales",
+          version: 1,
+          steps: [stage, { ...stage, name: "Delivery" }],
+        },
+      });
+      yield* start(id, undefined, true);
+      yield* finish(id);
+      yield* approve(id);
+      yield* finish(id);
+      const second = yield* read(id);
+      expect(second.current).toBe(1);
+      yield* edit(2);
+      yield* revise(yield* read(id));
+      const rewound = yield* open().lookup({ id, projectId });
+      expect(rewound.current).toBe(0);
+      expect(rewound.parked?.[0]?.taskId).toBe(second.taskId);
+      yield* finish(id);
+      yield* approve(id);
+      const restored = yield* read(id);
+      expect(restored.taskId).toBe(second.taskId);
+      expect(restored.pending?.runId).toBe(second.pending?.runId);
+      expect(restored.phase).toBe("review");
+      yield* approve(id);
+      expect((yield* read(id)).phase).toBe("done");
+    }).pipe(Effect.scoped, Effect.provide(linkedServices)),
 );

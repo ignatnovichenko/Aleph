@@ -1,3 +1,4 @@
+import { namedRows } from "../aleph/namedRows.ts";
 import { useState, useRef, useEffect } from "react";
 import { useGT } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
@@ -81,8 +82,8 @@ export function Contents({ product }: { product: Product }) {
               {product.crew.members.map(member)}
             </div>
           )}
-          {product.steps.map((s, i) => (
-            <div className="space-y-1.5 py-3" key={i}>
+          {namedRows(product.steps).map(({ value: s, key }, i) => (
+            <div className="space-y-1.5 py-3" key={key}>
               <h4 className="font-medium">
                 {i + 1}. {s.name}{" "}
                 <span className="ms-1 text-xs text-muted-foreground">
@@ -186,6 +187,7 @@ export function Install({
   const [created, mark] = useState<Record<number, Bot>>({});
   const saving = useRef(false),
     active = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- avoid applying a completed install to a project the user just left.
   useEffect(() => {
     active.current = true;
     return () => {
@@ -397,7 +399,7 @@ export function Install({
       {members.length > 0 && (
         <div className="divide-y">
           {members.map((m, i) => (
-            <div key={i} className="flex flex-wrap items-center gap-2 py-2.5">
+            <div key={identity.agents[i]} className="flex flex-wrap items-center gap-2 py-2.5">
               <div className="min-w-32 flex-1 text-sm">
                 <div className="font-medium wrap-anywhere">{m.name}</div>
                 {product.kind === "workspace" && product.crew && (
@@ -452,7 +454,7 @@ export function Install({
       {needLead && (
         <Button
           variant="outline"
-          onClick={() => void nav(workPage(environmentId, "setup"))}
+          onClick={() => void nav(workPage(environmentId, "setup", projectId))}
         >{gt`Set up a lead agent`}</Button>
       )}
       {!allowed && !needLead && (

@@ -1,3 +1,4 @@
+import { CODEX_CLOUD_MANAGED_MODEL } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -101,6 +102,13 @@ export function makeDutyStore(
     const worker = yield* localWorker(project, assignment.worker);
     if (!worker)
       return yield* invalidDuty("Choose an available local bot assigned to this project.");
+    if (
+      worker.config.modelSelection.model === CODEX_CLOUD_MANAGED_MODEL &&
+      (assignment.app !== "none" || assignment.supervised || assignment.automatic)
+    )
+      return yield* invalidDuty(
+        "Codex Cloud cannot control this computer or hand off an unconfirmed run automatically.",
+      );
     if (assignment.supervised && agentRunModes(worker.config).runtimeMode !== "approval-required")
       return yield* invalidDuty("Practice needs a bot that asks for approval.");
     if (assignment.automatic && (!assignment.backup || assignment.supervised))
@@ -109,6 +117,8 @@ export function makeDutyStore(
       const backup = yield* localWorker(project, assignment.backup);
       if (
         !backup ||
+        (assignment.app !== "none" &&
+          backup.config.modelSelection.model === CODEX_CLOUD_MANAGED_MODEL) ||
         backup.id === worker.id ||
         broaderRunMode(agentRunModes(backup.config), agentRunModes(worker.config))
       )
@@ -126,6 +136,7 @@ export function makeDutyStore(
     assignment: DutyAssignment,
     priority: boolean,
     options?: { previous: DutyRow; fresh: boolean; recovery: string },
+    roster?: { readonly id: string; readonly revision: number },
   ) {
     const worker = yield* eligible(projectId, assignment);
     const id = TaskId.make("aleph-duty:" + (yield* uuid));
@@ -144,7 +155,12 @@ export function makeDutyStore(
       assigneeAgentRunId: null,
       sourceThreadId: null,
       sourceRunId: null,
-      metadata: { botId: worker.id, targetAgentId: worker.id, alephDuty: group },
+      metadata: {
+        botId: worker.id,
+        targetAgentId: worker.id,
+        alephDuty: group,
+        ...(roster ? { alephRosterId: roster.id, alephRosterVersion: roster.revision } : {}),
+      },
       tags: [TaskTag.make(`bot:${worker.id}`)],
       notBefore: null,
       createdAt: at,
@@ -178,6 +194,9 @@ export function makeDutyStore(
     if (
       !next ||
       !original ||
+      (assignment.app !== "none" &&
+        next.config.modelSelection.model === CODEX_CLOUD_MANAGED_MODEL) ||
+      (automatic && original.config.modelSelection.model === CODEX_CLOUD_MANAGED_MODEL) ||
       broaderRunMode(agentRunModes(next.config), agentRunModes(original.config))
     )
       return yield* invalidDuty(
@@ -251,6 +270,10 @@ export function makeDutyStore(
     });
     // No implicit chain of automatic retries. A second failure always stops.
     if (allowWorkspace) return recovery;
+    const [receipt] = yield* sql<{
+      id: string;
+      revision: number;
+    }>`SELECT roster_id AS id,revision FROM aleph_roster_receipts WHERE project_id=${row.project_id} AND request_key=${row.request_key}`;
     return yield* enqueue(
       row.project_id,
       row.request_key,
@@ -258,16 +281,19 @@ export function makeDutyStore(
       { ...assignment, worker: to, backup: null, automatic: false },
       !!row.priority,
       { previous: row, fresh, recovery },
+      receipt,
     );
   });
   return { pool, localWorker, eligible, enqueue, handover };
 }
 
 export type DutyAdmission = { row: DutyRow; lease?: DesktopLease };
-export function dutyBrief({ row }: DutyAdmission) {
+export function dutyBrief({ row }: DutyAdmission, cloud = false) {
   const a = assignmentOf(row);
   return [
-    "Continuity: use bot_work_checkpoint after meaningful progress and before any external write. Keep it cumulative. Set effect=pending before a consequential operation, then confirmed only with evidence. Keep the same operation name until resolved, never erase an external action. Stop on uncertainty. Do not copy secrets, session state, chats or private documents into the checkpoint. The ordinary task reporting rules still apply.",
+    cloud
+      ? "Report any external action and its evidence in the final result. Stop on uncertainty. Do not retry unconfirmed actions."
+      : "Continuity: use bot_work_checkpoint after meaningful progress and before any external write. Keep it cumulative. Set effect=pending before a consequential operation, then confirmed only with evidence. Keep the same operation name until resolved, never erase an external action. Stop on uncertainty. Do not copy secrets, session state, chats or private documents into the checkpoint. The ordinary task reporting rules still apply.",
     a.app === "none"
       ? "No desktop is allocated to this task. Do not use computer control."
       : `Use only the assigned separate desktop via the built-in computer-use tools. Inspect the active window first. Do not use the host display, shell or an external browser session. The requested application is ${a.app}.${a.supervised ? " This is supervised practice on a temporary profile. Use disposable sample inputs. No external writes, submissions or real account access. Stop before committing a change." : ""}`,

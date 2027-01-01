@@ -16,13 +16,18 @@ export function bindPulse(main: BrowserWindow, preload: string, doc: string, sto
     ready = false;
     if (bar && !bar.isDestroyed()) bar.destroy();
   };
-  const emit = (action: AlephPulseAction["action"], text = "") => {
+  const emit = (
+    action: AlephPulseAction["action"],
+    text = "",
+    address = "",
+    item = live?.item ?? "",
+  ) => {
     if (!live || owner.isDestroyed()) return;
-    owner.send(ALEPH_PULSE, { action, scope: live.scope, item: live.item, text });
+    owner.send(ALEPH_PULSE, { action, scope: live.scope, item, address, text });
   };
   const create = () => {
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-    const width = Math.min(256, area.width - 12);
+    const width = Math.min(266, area.width - 12);
     const bar = new BrowserWindow({
       x: area.x + Math.round((area.width - width) / 2),
       y: area.y + 8,
@@ -75,8 +80,8 @@ export function bindPulse(main: BrowserWindow, preload: string, doc: string, sto
         if (typeof cmd.expanded === "boolean") {
           const { workArea: a } = screen.getDisplayMatching(bar.getBounds());
           const old = bar.getBounds();
-          const width = Math.min(cmd.expanded ? 390 : 256, a.width - 12);
-          const height = Math.min(cmd.expanded ? 312 : 44, a.height - 12);
+          const width = Math.min(cmd.expanded ? 410 : 266, a.width - 12);
+          const height = Math.min(cmd.expanded ? 382 : 44, a.height - 12);
           bar.setBounds({
             width,
             height,
@@ -99,8 +104,17 @@ export function bindPulse(main: BrowserWindow, preload: string, doc: string, sto
             return;
           case "voice":
           case "message":
-            if (!live.busy && live.lead && typeof cmd.text === "string" && cmd.text.length <= 8000)
-              emit(cmd.action, cmd.text);
+            // Forward the address that was actually displayed. The renderer
+            // validates it against current data and acknowledges stale drafts.
+            if (
+              typeof cmd.text === "string" &&
+              cmd.text.length <= 8000 &&
+              typeof cmd.address === "string" &&
+              cmd.address.length <= 8192 &&
+              typeof cmd.item === "string" &&
+              cmd.item.length <= 8192
+            )
+              emit(cmd.action, cmd.text, cmd.address, cmd.item);
             return;
           case "pause":
             if (live.allowPause && !live.paused) {
@@ -115,6 +129,8 @@ export function bindPulse(main: BrowserWindow, preload: string, doc: string, sto
           case "view":
             if (cmd.item !== live.item || !live.item) return;
             emit("view");
+            break;
+          case "focus":
             break;
           case "lead":
           case "inbox":

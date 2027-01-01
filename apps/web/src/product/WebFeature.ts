@@ -26,6 +26,13 @@ const RESERVED_ROUTE_PATHS = new Set([
 // Letters core's right-panel launcher already uses (`RightPanelTabs.tsx`).
 const CORE_RIGHT_PANEL_SHORTCUTS = new Set(["B", "T", "F", "D", "P", "L", "M", "A", "S"]);
 
+/** A single feature tree can place its shortcuts before search and projects.
+ * Keeping that tree mounted once also keeps one subscription to its data. */
+export interface SidebarSectionSlots {
+  readonly primary?: HTMLElement | null;
+  readonly activity?: HTMLElement | null;
+}
+
 export interface ExperimentalWebPageModule {
   readonly default: ComponentType;
 }
@@ -224,7 +231,7 @@ export interface ExperimentalWebFeatureContribution {
   ) => () => void;
   /** Renders timeline cards for the declared notification source kinds. */
   readonly notificationCard?: ExperimentalWebNotificationCardContribution;
-  readonly sidebarSection?: ComponentType;
+  readonly sidebarSection?: ComponentType<SidebarSectionSlots>;
   /**
    * What the feature archives, listed in Settings, Archive above the archived threads. With no
    * thread archived it also draws the page's empty state, since only it knows what else is there.

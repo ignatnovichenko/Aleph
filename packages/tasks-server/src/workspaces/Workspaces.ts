@@ -1,3 +1,5 @@
+import { CODEX_CLOUD_MANAGED_MODEL } from "@t3tools/contracts/providerInstance";
+import { encodeKeys } from "../persistence/AlephFields.ts";
 import { enrollDuty, type DutyRow } from "../agents/Duty.ts";
 import { ProjectId, type IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import { getProviderAttachmentLimitError } from "@t3tools/contracts/chatAttachment";
@@ -7,12 +9,14 @@ import {
   TaskId,
   TaskTag,
   needsWorkspaceReview,
+  nextWorkspaceBoundary,
   sameTaskStatus,
   type TaskAgent,
   type ParallelResult,
   type StageSpecialist,
   type Task,
   type WorkspaceStart,
+  type WorkspaceLink,
   type WorkspaceLookup,
   type WorkspaceDecision,
   type WorkspaceCheckRequest,
@@ -37,6 +41,15 @@ import type { TaskRepositoryShape } from "../persistence/TaskRepository.ts";
 import type { TaskAgentServiceShape } from "../agents/TaskAgentService.ts";
 import { agentRunModes } from "../agents/runModes.ts";
 import type { makeWorkspaceFiles } from "./WorkspaceFiles.ts";
+import {
+  bindMaterials,
+  bindReceipts,
+  firstChangedInput,
+  inputChanged,
+  requireCurrentInputs,
+} from "./WorkspaceMaterials.ts";
+import { makeWorkspaceLineage, inputNotices } from "./WorkspaceLineage.ts";
+import { makeWorkspaceRevision } from "./WorkspaceRevision.ts";
 import { makeDecisionImpact } from "./DecisionImpact.ts";
 import { makeTrials } from "./WorkspaceTrial.ts";
 import { makeWorkspaceLab } from "./WorkspaceLab.ts";
@@ -205,43 +218,58 @@ export function makeWorkspaces(
   host?: Parameters<typeof makeTrials>[1],
 ) {
   const library = makeWorkspaceLibrary(sql, repository, uuid, files, projects);
+  const lineage = makeWorkspaceLineage(sql, files);
+  const revisions = makeWorkspaceRevision(sql, repository, library, lineage, files, uuid);
   const trials = host ? makeTrials(library, host) : undefined;
   const desktop = makeWorkspaceDesktop(sql, threads);
   const access = makeWorkspaceAccess(sql, repository, uuid, library);
   const offers = makeWorkspaceOffers(sql, repository, uuid, library, access);
-  const list = Effect.fn("Workspaces.list")(function* ({
-    projectId,
-    focus,
-  }: {
-    projectId: ProjectId;
-    focus?: string | undefined;
-  }) {
-    // Following one run never needs the library, grants, files or other cases.
-    if (focus) {
-      const [row] = yield* sql<{
+  const list = Effect.fn("Workspaces.list")(
+    function* ({ projectId, focus }: { projectId: ProjectId; focus?: string | undefined }) {
+      // Following one run never needs the library, grants, files or other cases.
+      if (focus) {
+        const [row] = yield* sql<{
+          value: string;
+        }>`SELECT header_json AS value FROM aleph_cases WHERE project_id=${projectId} AND id=${focus}`;
+        const cases = row
+          ? yield* inputNotices(sql, projectId, [yield* decodeSummary(row.value)], focus)
+          : [];
+        return {
+          methods: [],
+          cases,
+          standing: [],
+          access: [],
+          nativeSkills: true,
+          portable: true,
+          linkedInputs: true,
+        };
+      }
+      const methods = yield* library.methods(projectId);
+      const entries = yield* sql<{
         value: string;
-      }>`SELECT header_json AS value FROM aleph_cases WHERE project_id=${projectId} AND id=${focus}`;
-      const cases = row ? [yield* decodeSummary(row.value)] : [];
-      return { methods: [], cases, standing: [], access: [], nativeSkills: true, portable: true };
-    }
-    const methods = yield* library.methods(projectId);
-    const entries = yield* sql<{
-      value: string;
-    }>`SELECT header_json AS value FROM aleph_cases WHERE project_id=${projectId} ORDER BY updated_at DESC,id`;
-    const cases = yield* Effect.forEach(entries, (r) => decodeSummary(r.value));
-    const rules = yield* standing.list(projectId);
-    const batches = yield* batch.list(projectId);
-    const grants = yield* access.list(projectId);
-    return {
-      methods,
-      cases,
-      batches,
-      standing: rules,
-      access: grants,
-      nativeSkills: true,
-      portable: true,
-    };
-  }, Effect.mapError(workspaceError));
+      }>`SELECT header_json AS value FROM aleph_cases WHERE project_id=${projectId} ORDER BY updated_at DESC,id`;
+      const cases = yield* inputNotices(
+        sql,
+        projectId,
+        yield* Effect.forEach(entries, (r) => decodeSummary(r.value)),
+      );
+      const rules = yield* standing.list(projectId);
+      const batches = yield* batch.list(projectId);
+      const grants = yield* access.list(projectId);
+      return {
+        methods,
+        cases,
+        batches,
+        standing: rules,
+        access: grants,
+        nativeSkills: true,
+        portable: true,
+        linkedInputs: true,
+      };
+    },
+    sql.withTransaction,
+    Effect.mapError(workspaceError),
+  );
   const read = Effect.fn("Workspaces.read")(function* ({ projectId, id }: WorkspaceLookup) {
     const [row] = yield* sql<{
       snapshot: string;
@@ -257,30 +285,49 @@ export function makeWorkspaces(
     library,
     access,
     files,
-    read,
+    (key) => read(key).pipe(Effect.mapError(workspaceError)),
     offers,
   );
   const consultations = makeWorkspaceConsultations(sql, repository, library, chat);
-  const lookup = Effect.fn("Workspaces.lookup")(function* (input: WorkspaceLookup) {
-    const saved = yield* read(input);
-    const [latest] = yield* sql<{ status: string; runStatus: string | null }>`SELECT t.status,
+  const lookup = Effect.fn("Workspaces.lookup")(
+    function* (input: WorkspaceLookup) {
+      const stored = yield* read(input);
+      const { inputs, notice } = yield* lineage.inspect(input.projectId, stored);
+      const conflicts = inputs.items.filter((item) => item.changed);
+      const saved: WorkspaceCase = {
+        ...stored,
+        inputs,
+        ...(conflicts.length && stored.phase !== "cancelled"
+          ? {
+              inputNotice: {
+                ...notice,
+                count: conflicts.length,
+                from: Math.min(...conflicts.map((item) => item.stages[0]!)),
+              },
+            }
+          : {}),
+      };
+      const [latest] = yield* sql<{ status: string; runStatus: string | null }>`SELECT t.status,
      (SELECT status FROM task_agent_runs WHERE task_id=t.id ORDER BY started_at DESC,id ASC LIMIT 1) AS "runStatus"
      FROM tasks t WHERE t.id=${saved.taskId} AND project_id=${input.projectId} AND archived_at IS NULL`;
-    if (saved.parallel?.length) {
-      const progress = yield* Effect.forEach(saved.parallel, (item) =>
-        Effect.gen(function* () {
-          const seen = yield* inspect(input.projectId, saved, item);
-          return {
-            taskId: item.taskId,
-            status: seen === "changed" ? "Changed" : (seen?.report.status ?? "Pending"),
-            ready: !!seen && seen !== "changed" && seen.report.canApprove,
-          };
-        }),
-      );
-      return { ...saved, progress };
-    }
-    return latest ? { ...saved, latest } : saved;
-  }, Effect.mapError(workspaceError));
+      if (saved.parallel?.length) {
+        const progress = yield* Effect.forEach(saved.parallel, (item) =>
+          Effect.gen(function* () {
+            const seen = yield* inspect(input.projectId, saved, item);
+            return {
+              taskId: item.taskId,
+              status: seen === "changed" ? "Changed" : (seen?.report.status ?? "Pending"),
+              ready: !!seen && seen !== "changed" && seen.report.canApprove,
+            };
+          }),
+        );
+        return { ...saved, progress };
+      }
+      return latest ? { ...saved, latest } : saved;
+    },
+    sql.withTransaction,
+    Effect.mapError(workspaceError),
+  );
   const store = Effect.fn("Workspaces.store")(function* (
     projectId: ProjectId,
     record: WorkspaceCase,
@@ -304,9 +351,15 @@ export function makeWorkspaces(
     record: WorkspaceCase,
     replacement?: { previous: DutyRow; fresh: boolean; recovery: string },
   ) {
+    if (record.revision) yield* requireCurrentInputs(sql, record);
     const stage = record.stages[record.current]!;
     const agent = yield* library.localAgent(projectId, stage.agentId);
-    if (!agent || agent.updatedAt !== stage.agentUpdatedAt) {
+    if (
+      !agent ||
+      agent.updatedAt !== stage.agentUpdatedAt ||
+      (agent.config.modelSelection.model === CODEX_CLOUD_MANAGED_MODEL &&
+        (stage.station ?? "none") !== "none")
+    ) {
       if (record.revision === 0) return yield* changed();
       return { saved: yield* store(projectId, { ...record, phase: "changed" }) } satisfies Receipt;
     }
@@ -317,7 +370,13 @@ export function makeWorkspaces(
       if (replacement && record.parallel?.[index]?.taskId !== replacement.previous.task_id)
         continue;
       const worker = yield* library.localAgent(projectId, role.agentId);
-      if (!worker || worker.updatedAt !== role.agentUpdatedAt || worker.name !== role.agentName) {
+      if (
+        !worker ||
+        worker.updatedAt !== role.agentUpdatedAt ||
+        worker.name !== role.agentName ||
+        (worker.config.modelSelection.model === CODEX_CLOUD_MANAGED_MODEL &&
+          (role.station ?? stage.station ?? "none") !== "none")
+      ) {
         if (record.revision === 0) return yield* changed();
         return {
           saved: yield* store(projectId, { ...record, phase: "changed" }),
@@ -348,6 +407,8 @@ export function makeWorkspaces(
       phase: "running",
       pending: null,
     });
+    let firstStage = saved.current;
+    while (firstStage > 0 && saved.stages[firstStage]?.receivePrevious) firstStage--;
     for (const { agent, id, role } of work) {
       // Keep the previous result, case notes and raw handoff protocol out of
       // board searches. Only this stage's prompt carries the case-specific data.
@@ -358,6 +419,8 @@ export function makeWorkspaces(
       const delivery = describe(saved, role);
       yield* sql`INSERT INTO aleph_case_tasks(task_id,case_id,agent_id,agent_updated_at,description,brief,files_json,handoff_name,handoff_body)
    VALUES(${id},${saved.id},${agent.id},${agent.updatedAt},${description},${delivery.brief},${yield* encodeWork(attachments)},${delivery.attachmentName},${delivery.body})`;
+      yield* sql`INSERT INTO aleph_task_scope(task_id,first_stage,stage)
+        VALUES(${id},${firstStage},${saved.current})`;
       const task = yield* repository.upsert({
         id,
         projectId,
@@ -472,7 +535,7 @@ export function makeWorkspaces(
     const stages = yield* library.plan(input, input.files);
     const method = stages[0]?.path[0];
     if (!method) return yield* changed();
-    return yield* enqueue(input.projectId, {
+    const receipt = yield* enqueue(input.projectId, {
       id: input.id,
       revision: 0,
       method,
@@ -489,6 +552,8 @@ export function makeWorkspaces(
       count: stages.length,
       ...(intake ? { intake } : {}),
     });
+    yield* bindMaterials(sql, input.projectId, receipt.saved);
+    return receipt;
   });
   const standing = makeStandingWorkspaces(sql, repository, uuid, library, read, issue, publish);
   const batch = makeWorkspaceBatch(sql, repository, uuid, library, issue, publish, host?.path);
@@ -498,16 +563,27 @@ export function makeWorkspaces(
       const existing =
         yield* sql`SELECT 1 FROM aleph_cases WHERE id=${input.id} AND project_id=${input.projectId}`;
       if (existing.length) return yield* read(input);
-      const grant = yield* files.claim("case-" + (yield* uuid), input.files);
+      const links: readonly WorkspaceLink[] = input.links ?? [];
+      if (new Set(links.map((link) => link.kind + ":" + link.id)).size !== links.length)
+        return yield* inputChanged();
+      const refs = yield* Effect.forEach(links, (link) => lineage.source(input.projectId, link));
+      const owner = "case-" + (yield* uuid);
+      const grant = yield* files.claim(owner, input.files);
+      const extra = yield* files
+        .capture(owner, refs)
+        .pipe(Effect.onError(() => files.release(grant.paths)));
       const receipt = yield* repository
         .withChangeTransaction(
           Effect.gen(function* () {
-            const launched = yield* issue({ ...input, files: grant.files });
+            const launched = yield* issue({ ...input, files: [...grant.files, ...extra.files] });
+            for (const [i, ref] of refs.entries())
+              yield* lineage.bindLink(input.projectId, launched.saved, grant.files.length + i, ref);
+            if (refs.length) yield* lineage.coherent(input.projectId, launched.saved);
             if (input.offerId) yield* offers.consume(input, input.offerId);
             return launched;
           }),
         )
-        .pipe(Effect.onError(() => files.release(grant.paths)));
+        .pipe(Effect.onError(() => files.release([...grant.paths, ...extra.paths])));
       return yield* publish(receipt);
     },
     Effect.mapError(workspaceError),
@@ -538,6 +614,7 @@ export function makeWorkspaces(
      FROM aleph_case_tasks w JOIN tasks t ON t.id=w.task_id AND t.project_id=${projectId}
      LEFT JOIN aleph_duty d ON d.task_id=w.task_id
      LEFT JOIN bots b ON b.agent_id=w.agent_id AND b.project_id=t.project_id
+       AND EXISTS(SELECT 1 FROM json_each(b.allowed_projects_json) WHERE value=t.project_id)
      LEFT JOIN task_agents a ON a.id=b.agent_id AND a.updated_at=w.agent_updated_at
        AND a.enabled=1 AND a.archived_at IS NULL AND a.run_on IS NULL
      LEFT JOIN task_agent_runs r ON r.id=(
@@ -594,6 +671,7 @@ export function makeWorkspaces(
     projectId: ProjectId,
     record: WorkspaceCase,
   ) {
+    yield* requireCurrentInputs(sql, record);
     if (record.phase === "review" && record.pending?.canApprove) {
       const source = yield* inspect(projectId, record);
       if (source && source !== "changed" && sameReport(source.report, record.pending)) return;
@@ -623,10 +701,24 @@ export function makeWorkspaces(
 
   const check = Effect.fn("Workspaces.check")(
     function* (input: WorkspaceCheckRequest) {
+      if (input.command.kind === "inspectInput") {
+        const record = yield* read(input);
+        if (input.revision !== record.revision || input.taskId !== record.taskId)
+          return yield* changed();
+        return {
+          input: yield* lineage.preview(
+            input.projectId,
+            record,
+            input.command.key,
+            input.command.proof,
+          ),
+        };
+      }
       const { saved, response } = yield* repository.withChangeTransaction(
         Effect.gen(function* () {
           const record = yield* read(input);
           const command = input.command;
+          yield* requireCurrentInputs(sql, record);
           if (command.kind === "compare" || command.kind === "removeComparison") {
             // These are notes for this case only. They are never appended
             // to a task, copied into a new case or sent to the next bot.
@@ -703,6 +795,8 @@ export function makeWorkspaces(
     shareQuote = false,
   ) {
     const stage = record.stages[record.current]!;
+    if (decision === "approved" || decision === "passed")
+      yield* bindReceipts(sql, projectId, record, [record.taskId]);
     const event: CaseReview = {
       stage: record.current,
       taskId: record.taskId,
@@ -742,9 +836,70 @@ export function makeWorkspaces(
       const stages = record.stages.map((s, i) => (i === record.current ? { ...s, files } : s));
       return yield* enqueue(projectId, { ...next, stages, files: [...record.files, ...extra] });
     }
-    if (next.current + 1 === next.stages.length)
-      return { saved: yield* store(projectId, { ...next, phase: "done" }) };
-    return yield* enqueue(projectId, { ...next, current: next.current + 1 });
+    // An independent block may already have approved results. Reattach
+    // them in order, preserving original owners, receipts and evidence.
+    const history = [...next.history];
+    const cursor = { ...next, history, preserved: next.preserved };
+    while (cursor.current + 1 < cursor.stages.length) {
+      const current = cursor.current + 1;
+      yield* requireCurrentInputs(sql, cursor, current);
+      const kept = cursor.preserved?.filter((e) => e.stage === current) ?? [];
+      const remaining = cursor.preserved?.filter((e) => e.stage !== current);
+      history.push(...kept);
+      cursor.current = current;
+      cursor.preserved = remaining?.length ? remaining : undefined;
+      const pendingReview = cursor.parked?.find((p) => p.stage === current);
+      if (pendingReview) {
+        const { stage: _stage, ...parked } = pendingReview;
+        const others = cursor.parked?.filter((p) => p.stage !== current);
+        const restored: WorkspaceCase = {
+          ...cursor,
+          ...parked,
+          phase: parked.pending ? "review" : "running",
+          parked: others?.length ? others : undefined,
+        };
+        const heldIds = yield* encodeKeys(
+          parked.parallel?.length ? parked.parallel.map((p) => p.taskId) : [parked.taskId],
+        );
+        // Keep all handed-in specialist receipts. Only the restored task
+        // group switches back to live validation in the native run guard.
+        yield* sql`DELETE FROM aleph_input_watch WHERE case_id=${record.id} AND kind='receipt'
+          AND inherited=0 AND source IN (SELECT value FROM json_each(${heldIds})) AND stage=${current}`;
+        if (!parked.pending) {
+          yield* sql`UPDATE aleph_parked_work SET resume=1
+            WHERE case_id=${record.id} AND task_id IN (SELECT value FROM json_each(${heldIds}))`;
+          return { saved: yield* store(projectId, restored) };
+        }
+        yield* sql`DELETE FROM aleph_parked_work WHERE case_id=${record.id} AND task_id=${parked.taskId}`;
+        const original = yield* inspect(projectId, restored);
+        if (!original || original === "changed")
+          return {
+            saved: yield* store(projectId, {
+              ...retainReview(restored),
+              phase: "changed",
+              pending: null,
+              check: undefined,
+            }),
+          };
+        // Priority and ordering can change updated_at without changing
+        // evidence. Never discard an owner's draft for that alone.
+        const unchanged = sameReport(original.report, {
+          ...parked.pending,
+          taskUpdatedAt: original.report.taskUpdatedAt,
+        });
+        return {
+          saved: yield* store(projectId, {
+            ...(unchanged ? restored : { ...retainReview(restored), check: undefined }),
+            pending: original.report,
+          }),
+        };
+      }
+      const accepted = kept.at(-1);
+      if (!accepted || (accepted.decision !== "approved" && accepted.decision !== "passed"))
+        return yield* enqueue(projectId, cursor);
+      cursor.taskId = accepted.taskId;
+    }
+    return { saved: yield* store(projectId, { ...cursor, phase: "done" }) };
   });
   const change = Effect.fn("Workspaces.change")(function* (
     input: WorkspaceDecision,
@@ -762,6 +917,11 @@ export function makeWorkspaces(
       return yield* changed();
     if (input.action === "cancel")
       return { saved: yield* store(projectId, { ...record, phase: "cancelled" }) };
+    yield* requireCurrentInputs(
+      sql,
+      record,
+      input.action === "approve" ? nextWorkspaceBoundary(record) : record.current,
+    );
     const note = input.note.trim();
     if (record.phase !== "review" || !record.pending || !note) return yield* changed();
     if (
@@ -806,7 +966,40 @@ export function makeWorkspaces(
   });
   const decide = Effect.fn("Workspaces.decide")(
     function* (input: WorkspaceDecision) {
+      if (input.action === "revise") {
+        const prepared = yield* revisions.prepare(input, yield* read(input));
+        const grant = yield* files
+          .claim("case-" + (yield* uuid), input.files)
+          .pipe(Effect.onError(() => files.release(prepared.paths)));
+        const receipt = yield* repository
+          .withChangeTransaction(
+            Effect.gen(function* () {
+              const record = yield* read(input);
+              const { updated, restart } = yield* revisions.apply(
+                input,
+                record,
+                grant.files,
+                prepared,
+              );
+              // All sources, including retained copies, must match the reviewed
+              // generation at the same commit that changes the active task.
+              yield* requireCurrentInputs(sql, updated, Infinity);
+              yield* lineage.coherent(input.projectId, updated);
+              if (restart) {
+                const launched = yield* enqueue(input.projectId, updated);
+                if (!launched.jobs?.length) return yield* changed();
+                return launched;
+              }
+              const saved = yield* store(input.projectId, updated);
+              if (saved.phase === "running") return (yield* advance(input)) ?? { saved };
+              return { saved };
+            }),
+          )
+          .pipe(Effect.onError(() => files.release([...grant.paths, ...prepared.paths])));
+        return yield* publish(receipt);
+      }
       if (
+        input.inputs ||
         (input.action === "partial") !== (input.partial !== undefined) ||
         (input.action !== "return" && input.action !== "partial" && input.files.length > 0)
       )
@@ -824,6 +1017,11 @@ export function makeWorkspaces(
   const advance = Effect.fn("Workspaces.advance")(function* (key: WorkspaceLookup) {
     const record = yield* read(key);
     if (record.phase !== "running" && record.phase !== "review") return null;
+    yield* sql`DELETE FROM aleph_parked_work WHERE case_id=${record.id} AND resume=1`;
+    const first = yield* firstChangedInput(sql, record.id);
+    // Late completions remain in their native task as evidence. A reviewer
+    // or coordinator never receives an old answer as a new one.
+    if (first <= record.current) return null;
     if (record.parallel?.length) {
       const roles = record.stages[record.current]!.specialists;
       const reports: ParallelResult[] = [];
@@ -844,6 +1042,12 @@ export function makeWorkspaces(
       if (reports.length !== record.parallel.length) return null;
       // The write and the dispatch record share one transaction. Other worker
       // notifications can never schedule a second synthesis for the same group.
+      yield* bindReceipts(
+        sql,
+        key.projectId,
+        record,
+        reports.map((r) => r.taskId),
+      );
       return yield* enqueue(key.projectId, { ...record, parallel: undefined, reports });
     }
     const seen = yield* inspect(key.projectId, record);
@@ -857,7 +1061,8 @@ export function makeWorkspaces(
         }),
       };
     if (!seen) return null;
-    if (seen.pass) return yield* transition(key.projectId, record, seen.report, "passed", "");
+    if (seen.pass && first > nextWorkspaceBoundary(record))
+      return yield* transition(key.projectId, record, seen.report, "passed", "");
     if (sameReport(seen.report, record.pending)) return null;
     // Keep an outstanding owner decision visible in Up, even if a bot
     // concluded its part with Done. Do not clear Needs You or Blocked.
@@ -913,8 +1118,10 @@ export function makeWorkspaces(
             }>`SELECT c.id,c.project_id AS project FROM aleph_cases c
            JOIN aleph_case_tasks w ON w.task_id=c.task_id
            LEFT JOIN bots b ON b.agent_id=w.agent_id AND b.project_id=c.project_id
+             AND EXISTS(SELECT 1 FROM json_each(b.allowed_projects_json) WHERE value=c.project_id)
            LEFT JOIN task_agents a ON a.id=b.agent_id AND a.updated_at=w.agent_updated_at AND a.enabled=1 AND a.archived_at IS NULL
-           WHERE c.phase IN ('running','review') AND a.id IS NULL`;
+           WHERE c.phase IN ('running','review') AND (a.id IS NULL OR EXISTS(
+             SELECT 1 FROM aleph_parked_work h WHERE h.case_id=c.id AND h.resume=1))`;
             for (const row of stale)
               yield* repository
                 .withChangeTransaction(

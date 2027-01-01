@@ -12,6 +12,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
       (() => {
+        const alephDefault = document.documentElement.dataset.aleph === "1";
         const LIGHT_BACKGROUND = "#ffffff";
         const DARK_BACKGROUND = "#000000";
         const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";
@@ -236,6 +237,8 @@
           );
         };
 
+        // bootstrapTitlePlugin supplies the same colours as the renderer.
+        /* aleph-boot-palettes */
         try {
           const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
           const LEGACY_THEME_IDS = {
@@ -303,7 +306,9 @@
             theme === "light" || theme === "dark" ? theme : (legacyMode ?? baseAppearance);
           const appearanceMode = isThemePreferenceMode(storedAppearanceMode)
             ? storedAppearanceMode
-            : storedFollowSystem === "true"
+            : alephDefault && theme === DEFAULT_THEME_ID
+              ? "dark"
+              : storedFollowSystem === "true"
               ? "system"
               : storedFollowSystem === "false"
                 ? preferenceMode
@@ -399,7 +404,7 @@
           }
           // A resolved half is a selection even when the base theme is gone
           // (deleting the base leaves the mix pointing at a real theme).
-          const hasSelection = halfThemeId !== null || (isKnownTheme && storedTheme !== null);
+          const hasSelection = alephDefault || halfThemeId !== null || (isKnownTheme && storedTheme !== null);
           if (hasSelection) {
             document.documentElement.dataset.themeSelected = "true";
           } else {
@@ -428,7 +433,7 @@
           // following the OS.
           let prefersDark = true;
           try {
-            prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+            prefersDark = alephDefault || window.matchMedia("(prefers-color-scheme: dark)").matches;
           } catch {}
           document.documentElement.dataset.themeId = DEFAULT_THEME_ID;
           delete document.documentElement.dataset.themeSelected;
@@ -459,6 +464,11 @@
       html.dark body {
         background: #000000;
         color: #f5f5f5;
+      }
+
+      html[data-aleph="1"] body {
+        background: var(--boot-background, inherit);
+        font-family: var(--font-sans, "Lab One Fold", system-ui, sans-serif);
       }
 
       #boot-shell {

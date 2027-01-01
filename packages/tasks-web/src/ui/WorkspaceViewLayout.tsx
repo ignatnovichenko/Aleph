@@ -1,4 +1,4 @@
-import { useCallback, useEffect, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { PlusIcon } from "lucide-react";
 
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
@@ -76,15 +76,8 @@ type WorkspaceViewHeading =
   | { readonly switches: ReactNode; readonly title?: never }
   | { readonly title?: string; readonly switches?: never };
 
-/**
- * Shared main-area shell of the Tasks, Agents and Automations routes: upstream's
- * page header (switches, title or back control on the left, controls on the right)
- * over content inside the same gutters. The sidebar toggle is upstream's shared one.
- *
- * The `panel` variant fits a right-panel surface: the header is the planner
- * list header's frame without title bar duties, appears only with something
- * in it, and Escape only acts from inside the view.
- */
+/** Pages use the app title bar and window-wide Escape. Right-panel views
+ * keep a local header and handle Escape only from inside the panel. */
 export function WorkspaceViewLayout({
   title,
   switches,
@@ -98,6 +91,7 @@ export function WorkspaceViewLayout({
   header = true,
   floatingControls = false,
   headerDivider = true,
+  caseReview = false,
   variant = "page",
 }: WorkspaceViewHeading & {
   readonly action?: WorkspaceViewAction | undefined;
@@ -125,21 +119,22 @@ export function WorkspaceViewLayout({
   readonly floatingControls?: boolean;
   /** The panel header's bottom line. The page header never has one. */
   readonly headerDivider?: boolean;
+  readonly caseReview?: boolean;
   readonly variant?: "page" | "panel" | undefined;
 }) {
-  const navigateBack = useCallback(() => onNavigateBack(), [onNavigateBack]);
   const panel = variant === "panel";
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- own the window listener only while this route handles Escape outside the panel
   useEffect(() => {
     if (!navigateOnEscape || panel) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.key !== "Escape") return;
       event.preventDefault();
-      navigateBack();
+      onNavigateBack();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navigateBack, navigateOnEscape, panel]);
+  }, [onNavigateBack, navigateOnEscape, panel]);
 
   const leading = leadingAction ? <HeaderAction action={leadingAction} /> : null;
   const headerBody = (
@@ -185,7 +180,7 @@ export function WorkspaceViewLayout({
         onKeyDown={(event) => {
           if (!navigateOnEscape || event.defaultPrevented || event.key !== "Escape") return;
           event.preventDefault();
-          navigateBack();
+          onNavigateBack();
         }}
       >
         {floating ? (
@@ -215,8 +210,14 @@ export function WorkspaceViewLayout({
   }
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none text-foreground isolate">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col text-foreground">
+    <SidebarInset
+      data-aleph-case-view={caseReview ? "" : undefined}
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none text-foreground isolate"
+    >
+      <div
+        data-aleph-reader={caseReview ? "" : undefined}
+        className="flex min-h-0 min-w-0 flex-1 flex-col text-foreground"
+      >
         {header ? (
           <WorkspacePageHeader electron={isElectron} className={TASKS_HEADER_CONTAINER_CLASS}>
             {leading}

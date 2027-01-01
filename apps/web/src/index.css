@@ -2,6 +2,8 @@
 @layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
 @import "./theme.upcomputer.css";
+@import "./theme.aleph.css";
+@import "./aleph-work.css";
 /* Tailwind scans only apps/web by default; these feature packages render here too. */
 @source "../../../packages/tasks-web/src";
 @source "../../../packages/computer-use-web/src";
@@ -2976,16 +2978,22 @@ code {
   @media (min-width: 640px) {
     .chat-composer-lane {
       padding-inline-start: calc(
-        env(safe-area-inset-left) + 3rem + var(--chat-lane-inset-start, 0px)
+        env(safe-area-inset-left) + var(--chat-lane-padding, 3rem) +
+          var(--chat-lane-inset-start, 0px)
       );
-      padding-inline-end: calc(env(safe-area-inset-right) + 3rem + var(--chat-lane-inset-end, 0px));
+      padding-inline-end: calc(
+        env(safe-area-inset-right) + var(--chat-lane-padding, 3rem) +
+          var(--chat-lane-inset-end, 0px)
+      );
     }
     [data-chat-canvas] .messages-timeline-scroll {
       padding-inline-start: calc(
-        3rem + var(--chat-lane-inset-start, 0px) - var(--chat-timeline-gutter, 0px)
+        var(--chat-lane-padding, 3rem) + var(--chat-lane-inset-start, 0px) -
+          var(--chat-timeline-gutter, 0px)
       );
       padding-inline-end: calc(
-        3rem + var(--chat-lane-inset-end, 0px) - var(--chat-timeline-gutter, 0px)
+        var(--chat-lane-padding, 3rem) + var(--chat-lane-inset-end, 0px) -
+          var(--chat-timeline-gutter, 0px)
       );
     }
   }

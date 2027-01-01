@@ -141,5 +141,7 @@ export function composerModelPickerLabel(
       : selected?.isUnavailable
         ? gt`${{ model: selectedName }} (Unavailable)`
         : selectedName;
-  return `${entry.displayName} · ${modelName}`;
+  return entry.driverKind === "codex-cloud" && entry.displayName === modelName
+    ? modelName
+    : `${entry.displayName} · ${modelName}`;
 }

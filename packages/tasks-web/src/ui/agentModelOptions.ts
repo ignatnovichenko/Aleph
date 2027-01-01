@@ -18,6 +18,7 @@ export function getAgentModelLabel(
   selection: Pick<ModelSelection, "instanceId" | "model">,
 ): string {
   const provider = entries?.find((entry) => entry.instanceId === selection.instanceId);
+  if (provider?.driverKind === "codex-cloud") return provider.displayName;
   if (!provider) return selection.model;
   return `${provider.displayName} · ${getAgentModelName(provider, selection.model)}`;
 }

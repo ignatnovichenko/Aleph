@@ -103,11 +103,44 @@ export function contextCompactionLabel(
     : resolve(msg("Context compacted"));
 }
 
+export function systemNoticeMessage(message: string, resolve: M = mSource) {
+  return message === "The remote task may still be running. Open it to check before sending again."
+    ? resolve(msg("The remote task may still be running. Open it to check before sending again."))
+    : message;
+}
+
 export function providerErrorPresentation(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
   resolve: M = mSource,
   locale?: string,
 ): { readonly label: string; readonly detail: string } {
+  if (item.failure.code?.startsWith("cloud_") && item.retry === undefined) {
+    const code = item.failure.code;
+    const label = code === "cloud_limit" ? resolve(msg("Usage limit reached")) : "Codex Cloud";
+    const detail =
+      code === "cloud_approval"
+        ? resolve(
+            msg(
+              "Open the original chat to approve actions or read replies received while Aleph was closed. This does not send a new message.",
+            ),
+          )
+        : code === "cloud_busy" || code === "cloud_uncertain"
+          ? resolve(
+              msg("The remote task may still be running. Open it to check before sending again."),
+            )
+          : code === "cloud_update"
+            ? resolve(msg("Update Codex CLI to use --cloud, then refresh the connection."))
+            : code === "cloud_login"
+              ? resolve(msg("Run codex login and sign in with ChatGPT on this computer."))
+              : code === "cloud_environment"
+                ? resolve(msg("Check the Cloud environment ID or leave it empty."))
+                : code === "cloud_access"
+                  ? resolve(msg("Check Codex Cloud in provider settings."))
+                  : code === "cloud_limit"
+                    ? resolve(msg("Usage limit reached"))
+                    : item.failure.message;
+    return { label, detail };
+  }
   // Up.computer: the server titles failures after the provider ("Codex usage limit reached").
   const title =
     item.title?.trim() ||

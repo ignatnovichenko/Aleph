@@ -221,6 +221,7 @@ function PreviewPanelShellFrame(
           instead of sliding the tab bar under the title bar controls. The width
           is passed through explicitly because the property does not inherit. */}
       <div
+        data-panel-frame=""
         className={cn(
           "h-full min-h-0 w-full",
           collapsible && "overflow-clip",

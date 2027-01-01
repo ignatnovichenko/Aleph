@@ -27,7 +27,9 @@ export function NotificationSettings() {
       {...searchableSetting("thread-notifications")}
       description={
         permissionMessage ??
-        gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Up.computer is open.`
+        (import.meta.env.VITE_ALEPH_DISTRIBUTION === "1"
+          ? gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Aleph is open.`
+          : gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Up.computer is open.`)
       }
       control={
         <Select

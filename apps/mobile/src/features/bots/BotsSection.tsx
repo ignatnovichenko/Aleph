@@ -5,6 +5,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { conversationIds } from "@t3tools/tasks-client/bots/bots";
 import { keepsBotOrder, moveKey } from "@t3tools/tasks-client/bots/botOrder";
 import { botPreviewText } from "@t3tools/tasks-client/bots/botPreview";
 import type { Bot } from "@t3tools/tasks-contracts/v1";
@@ -33,6 +34,7 @@ import { useSelectedRowColor, useSidebarSurface } from "../home/sidebar/sidebarS
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { ThreadRunCountNumbers, useThreadRunCounts } from "../tasks/ThreadRunCounts";
 import { readTasksAccess, readTasksClient } from "../tasks/tasksRpc";
+import { useAgentConversationItems } from "./useConversations";
 import { BotRows, type BotRowDrag } from "./BotRows";
 import { BotCharacter } from "./character/BotCharacter";
 import { botLists, useBotSections } from "./botsData";
@@ -145,7 +147,9 @@ export function BotsSection(props: {
                 bot={bot}
                 computer={several ? label(environmentId) : null}
                 shell={shellOf(environmentId)}
-                selected={selectedThreadKey === scopedThreadKey(environmentId, bot.threadId)}
+                selected={conversationIds(bot).some(
+                  (id) => selectedThreadKey === scopedThreadKey(environmentId, id),
+                )}
                 lead={live.has(environmentId) && bot.lead?.selected === true}
                 canSetLead={
                   live.has(environmentId) &&
@@ -245,6 +249,7 @@ function BotRow(props: {
   const sidebar = useSidebarSurface();
   const selectedColor = useSelectedRowColor();
   const { bot, drag, twoLine } = props;
+  const topics = useAgentConversationItems(props.environmentId, bot);
   const lastMessage = useLastMessageText(bot);
   const at = lastMessageAt(bot, props.shell);
   const status = botStatusOf(bot, props.shell);
@@ -349,6 +354,21 @@ function BotRow(props: {
             dismissed={drag.lifted}
             title={bot.agent.name}
             actions={[
+              ...(!topics.length
+                ? []
+                : [
+                    {
+                      id: "agent-conversations",
+                      title: gt`Conversations`,
+                      image: "bubble.left.and.bubble.right",
+                      subactions: topics.map((item) => ({
+                        id: item.id,
+                        title: item.title,
+                        image: item.icon ?? "bubble.left",
+                        attributes: { disabled: !!item.disabled },
+                      })),
+                    },
+                  ]),
               {
                 id: "tasks",
                 title: props.lead ? gt`Tasks and directions` : gt`Tasks`,
@@ -360,6 +380,7 @@ function BotRow(props: {
               { id: "settings", title: gt`Settings`, image: "gearshape" },
             ]}
             onPressAction={({ nativeEvent }) => {
+              topics.find((item) => item.id === nativeEvent.event)?.onPress();
               if (nativeEvent.event === "tasks") openTasks();
               if (nativeEvent.event === "settings") openSettings();
               if (nativeEvent.event === leadEvent) changeLead();

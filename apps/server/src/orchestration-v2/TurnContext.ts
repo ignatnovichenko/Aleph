@@ -11,6 +11,7 @@ import type {
   OrchestrationV2RunAttempt,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -23,6 +24,8 @@ export interface TurnContextInput {
   /** Who wrote the message; agents posting into a thread are not the person. */
   readonly createdBy: OrchestrationV2Actor;
   readonly interactionMode?: ProviderInteractionMode;
+  /** The current turn can be sent from a different provider than the bot's saved default. */
+  readonly providerDriver?: ProviderDriverKind;
   /** The marker of the context the current native conversation already holds. */
   readonly deliveredMarker?: string;
 }

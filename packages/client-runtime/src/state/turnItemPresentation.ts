@@ -91,6 +91,8 @@ export type ProviderFailureAction =
 export function providerFailureActions(
   failure: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>["failure"],
 ): ReadonlyArray<ProviderFailureAction> {
+  if (failure.code === "cloud_approval") return [];
+  if (failure.code === "cloud_limit") return ["switch_model"];
   if (failure.class === "usage_limit") return ["switch_model", "retry"];
   if (failure.code === "bot_project_changed") return ["open_bot_settings"];
   if (

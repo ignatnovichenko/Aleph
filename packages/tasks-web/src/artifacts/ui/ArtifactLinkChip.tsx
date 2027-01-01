@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
+import { ArrowUpRightIcon } from "lucide-react";
 import {
   type ArtifactLink,
   artifactMarkdownLink,
@@ -19,6 +20,7 @@ import {
 import { Tooltip, TooltipTrigger } from "../../../../../apps/web/src/components/ui/tooltip.tsx";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { type ScopedArtifact, useArtifact, useArtifactHistory } from "../artifactData.ts";
+import { ArtifactThumbnail } from "./ArtifactThumbnail.tsx";
 import { ArtifactAuthor } from "./ArtifactAuthor.tsx";
 import { ArtifactKindIcon, ArtifactTags } from "./ArtifactRow.tsx";
 import { useOpenArtifact } from "./openArtifact.ts";
@@ -28,6 +30,7 @@ export function ArtifactMarkdownLink(props: {
   readonly environmentId: EnvironmentId;
   readonly link: ArtifactLink;
   readonly label: string;
+  readonly standalone?: boolean;
 }) {
   const gt = useGT();
   const { linkProps } = useOpenArtifact();
@@ -35,6 +38,44 @@ export function ArtifactMarkdownLink(props: {
   const { artifact, missing } = useArtifact({ environmentId, id: link.id });
   const title = artifact?.title ?? props.label;
   const target = { environmentId: artifact?.environmentId ?? environmentId, ...link };
+  // A thumbnail always represents the latest version. A pinned older link
+  // must never show the contents of a newer document.
+  if (
+    props.standalone &&
+    artifact &&
+    (link.version === null || link.version === artifact.currentVersion)
+  ) {
+    return (
+      <Link
+        {...linkProps(target)}
+        draggable={false}
+        aria-label={gt`Artifact, ${{ title }}`}
+        data-artifact-chip={link.id}
+        data-aleph-document=""
+        data-markdown-image-link=""
+        data-markdown-copy={artifactMarkdownLink(link, title)}
+        className="group/document inline-flex max-w-full flex-col no-underline"
+      >
+        <span data-document-picture="" aria-hidden className="block w-full overflow-hidden">
+          <ArtifactThumbnail artifact={artifact} />
+        </span>
+        <span className="flex min-w-0 items-center gap-2 text-sm leading-5 font-medium">
+          <ArtifactKindIcon
+            kind={artifact.kind}
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+          <span className="truncate">{title}</span>
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+            v{artifact.currentVersion}
+          </span>
+          <ArrowUpRightIcon
+            aria-hidden
+            className="ml-auto size-4 shrink-0 text-muted-foreground group-hover/document:text-foreground"
+          />
+        </span>
+      </Link>
+    );
+  }
   const chip = (
     <ContextChip
       kind="thread"

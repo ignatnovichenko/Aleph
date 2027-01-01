@@ -24,6 +24,7 @@ import { networkProbeCommands } from "./test/networkProbe";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
+import { opal, graphite } from "@t3tools/shared/alephPalette";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
 
 const repoEnv = loadRepoEnv();
@@ -507,6 +508,26 @@ function bootstrapTitlePlugin(): Plugin {
       development = !config.isProduction;
     },
     transformIndexHtml(html) {
+      if (process.env.VITE_ALEPH_DISTRIBUTION === "1") {
+        const bootColors = ({ canvas, text, accent, chrome }: typeof opal | typeof graphite) => ({
+          background: canvas,
+          foreground: text,
+          accent,
+          chrome,
+        });
+        const palettes = { light: bootColors(opal), dark: bootColors(graphite) };
+        return html
+          .replace('<html lang="en"', '<html lang="en" data-aleph="1"')
+          .replace(
+            "/* aleph-boot-palettes */",
+            `BUILT_IN_THEME_PALETTES.upcomputer = ${JSON.stringify(palettes)};`,
+          )
+          .replace(
+            "</head>",
+            '<link rel="preload" href="/aleph/lab-one-fold.woff2" as="font" type="font/woff2" crossorigin /></head>',
+          )
+          .replace(/<title>[^<]*<\/title>/, "<title>Aleph</title>");
+      }
       const stageLabel = resolveWebAppStageLabel({
         hostedAppChannel: configuredHostedAppChannel,
         development,

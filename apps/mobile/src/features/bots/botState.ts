@@ -3,7 +3,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { BotList } from "@t3tools/tasks-client/bots/botList";
 import type { TasksWebAvailability } from "@t3tools/tasks-client/rpc";
-import { activeBots, addressableBots } from "@t3tools/tasks-client/bots/bots";
+import { activeBots, addressableBots, conversationIds } from "@t3tools/tasks-client/bots/bots";
 import {
   botTaskRunRequest,
   botTaskRunRequestStatus,
@@ -118,7 +118,9 @@ export function botChatKeys(sections: ReadonlyArray<BotSection>): ReadonlySet<st
   return new Set(
     sections.flatMap((section) =>
       section.state === "ready"
-        ? section.bots.map((bot) => scopedThreadKey(section.environmentId, bot.threadId))
+        ? section.bots
+            .flatMap(conversationIds)
+            .map((id) => scopedThreadKey(section.environmentId, id))
         : [],
     ),
   );
@@ -151,6 +153,7 @@ export function botStatusOf(
   const run = bot.latestTaskRun;
   return topBotStatus(
     botChatStatus(chat),
+    ...(bot.conversations ?? []).map((c) => botChatStatus(shell(c.threadId))),
     botTaskStatus(run?.status, run ? shell(run.threadId) : null, {
       completedAt: run?.completedAt,
       lastVisitedAt: chat?.lastVisitedAt,

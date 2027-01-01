@@ -24,6 +24,8 @@ import {
 } from "./WorkspaceLibrary.ts";
 
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceProposal));
+const encodeOffer = Schema.encodeEffect(Schema.fromJsonString(WorkspaceProposal));
+const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 type Lead = ActiveLead & { readonly specialist?: boolean };
 
 // A model may suggest a method, never launch it. Revalidate the live caller,
@@ -50,7 +52,7 @@ export function makeWorkspaceOffers(
         : null;
       const methods = yield* sql<{ id: string; name: string; version: number }>`SELECT id,version,
     json_extract(method_json,'$.name') AS name FROM aleph_workspaces WHERE project_id=${lead.projectId}
-    ${visible ? sql`AND id IN (SELECT value FROM json_each(${JSON.stringify(visible)}))` : sql``}
+    ${visible ? sql`AND id IN (SELECT value FROM json_each(${json(visible)}))` : sql``}
     ORDER BY updated_at DESC,id LIMIT 31 OFFSET ${offset}`;
       const cases =
         offset === 0 && !lead.specialist
@@ -102,11 +104,9 @@ export function makeWorkspaceOffers(
           const previous = yield* decode(prior.value);
           if (
             "mandate" in input
-              ? !("mandate" in previous) ||
-                JSON.stringify(previous.mandate) !== JSON.stringify(input.mandate)
+              ? !("mandate" in previous) || json(previous.mandate) !== json(input.mandate)
               : "design" in input
-                ? !("design" in previous) ||
-                  JSON.stringify(previous.design) !== JSON.stringify(input.design)
+                ? !("design" in previous) || json(previous.design) !== json(input.design)
                 : !("methodId" in previous) || previous.methodId !== input.methodId
           )
             return yield* changed();
@@ -157,7 +157,7 @@ export function makeWorkspaceOffers(
         // Don't replace a pending decision silently on another turn.
         const rows =
           yield* sql`INSERT INTO aleph_workspace_offers(run_id,id,agent_id,thread_id,project_id,lead_revision,offer_json)
-    VALUES(${runId},${id},${lead.agentId},${lead.threadId},${lead.projectId},${lead.revision},${JSON.stringify(offer)})
+    VALUES(${runId},${id},${lead.agentId},${lead.threadId},${lead.projectId},${lead.revision},${yield* encodeOffer(offer)})
     ON CONFLICT DO NOTHING RETURNING id`;
         if (!rows.length)
           return yield* new TaskError({
@@ -177,7 +177,7 @@ export function makeWorkspaceOffers(
       value: string;
       threadId: string;
     }>`SELECT o.offer_json AS value,o.thread_id AS "threadId"
-    FROM aleph_workspace_offers o JOIN bots b ON b.agent_id=o.agent_id AND b.thread_id=o.thread_id AND b.project_id=o.project_id
+    FROM aleph_workspace_offers o JOIN aleph_shared_chats b ON b.agent_id=o.agent_id AND b.thread_id=o.thread_id AND b.project_id=o.project_id
     JOIN aleph_lead l ON l.revision=o.lead_revision AND (l.agent_id=o.agent_id
       OR EXISTS(SELECT 1 FROM aleph_access_offers p WHERE p.offer_id=o.id))
     JOIN task_agents a ON a.id=o.agent_id AND a.enabled=1 AND a.archived_at IS NULL

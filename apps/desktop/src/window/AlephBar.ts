@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Electron guide callbacks compare synchronous expiry times in the native window.
-import { BrowserWindow, globalShortcut, screen } from "electron";
+import { BrowserWindow, globalShortcut, nativeTheme, screen } from "electron";
+import { graphite, opal } from "@t3tools/shared/alephPalette";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Sibling preload path for the native Electron window.
 import * as NodePath from "node:path";
 import type { AlephBarCommand, AlephBarSetup } from "@t3tools/contracts/ipc";
@@ -108,7 +109,7 @@ export function bindAlephBar(
       alwaysOnTop: true,
       fullscreenable: false,
       title: "Aleph",
-      backgroundColor: "#f8f8f8",
+      backgroundColor: nativeTheme.shouldUseDarkColors ? graphite.canvas : opal.canvas,
       webPreferences: {
         sandbox: true,
         contextIsolation: true,

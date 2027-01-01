@@ -29,7 +29,7 @@ const ownerTurn = Effect.fn("LeadInvocation.requireTurn")(function* (
     messageId: MessageId;
     request: string;
   }>`SELECT r.run_id AS id, m.message_id AS messageId, json_extract(m.payload_json,'$.text') AS request
-    FROM bots b JOIN aleph_lead l ON l.singleton=1
+    FROM aleph_shared_chats b JOIN aleph_lead l ON l.singleton=1
     JOIN task_agents a ON a.id=b.agent_id AND a.enabled=1 AND a.archived_at IS NULL
     JOIN orchestration_v2_projection_runs r ON r.thread_id=b.thread_id AND r.status='running'
     JOIN orchestration_v2_projection_provider_threads p ON p.thread_id=r.thread_id

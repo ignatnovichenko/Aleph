@@ -179,6 +179,8 @@ export function restartContinuationRun(
     session === undefined ||
     session.providerInstanceId !== run.providerInstanceId ||
     session.driver !== providerThread.driver ||
+    // Losing an observer is not evidence that the remote provider abandoned its work.
+    session.capabilities.sessions.turnsSurviveDisconnect === true ||
     (!preparedContinuation && (session.status === "stopped" || session.status === "error"))
   )
     return;

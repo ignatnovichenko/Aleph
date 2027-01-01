@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { BOTS_RPC_METHODS } from "@t3tools/tasks-contracts/v1";
-import { addressableBots } from "@t3tools/tasks-client/bots/bots";
+import { addressableBots, ownsConversation } from "@t3tools/tasks-client/bots/bots";
 import { msg } from "gt-react";
 import { BotIcon } from "lucide-react";
 import { newMessageId } from "../../../../apps/web/src/lib/utils.ts";
@@ -52,9 +52,26 @@ export function subscribeBotRecipients(environmentId: EnvironmentId, onChange: (
   };
 }
 
-/** The name of the bot whose own chat this is, by the bot list as last shown. */
-export function readBotChatName({ environmentId, threadId }: ExperimentalWebThreadAccessoryProps) {
-  return readShownBots(environmentId)?.find((bot) => bot.threadId === threadId)?.agent.name ?? null;
+export function conversationTarget(
+  environmentId: EnvironmentId,
+  thread?: ExperimentalWebThreadAccessoryProps | null,
+) {
+  if (!readExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.openConversation))
+    return null;
+  const bot =
+    (thread?.environmentId === environmentId ? readChatBot(thread) : null) ??
+    readShownBots(environmentId)?.find((b) => b.lead?.selected);
+  if (!bot?.conversations || !bot.agent.enabled || bot.agent.archivedAt) return null;
+  // A new conversation started inside a separate one stays separate. The agent's
+  // explicit Shared action is always available if the user wants to switch back.
+  const mode =
+    bot.conversations.find((chat) => chat.threadId === thread?.threadId)?.mode ?? "shared";
+  return { bot, environmentId, mode };
+}
+
+/** The bot whose own chat this is, from the same list as the sidebar. */
+export function readChatBot({ environmentId, threadId }: ExperimentalWebThreadAccessoryProps) {
+  return readShownBots(environmentId)?.find((bot) => ownsConversation(bot, threadId)) ?? null;
 }
 
 /**

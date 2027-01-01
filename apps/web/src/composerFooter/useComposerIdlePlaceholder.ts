@@ -1,7 +1,8 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { useBotChatName } from "@t3tools/tasks-web/feature";
+import { useChatBot } from "@t3tools/tasks-web/feature";
 import { useGT, useMessages } from "gt-react";
 
+import { isAlephPrincipal } from "../alephPrincipal";
 import { threadHasStarted } from "../lib/chatThreadActions";
 import type { Thread } from "../types";
 import { composerIdlePlaceholder } from "./composerFooterSurface";
@@ -11,12 +12,20 @@ export function useComposerIdlePlaceholder(
   thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
   activeThread: Thread | undefined,
   isExistingThread: boolean,
-): string {
+) {
   const gt = useGT();
   const m = useMessages();
   const empty = isExistingThread && activeThread !== undefined && !threadHasStarted(activeThread);
-  const botName = useBotChatName(empty ? thread : null);
-  return botName !== null
-    ? gt`Send ${{ name: botName }} a message to start.`
-    : m(composerIdlePlaceholder(isExistingThread && !empty));
+  const bot = useChatBot(
+    empty || (import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" && isExistingThread) ? thread : null,
+  );
+  const principal = isAlephPrincipal(bot);
+  return {
+    messageTarget: principal ? gt`Aleph` : activeThread?.title,
+    placeholder: principal
+      ? gt`Message Aleph…`
+      : empty && bot
+        ? gt`Send ${{ name: bot.agent.name }} a message to start.`
+        : m(composerIdlePlaceholder(isExistingThread && !empty)),
+  };
 }

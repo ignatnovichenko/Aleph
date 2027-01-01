@@ -965,6 +965,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
   },
   {
+    id: "aleph-theme",
+    title: msg("Theme"),
+    to: "/settings/general",
+    searchTerms: [msg("Light"), msg("Dark"), msg("Appearance"), "Opal Graphite"],
+  },
+  {
     id: "thread-notifications",
     title: msg("Thread notifications"),
     to: "/settings/general",
@@ -2154,6 +2160,8 @@ export function settingsForThisPlatform(
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
   return items.filter(
     (item) =>
+      item.id !==
+        (import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" ? "composer-compact" : "aleph-theme") &&
       (isElectron || item.desktopOnly !== true) &&
       (!isElectron || item.browserOnly !== true) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&

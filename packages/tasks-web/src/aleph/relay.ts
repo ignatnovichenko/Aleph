@@ -82,8 +82,6 @@ export function deliver(first: Parcel, second?: Parcel) {
 const type = "application/x-aleph-local";
 let active: { source: Parcel; nonce: string } | null = null;
 const recipients = new WeakMap<Element, Parcel>();
-const highlight =
-  "outline:1.5px dashed color-mix(in srgb,var(--foreground) 34%,transparent);outline-offset:-2px";
 function cue() {
   for (const el of document.querySelectorAll<HTMLElement>("[data-aleph-target]")) {
     const dest = recipients.get(el);
@@ -104,15 +102,6 @@ function end() {
 export function beginTransfer(e: DragEvent, source: Parcel, alsoComposer = false) {
   if (pending) return;
   end();
-  if (!document.getElementById("aleph-relay-style")) {
-    const style = document.createElement("style");
-    style.id = "aleph-relay-style";
-    style.textContent =
-      "[data-aleph-ready]{" +
-      highlight +
-      "} [data-aleph-over]{background:color-mix(in srgb,var(--primary) 11%,var(--background))!important;outline:2px solid color-mix(in srgb,var(--primary) 72%,transparent)!important;outline-offset:-2px;box-shadow:0 6px 18px #0001}";
-    document.head.append(style);
-  }
   const nonce = randomUUID();
   active = { source, nonce };
   // Only a one-gesture nonce ever enters the system dragboard. Never serialize

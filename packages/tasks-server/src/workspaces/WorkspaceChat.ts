@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+import { encodeKeys } from "../persistence/AlephFields.ts";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { getProviderAttachmentLimitError } from "@t3tools/contracts/chatAttachment";
 import {
@@ -17,7 +19,7 @@ import {
   type WorkspaceChat,
   type WorkspaceChatRequest,
   type WorkspaceMember,
-  type WorkspaceFile,
+  WorkspaceFile,
   type WorkspaceConsultation,
 } from "@t3tools/tasks-contracts/v1";
 import * as Effect from "effect/Effect";
@@ -37,6 +39,36 @@ import type { makeWorkspaceOffers } from "./WorkspaceOffers.ts";
 import { discussionHistory, questionAnswers, verifyQuote } from "./WorkspaceAnswers.ts";
 import { isWorkspaceQuestion } from "./WorkspaceGuard.ts";
 
+const encodeVersions = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.Int }))),
+);
+const encodeQuote = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      taskId: Schema.String,
+      runId: Schema.String,
+      version: Schema.String,
+      text: Schema.String,
+    }),
+  ),
+);
+const encodeFiles = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(WorkspaceFile)));
+const encodeAnswers = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Array(Schema.Struct({ name: Schema.String, text: Schema.NullOr(Schema.String) })),
+  ),
+);
+const encodeEvidence = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({
+        taskId: Schema.String,
+        version: Schema.NullOr(Schema.String),
+        runId: Schema.NullOr(Schema.String),
+      }),
+    ),
+  ),
+);
 interface Job {
   task: Task;
   agent: TaskAgent;
@@ -68,7 +100,7 @@ export function makeWorkspaceChat(
   library: ReturnType<typeof makeWorkspaceLibrary>,
   access: ReturnType<typeof makeWorkspaceAccess>,
   files: Effect.Success<typeof makeWorkspaceFiles>,
-  read: (key: WorkspaceLookup) => Effect.Effect<WorkspaceCase, unknown>,
+  read: (key: WorkspaceLookup) => Effect.Effect<WorkspaceCase, TaskError>,
   offers: Pick<ReturnType<typeof makeWorkspaceOffers>, "get">,
 ) {
   const scope = Effect.fn("WorkspaceChat.scope")(function* (room: WorkspaceRoom) {
@@ -125,7 +157,7 @@ export function makeWorkspaceChat(
     const snapshotVersions = Array.from(versions, ([id, version]) => ({ id, version }));
     const historic =
       record &&
-      (yield* sql`SELECT 1 FROM json_each(${JSON.stringify(snapshotVersions)}) x
+      (yield* sql`SELECT 1 FROM json_each(${yield* encodeVersions(snapshotVersions)}) x
       LEFT JOIN aleph_workspaces m ON m.project_id=${projectId} AND m.id=json_extract(x.value,'$.id')
       WHERE m.version IS NOT json_extract(x.value,'$.version') LIMIT 1`).length > 0;
     for (const grant of historic ? [] : yield* access.list(projectId))
@@ -247,7 +279,7 @@ export function makeWorkspaceChat(
     }>`SELECT a.agent_name AS name FROM aleph_workspace_offers o
       JOIN aleph_questions q ON q.id=o.question_id AND q.project_id=o.project_id
       JOIN aleph_lead l ON l.revision=o.lead_revision AND l.agent_id=o.agent_id
-      JOIN bots b ON b.agent_id=o.agent_id AND b.project_id=o.project_id AND b.thread_id=o.thread_id
+      JOIN aleph_shared_chats b ON b.agent_id=o.agent_id AND b.project_id=o.project_id AND b.thread_id=o.thread_id
       JOIN aleph_respondents a ON a.question_id=q.id AND a.final=0
       WHERE q.method_id=${room.methodId} AND o.project_id=${room.projectId} AND q.id=${room.methodId.slice(1)}
         AND q.case_id IS NULL`;
@@ -305,11 +337,26 @@ export function makeWorkspaceChat(
     const names = shared.map((f) => f.name);
     const rows = yield* sql<{ seq: number }>`INSERT INTO aleph_questions
       (id,project_id,method_id,case_id,versions_json,created_at,text,quote_json,file_names_json,phase)
-      VALUES (${request.id},${projectId},${methodId},${caseId},${JSON.stringify(current.snapshot.versions)},
-        ${yield* workspaceNow},${request.text},${request.quote ? JSON.stringify(request.quote) : null},
-        ${JSON.stringify(names)},${request.summarize ? "consulting" : "posted"})
+      VALUES (${request.id},${projectId},${methodId},${caseId},${yield* encodeVersions(current.snapshot.versions)},
+        ${yield* workspaceNow},${request.text},${request.quote ? yield* encodeQuote(request.quote) : null},
+        ${yield* encodeKeys(names)},${request.summarize ? "consulting" : "posted"})
       ON CONFLICT DO NOTHING RETURNING seq`;
     if (!rows.length) return yield* changed();
+    if (caseId && current.record) {
+      if (request.quote) {
+        yield* sql`INSERT INTO aleph_question_inputs(question_id,position,attachment_id)
+          SELECT ${request.id},i.position,i.attachment_id FROM aleph_question_inputs i
+          JOIN aleph_respondents w ON w.question_id=i.question_id WHERE w.task_id=${request.quote.taskId}`;
+      }
+      for (const index of request.caseFiles)
+        yield* sql`INSERT OR IGNORE INTO aleph_question_inputs(question_id,position,attachment_id)
+          VALUES(${request.id},${index},${current.record.files[index]!.id})`;
+      if (
+        (request.caseFiles.length || request.quote) &&
+        (yield* sql`SELECT id FROM aleph_stale_questions WHERE id=${request.id}`).length
+      )
+        return yield* changed();
+    }
     const jobs: Job[] = [];
     for (const choice of requested) {
       const grant = current.members.find((m) => m.agentId === choice.agentId);
@@ -350,7 +397,7 @@ export function makeWorkspaceChat(
           final,sent,description,brief,files_json)
         VALUES(${taskId},${request.id},${bot.id},${bot.name},${bot.updatedAt},${choice.grantId},
           ${choice.leadRevision},${coordinated ? 1 : 0},${coordinated ? 0 : 1},${taskLabel},
-          ${brief},${JSON.stringify(coordinated ? [] : shared)})`;
+          ${brief},${yield* encodeFiles(coordinated ? [] : shared)})`;
       if (!coordinated)
         jobs.push(yield* enqueue(projectId, taskId, bot, current.name, rows[0]!.seq));
     }
@@ -449,6 +496,7 @@ export function makeWorkspaceChat(
         return outstanding.flatMap((s) => (s.runId ? [s.runId] : []));
       }),
     );
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Up stopRun returns unknown. The question is closed even when transport cannot stop the remote process.
     yield* Effect.forEach(held, (id) => agents.stopRun({ id }).pipe(Effect.ignore), {
       discard: true,
       concurrency: 4,
@@ -469,7 +517,7 @@ export function makeWorkspaceChat(
       sequence: number;
     }>`SELECT q.seq as sequence,q.project_id AS "projectId",w.task_id AS "taskId",w.agent_id AS "agentId",
        w.agent_updated_at AS at,q.text,json_extract(q.quote_json,'$.text') AS quote,
-       EXISTS(SELECT 1 FROM aleph_respondents p LEFT JOIN aleph_live_respondents a ON p.task_id=a.task_id
+       EXISTS(SELECT 1 FROM aleph_respondents p LEFT JOIN aleph_current_respondents a ON p.task_id=a.task_id
          WHERE p.question_id=q.id AND a.task_id IS NULL) AS invalid,
        EXISTS(SELECT 1 FROM aleph_respondents p JOIN tasks t ON t.id=p.task_id
          WHERE p.question_id=q.id AND p.final=0 AND t.archived_at IS NULL
@@ -499,7 +547,7 @@ export function makeWorkspaceChat(
     }
     const evidence = replies.map(({ taskId, version, runId }) => ({ taskId, version, runId }));
     const answers = replies.map(({ name, text }) => ({ name, text }));
-    const body = JSON.stringify(answers);
+    const body = yield* encodeAnswers(answers);
     const large = body.length > 16000;
     const brief = prompt(
       {
@@ -513,7 +561,7 @@ export function makeWorkspaceChat(
       WHERE id=${id} AND phase='consulting' RETURNING id`;
     if (!claimed.length) return null;
     yield* sql`UPDATE aleph_respondents SET sent=1,brief=${brief},
-      received_json=${JSON.stringify(evidence)},answer_file=${large ? body : null}
+      received_json=${yield* encodeEvidence(evidence)},answer_file=${large ? body : null}
       WHERE task_id=${item.taskId} AND sent=0`;
     const [source] = yield* sql<{
       name: string;
@@ -541,7 +589,7 @@ export function makeWorkspaceChat(
         ? yield* sql<{ id: string }>`SELECT id FROM aleph_questions WHERE phase='consulting'`
         : yield* sql<{ id: string }>`SELECT DISTINCT q.id FROM aleph_respondents w
         JOIN aleph_questions q ON q.id=w.question_id AND q.phase='consulting'
-        WHERE w.task_id IN (SELECT value FROM json_each(${JSON.stringify(requests)}))`;
+        WHERE w.task_id IN (SELECT value FROM json_each(${yield* encodeKeys(requests)}))`;
     for (const { id } of candidates)
       yield* repository.withChangeTransaction(gather(id)).pipe(
         Effect.flatMap((job) =>

@@ -2,6 +2,11 @@ import { useState } from "react";
 
 import { type ResizableWidthHandlers, useResizableWidth } from "./useResizableWidth";
 import { observeResize } from "../lib/observeResize";
+import {
+  ALEPH_MAX_PANEL_GAP,
+  MIN_CHAT_COLUMN_WIDTH,
+  MIN_PREVIEW_PANEL_WIDTH,
+} from "../rightPanelLayout";
 
 export interface PreviewPanelInlineSize {
   readonly width: number;
@@ -11,11 +16,22 @@ export interface PreviewPanelInlineSize {
 }
 
 const PREVIEW_PANEL_WIDTH_STORAGE_KEY = "t3code:preview-panel-width";
-const PREVIEW_PANEL_MIN_WIDTH = 360;
+
 const PREVIEW_PANEL_MAX_WIDTH_FRACTION = 0.7;
-/** Below this, the sibling chat column's composer overflows. */
-const SIBLING_COLUMN_MIN_WIDTH = 360;
+
 const PREVIEW_PANEL_DEFAULT_WIDTH = 540;
+const aleph = import.meta.env.VITE_ALEPH_DISTRIBUTION === "1";
+
+// Keep a working conversation beside the gallery. The default follows the
+// window until the user drags this surface's handle and saves their own width.
+function panelBounds(viewport: number, container?: number) {
+  return {
+    maximum: getPreviewPanelMaxWidth(viewport, container),
+    preferred: aleph
+      ? Math.min(464, Math.max(MIN_PREVIEW_PANEL_WIDTH, Math.round(viewport * 0.285)))
+      : PREVIEW_PANEL_DEFAULT_WIDTH,
+  };
+}
 
 export function usePreviewPanelInlineSize(
   options: {
@@ -27,25 +43,28 @@ export function usePreviewPanelInlineSize(
 ): PreviewPanelInlineSize {
   const enabled = options.enabled ?? true;
   const container = options.container;
-  const [maxWidth, setMaxWidth] = useState(() =>
-    getPreviewPanelMaxWidth(typeof window === "undefined" ? 1280 : window.innerWidth),
+  const [bounds, setBounds] = useState(() =>
+    panelBounds(typeof window === "undefined" ? 1280 : window.innerWidth),
   );
   const { width, handlers } = useResizableWidth({
     storageKey: options.widthStorageKey ?? PREVIEW_PANEL_WIDTH_STORAGE_KEY,
-    defaultWidth: options.defaultWidth ?? PREVIEW_PANEL_DEFAULT_WIDTH,
-    minWidth: PREVIEW_PANEL_MIN_WIDTH,
-    maxWidth,
+    defaultWidth: options.defaultWidth ?? bounds.preferred,
+    minWidth: MIN_PREVIEW_PANEL_WIDTH,
+    maxWidth: bounds.maximum,
     edge: "left",
   });
   const observeRow = (host: HTMLElement) => {
     const row = container ?? (enabled ? host.parentElement : null) ?? null;
     // The panel's own window: a thread pop-out has its own width.
     const view = host.ownerDocument.defaultView ?? window;
-    // Only the derived cap is stored: the row resizes every frame of a sidebar
-    // drag, but an unchanged cap skips re-rendering the owner.
+    // A sidebar drag resizes the row every frame. Skip the render when neither
+    // the width cap nor the unresized default changed.
     let rowWidth: number | undefined;
     const updateMaxWidth = () => {
-      setMaxWidth(getPreviewPanelMaxWidth(view.innerWidth, rowWidth));
+      const next = panelBounds(view.innerWidth, rowWidth);
+      setBounds((current) =>
+        current.maximum === next.maximum && current.preferred === next.preferred ? current : next,
+      );
     };
     let frame = 0;
     const onResize = () => {
@@ -81,7 +100,9 @@ export function usePreviewPanelInlineSize(
 function getPreviewPanelMaxWidth(viewportWidth: number, containerWidth?: number): number {
   const fractionCap = Math.floor(viewportWidth * PREVIEW_PANEL_MAX_WIDTH_FRACTION);
   const containerCap =
-    containerWidth === undefined ? Infinity : Math.floor(containerWidth) - SIBLING_COLUMN_MIN_WIDTH;
+    containerWidth === undefined
+      ? Infinity
+      : Math.floor(containerWidth) - MIN_CHAT_COLUMN_WIDTH - (aleph ? ALEPH_MAX_PANEL_GAP : 0);
   // Keep max >= min; an inverted clamp would overwrite the saved width on drag end.
-  return Math.max(PREVIEW_PANEL_MIN_WIDTH, Math.min(fractionCap, containerCap));
+  return Math.max(MIN_PREVIEW_PANEL_WIDTH, Math.min(fractionCap, containerCap));
 }

@@ -271,7 +271,7 @@ export function ConnectionDetails(props: Details) {
           ) : (
             <p>{gt`To attach a skill to a stage, choose a bot using Codex or Claude Code. Written guidance alone does not invoke a skill.`}</p>
           )}
-          <DesktopReadiness {...props} />
+          {entry.driverKind === "codex-cloud" ? null : <DesktopReadiness {...props} />}
         </div>
       ) : null}
     </details>

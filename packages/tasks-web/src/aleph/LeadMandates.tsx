@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { useAlephDisplayName } from "../../../../apps/web/src/alephPrincipal.ts";
 import { useGT } from "gt-react";
 import { Repeat2Icon, PauseIcon, PlayIcon } from "lucide-react";
 import {
@@ -50,6 +51,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 
 export function LeadMandates({ environmentId, bot, proposal, close }: Props) {
   const gt = useGT();
+  const name = useAlephDisplayName(bot);
   const [shown, show] = useState(false);
   const [draft, setDraft] = useState<MandateReview | null>(null);
   const [error, warn] = useState("");
@@ -66,7 +68,7 @@ export function LeadMandates({ environmentId, bot, proposal, close }: Props) {
   );
   const value = draft ?? proposal;
   const item = value?.mandate;
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const set = (change: Partial<LeadMandate>) => {
     if (!value || busy) return;
     setDraft({ ...value, mandate: { ...value.mandate, ...change } });
@@ -114,7 +116,10 @@ export function LeadMandates({ environmentId, bot, proposal, close }: Props) {
         !fresh?.lead?.selected ||
         fresh.lead.revision !== lead.revision ||
         fresh.agent.updatedAt !== bot.agent.updatedAt ||
-        fresh.threadId !== bot.threadId
+        !(
+          fresh.threadId === bot.threadId ||
+          fresh.conversations?.some((c) => c.threadId === bot.threadId && c.mode === "shared")
+        )
       )
         throw Error();
       const id = TaskAutomationId.make("aleph-mandate-" + value.id);
@@ -185,7 +190,7 @@ export function LeadMandates({ environmentId, bot, proposal, close }: Props) {
   };
   return (
     <>
-      <Button size="xs-pill" variant="ghost" onClick={() => show(true)}>
+      <Button size="sm-pill" variant="ghost" onClick={() => show(true)}>
         <Repeat2Icon />
         {gt`Ongoing assignments`}
       </Button>
@@ -201,7 +206,7 @@ export function LeadMandates({ environmentId, bot, proposal, close }: Props) {
               {item ? gt`Review the ongoing assignment` : gt`Ongoing assignments`}
             </DialogTitle>
             <DialogDescription>
-              {bot.agent.name} · {zone}
+              {name} · {zone}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel className="space-y-4 text-sm">

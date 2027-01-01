@@ -1,3 +1,4 @@
+import { topBotStatus } from "@t3tools/tasks-client/bots/botStatus";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { describeError } from "@t3tools/client-runtime/errors";
@@ -29,7 +30,7 @@ import {
   useTasksWebAccess,
 } from "../environmentApi.ts";
 import { createBotLists, EMPTY_BOT_LIST } from "@t3tools/tasks-client/bots/botList";
-import { isBotAgent } from "@t3tools/tasks-client/bots/bots";
+import { isBotAgent, conversationIds } from "@t3tools/tasks-client/bots/bots";
 import { useOmittedThreadShell } from "../ui/useOmittedThreadShell.ts";
 import { BOTS_ORDER_STORAGE_KEY, BotsOrder, carriedOverBotOrder } from "./botOrder.ts";
 import {
@@ -48,7 +49,7 @@ import {
 } from "./botStatus.ts";
 
 function rememberBotChats(environmentId: EnvironmentId, bots: ReadonlyArray<Bot>) {
-  const threadIds = bots.map((bot) => bot.threadId);
+  const threadIds = bots.flatMap(conversationIds);
   const remembered = readRememberedBotChats()[environmentId];
   if (remembered?.join("\n") === threadIds.join("\n")) return;
   writeLocalStorageValue(
@@ -375,7 +376,39 @@ function useBotTaskRunRequest(environmentId: EnvironmentId, bot: Bot | undefined
   return botTaskRunRequestStatus(useSyncExternalStore(subscribe, read, noRequest));
 }
 
+/** A collapsed agent still surfaces a pending approval from any conversation. */
+function useSiblingStatus(environmentId: EnvironmentId, bot: Bot | undefined) {
+  const key = (bot?.conversations ?? [])
+    .filter((c) => c.threadId !== bot?.threadId)
+    .map((c) => c.threadId)
+    .join("\n");
+  const atoms = useMemo(
+    () =>
+      (key ? key.split("\n") : []).map((id) =>
+        environmentThreadShells.threadShellAtom(scopeThreadRef(environmentId, ThreadId.make(id))),
+      ),
+    [environmentId, key],
+  );
+  const subscribe = useCallback(
+    (cb: () => void) => {
+      const stops = atoms.map((atom) => appAtomRegistry.subscribe(atom, cb));
+      return () => {
+        for (const stop of stops) stop();
+      };
+    },
+    [atoms],
+  );
+  const read = useCallback(
+    () =>
+      topBotStatus(...atoms.map((atom) => botChatStatus(appAtomRegistry.get(atom))))?.kind ?? null,
+    [atoms],
+  );
+  const kind = useSyncExternalStore(subscribe, read, noRequest);
+  return kind ? { kind, detail: null } : null;
+}
+
 export function useBotStatus(environmentId: EnvironmentId, bot: Bot | undefined) {
+  const siblings = useSiblingStatus(environmentId, bot);
   const chatRef = bot ? scopeThreadRef(environmentId, bot.threadId) : null;
   const thread = useThreadShell(chatRef);
   const localLastVisitedAt = useUiStateStore((state) =>
@@ -392,6 +425,7 @@ export function useBotStatus(environmentId: EnvironmentId, bot: Bot | undefined)
     : undefined;
   return botStatus(
     botChatStatus(thread ? { ...thread, lastVisitedAt } : null),
+    siblings,
     botTaskStatus(bot?.latestTaskRun?.status, background, {
       completedAt: bot?.latestTaskRun?.completedAt,
       lastVisitedAt,

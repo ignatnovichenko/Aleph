@@ -1,3 +1,7 @@
+import { AlephConversationsMigration } from "./073_AlephConversations.ts";
+import { AlephRosterReceiptsMigration } from "./072_AlephRosterReceipts.ts";
+import { AlephTeamInputsMigration } from "./071_AlephTeamInputs.ts";
+import { AlephWorkspaceInputsMigration } from "./070_AlephWorkspaceInputs.ts";
 import { AlephCaseBatchesMigration } from "./069_AlephCaseBatches.ts";
 import { AlephConsultationsMigration } from "./064_AlephConsultations.ts";
 import { UpdateDefaultFirstMessageEventsPromptsMigration } from "./032_UpdateDefaultFirstMessageEventsPrompts.ts";
@@ -200,5 +204,9 @@ export const TASK_MIGRATION_CONTRIBUTION = {
     { version: 67, name: "AlephVariants", run: AlephVariantsMigration },
     { version: 68, name: "AlephDecisionHistory", run: AlephDecisionHistoryMigration },
     { version: 69, name: "AlephCaseBatches", run: AlephCaseBatchesMigration },
+    { version: 70, name: "AlephWorkspaceInputs", run: AlephWorkspaceInputsMigration },
+    { version: 71, name: "AlephTeamInputs", run: AlephTeamInputsMigration },
+    { version: 72, name: "AlephRosterReceipts", run: AlephRosterReceiptsMigration },
+    { version: 73, name: "AlephConversations", run: AlephConversationsMigration },
   ],
 } as const;

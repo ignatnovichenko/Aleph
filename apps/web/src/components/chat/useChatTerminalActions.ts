@@ -214,6 +214,8 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       env?: Record<string, string>;
       worktreePath?: string | null;
       preferNewTerminal?: boolean;
+      /** Keep interactive programs visible in products without the bottom drawer. */
+      inRightPanel?: boolean;
       rememberAsLastInvoked?: boolean;
       shellHistory?: "preserve" | "suppress";
     },
@@ -229,6 +231,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     const reusableTerminalId =
       script.stopOnSettle ||
       options?.preferNewTerminal ||
+      options?.inRightPanel ||
       !canReuseTerminal ||
       !readEnvironmentScope(environmentId, AuthTerminalReadScope)
         ? null
@@ -259,9 +262,11 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       // The drawer opens with the target already placed: opening it empty would claim
       // DEFAULT_THREAD_TERMINAL_ID, which a right-panel terminal may already own.
       place: (terminalId) =>
-        reusableTerminalId === null
-          ? storeNewTerminal(activeThreadRef, terminalId)
-          : storeEnsureTerminal(activeThreadRef, terminalId, { open: true }),
+        options?.inRightPanel
+          ? useRightPanelStore.getState().openTerminal(activeThreadRef, terminalId)
+          : reusableTerminalId === null
+            ? storeNewTerminal(activeThreadRef, terminalId)
+            : storeEnsureTerminal(activeThreadRef, terminalId, { open: true }),
       ...(reusableTerminalId === null
         ? { size: { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS } }
         : { terminalId: reusableTerminalId }),

@@ -23,8 +23,8 @@ export function TeamProposalNotice({
   return (
     <>
       <Button
-        size="xs-pill"
-        variant={proposal ? "default" : "outline"}
+        size="sm-pill"
+        variant={proposal ? "default" : "ghost"}
         onClick={() => setDialog({ id: proposal })}
       >
         <UsersRoundIcon />

@@ -60,7 +60,16 @@ export function getProviderSummary(provider: ServerProvider | undefined, resolve
       ),
     };
   }
-  const message = provider.message === undefined ? undefined : providerStatusText(provider.message);
+  const message =
+    provider.driver === "codex-cloud" && provider.statusReason === "auth"
+      ? resolve(msg("Run codex login and sign in with ChatGPT on this computer."))
+      : provider.driver === "codex-cloud" && provider.statusReason === "version_unsupported"
+        ? resolve(msg("Update Codex CLI to use --cloud, then refresh the connection."))
+        : provider.driver === "codex-cloud" && provider.statusReason === "config_invalid"
+          ? resolve(msg("Check the Cloud environment ID or leave it empty."))
+          : provider.message === undefined
+            ? undefined
+            : providerStatusText(provider.message);
   if (!provider.enabled || provider.status === "disabled") {
     return {
       headline: resolve(msg({ context: "provider status" })`Disabled`),

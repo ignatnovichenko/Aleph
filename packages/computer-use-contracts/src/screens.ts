@@ -4,7 +4,10 @@ import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 const id = TrimmedNonEmptyString.check(Schema.isMaxLength(100));
 const thread = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
 const name = TrimmedNonEmptyString.check(Schema.isMaxLength(80));
-const guard = { expectedThread: Schema.optional(thread) };
+// The same display can be taken and returned to the *same* thread.
+// Ownership of the current control interval matters in addition to the ID.
+const control = Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)));
+const guard = { expectedThread: Schema.optional(thread), expectedControl: control };
 const coordinate = (max: number) =>
   Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: max }));
 export const PrivateRegion = Schema.Struct({
@@ -60,12 +63,14 @@ export const ScreenAction = Schema.Union([
     kind: Schema.Literal("learn"),
     id,
     expectedThread: thread,
+    expectedControl: control,
     mode: Schema.Literals(["start", "stop", "clear"]),
   }),
   Schema.Struct({
     kind: Schema.Literal("recipe"),
     id,
     expectedThread: thread,
+    expectedControl: control,
     steps: Schema.Array(RecipeStep).check(Schema.isMinLength(1), Schema.isMaxLength(8)),
     token: Schema.optional(id),
   }),
@@ -75,6 +80,7 @@ export const ScreenAction = Schema.Union([
     kind: Schema.Literal("privacy"),
     id,
     expectedThread: thread,
+    expectedControl: control,
     expectedRevision: Schema.Int,
     regions: Schema.Array(PrivateRegion).check(Schema.isMaxLength(12)),
   }),
@@ -126,6 +132,7 @@ export const Screens = Schema.Struct({
       name,
       thread,
       manual: Schema.Boolean,
+      controlVersion: control,
       learning: Schema.optional(Schema.Boolean),
       privacy: Schema.optional(
         Schema.Struct({ revision: Schema.Int, regions: Schema.Array(PrivateRegion) }),

@@ -1,8 +1,8 @@
 # Bots
 
-A bot is a personal assistant: one permanent chat with its own memory. You talk to it like any
-chat, it remembers what matters, and it can do bigger jobs in the background while you keep
-talking.
+A bot is a personal assistant with a role, instructions and memory. It can handle background
+work while you keep talking. In Aleph you can discuss several topics with the same agent in
+separate conversations.
 
 Bots work best with a clear role. Name them after the job, such as "Inbox manager", "Release
 helper" or "Research assistant", and say in the instructions what the job covers.
@@ -22,15 +22,33 @@ helper" or "Research assistant", and say in the instructions what the job covers
 - By asking: tell a bot or any chat to create a bot, such as "make me a release helper bot".
   The agent creates it with the same settings, and can also change bots when you ask.
 
-## One permanent chat
+## Conversations with the same agent in Aleph
 
-Each bot has exactly one conversation. Click the bot's row under **Bots** to open it. The chat is
-listed there instead of under **Threads**, and search still finds it. Restarting the app or
-changing the bot's model keeps the same conversation and its history. There is no "new chat" for a
-bot: keep talking in the same one.
+Choose **Aleph** or another agent in the sidebar to return to its main conversation. This is
+also where the agent receives mentions. Start a new conversation next to its name to keep a
+topic on its own. Each conversation has its own transcript and model session. Rename or
+archive a conversation from its menu. This leaves the agent and its other conversations in place.
 
-The agent's working memory of the conversation stays bounded, but the full history is kept. The
-bot can search its older messages when it needs them.
+Choose **Continue in a new branch** on a finished reply to pick up that exchange in a new
+conversation. The branch starts with that reply and a little of the preceding discussion.
+The conversation menu lets you return to its source, switch topics or start another one.
+
+With shared memory, a new turn can draw on saved facts and a selection of recent or relevant
+exchanges in other conversations with this agent in this project. Changes flow both ways,
+including decisions you made after creating a branch. For something the agent should always
+keep, save a fact in **Memory**. Archived conversations drop out of future selections.
+Archiving cannot take back text already sent to a model.
+
+For a topic outside shared memory, choose **Separate conversation** before you start. It stays
+in the history. Its branches stay separate and receive the exchange you choose to branch from.
+Aleph skips shared facts and automatic cross-conversation excerpts in these conversations.
+Your provider may still keep its own history or memory. This option does not isolate files
+or change the agent's access to tools.
+
+If you set memory to **Managed by the agent**, Aleph stops sending automatic updates across
+conversations. You can still branch explicitly from a reply.
+
+## Ask another agent
 
 To ask a bot from any other chat, including another bot's chat, pick it from the `@` menu
 anywhere in the message, or start the message with `@` and its name, such as
@@ -68,7 +86,8 @@ Hover the bot's row and click its settings button to open its page. There you ch
 - **Instructions**: what the bot does and how.
 - **Model**: the agent and model it uses.
 - **Permissions**: for the bot's chat and its background tasks.
-- **Project**: where the bot works. Its chat moves with it, and its memory stays the same.
+- **Project**: where the bot works. Its main conversation moves with it. Other conversations
+  stay in the original project and leave the agent's list until it returns there.
 
 Changes save automatically and apply from the bot's next turn. Its access to files follows the
 permissions you choose here. You can change the model while the bot works. If the new
@@ -139,5 +158,5 @@ can still write in its chat, and it answers.
 
 ## Remove a bot
 
-Click **Remove bot** at the bottom of the bot's page. This deletes its memory. Its chat goes back
-to **Threads** as an ordinary chat.
+Click **Remove bot** at the bottom of the bot's page. This deletes its saved memory. Its
+conversations remain as ordinary chats in **Threads**.

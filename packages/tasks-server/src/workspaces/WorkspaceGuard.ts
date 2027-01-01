@@ -14,7 +14,7 @@ export function workspaceRunAllowed(
   continuation: boolean,
 ) {
   if (isWorkspaceQuestion(taskId)) {
-    return sql`SELECT 1 FROM aleph_live_respondents a
+    return sql`SELECT 1 FROM aleph_current_respondents a
       JOIN aleph_respondents w ON w.task_id=a.task_id AND w.sent=1
       JOIN tasks t ON t.id=a.task_id AND t.project_id=a.project_id
       WHERE a.task_id=${taskId} AND a.agent_id=${agentId} AND t.archived_at IS NULL
@@ -36,7 +36,9 @@ export function workspaceRunAllowed(
  WHERE w.task_id=${taskId} AND w.agent_id=${agentId} AND t.archived_at IS NULL
  AND t.description=w.description AND t.audience='agent' AND t.kind='task'
  AND json_extract(t.metadata_json,'$.botId')=w.agent_id
+ AND EXISTS(SELECT 1 FROM json_each(b.allowed_projects_json) WHERE value=c.project_id)
  AND a.enabled=1 AND a.archived_at IS NULL AND a.run_on IS NULL AND c.phase='running'
+    AND NOT EXISTS(SELECT 1 FROM aleph_task_input_changes x WHERE x.task_id=w.task_id)
  AND (${continuation ? 1 : 0}=1 OR (
     lower(trim(t.status))='to do' AND NOT EXISTS (SELECT 1 FROM task_agent_runs WHERE task_id=t.id)
  ))`.pipe(Effect.map((rows) => rows.length === 1));

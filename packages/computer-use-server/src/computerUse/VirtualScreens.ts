@@ -510,7 +510,9 @@ export class VirtualScreens {
       if (
         !row ||
         row.transferring ||
-        (action.expectedThread && action.expectedThread !== row.thread)
+        (action.expectedThread && action.expectedThread !== row.thread) ||
+        (action.expectedControl !== undefined &&
+          this.version(row.thread) !== action.expectedControl)
       )
         throw failure();
       if (row.program && action.kind !== "frame" && action.kind !== "preview") throw blocked();
@@ -578,8 +580,14 @@ export class VirtualScreens {
         row.observations = undefined;
         row.trace = undefined;
         this.bump(row.thread);
-      } else if (action.kind === "close") row.helper.stop();
-      else if (action.kind === "resume" || action.kind === "take") {
+      } else if (action.kind === "close") {
+        // Do not admit queued clicks while the helper is exiting.
+        row.manual = true;
+        this.bump(row.thread);
+        this.active.delete(row.thread);
+        row.helper.stop();
+        await row.client.stop().catch(() => undefined);
+      } else if (action.kind === "resume" || action.kind === "take") {
         if (action.kind === "resume" && row.privacy?.regions.length) throw blocked();
         record(row, "person", action.kind);
         row.manual = action.kind === "take";
@@ -702,6 +710,7 @@ export class VirtualScreens {
           name,
           apps,
           manual,
+          controlVersion: this.version(thread),
         }),
       ),
       protectedDetached: [...this.layouts.keys()].filter(

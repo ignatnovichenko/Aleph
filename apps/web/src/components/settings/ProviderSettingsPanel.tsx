@@ -548,12 +548,14 @@ export function EnvironmentProviderSettings({
   readOnly = false,
   deviceTabs,
   targetInstanceId,
+  focusInstanceOnly = false,
   projectIds = NO_PROJECT_IDS,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly deviceTabs?: ReactNode;
   readonly targetInstanceId?: ProviderInstanceId | undefined;
+  readonly focusInstanceOnly?: boolean;
   readonly projectIds?: readonly ProjectId[];
   readonly readOnly?: boolean;
 }) {
@@ -751,6 +753,9 @@ export function EnvironmentProviderSettings({
       previous: ProviderInstanceConfig,
       next: ProviderInstanceConfig,
     ) => {
+      // Keep the editor on the instance the user is changing while the new
+      // CLI settings are checked, even if its status briefly stops being ready.
+      if (selectedRow?.instanceId === instanceId) setSelectedInstanceId(instanceId);
       const { patch, providerInstanceMutation } = planProviderInstanceUpdate({
         settings,
         providers: serverProviders,
@@ -894,6 +899,17 @@ export function EnvironmentProviderSettings({
     );
   };
 
+  if (focusInstanceOnly) {
+    const row = rows.find((candidate) => candidate.instanceId === targetInstanceId);
+    return row ? (
+      <div className="space-y-4">
+        {renderProviderInstance(row, "list")}
+        {renderProviderInstance(row, "editor")}
+      </div>
+    ) : (
+      <p>{gt`This provider instance is no longer available on this device.`}</p>
+    );
+  }
   return (
     <>
       <SettingsSection

@@ -1,10 +1,11 @@
-import { createHash } from "node:crypto";
+import { workspaceProof } from "./WorkspaceProof.ts";
+import * as Schema from "effect/Schema";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   TaskError,
   type TaskAgentId,
   type ProposeConsultation,
-  type WorkspaceConsultation,
+  WorkspaceConsultation,
   type WorkspaceMember,
   type WorkspaceRoom,
 } from "@t3tools/tasks-contracts/v1";
@@ -21,6 +22,7 @@ import {
 import { questionAnswers } from "./WorkspaceAnswers.ts";
 import type { makeWorkspaceChat } from "./WorkspaceChat.ts";
 
+const encodeConsultation = Schema.encodeEffect(Schema.fromJsonString(WorkspaceConsultation));
 type Target = WorkspaceConsultation["recipients"][number];
 const noMatch = () =>
   new TaskError({
@@ -123,11 +125,7 @@ export function makeWorkspaceConsultations(
         // Replaying the same owner message after a provider restart may have
         // a fresh run id. The draft identity remains stable across both.
         const id =
-          "ask-" +
-          createHash("sha256")
-            .update(JSON.stringify([lead.projectId, lead.threadId, turn.messageId]))
-            .digest("hex")
-            .slice(0, 32);
+          "ask-" + workspaceProof([lead.projectId, lead.threadId, turn.messageId]).slice(0, 32);
         const directLead = workspace ? null : yield* describe(lead, lead.agentId, null);
         if (!workspace && !directLead) return yield* changed();
         const draft: WorkspaceConsultation = {
@@ -144,7 +142,7 @@ export function makeWorkspaceConsultations(
         // already consumed) per turn across case starts, process designs and Q&A.
         const saved =
           yield* sql`INSERT INTO aleph_workspace_offers(run_id,id,agent_id,thread_id,project_id,lead_revision,offer_json)
-        VALUES(${turn.id},${draft.id},${lead.agentId},${lead.threadId},${lead.projectId},${lead.revision},${JSON.stringify(draft)})
+        VALUES(${turn.id},${draft.id},${lead.agentId},${lead.threadId},${lead.projectId},${lead.revision},${yield* encodeConsultation(draft)})
         ON CONFLICT DO NOTHING RETURNING id`;
         if (!saved.length)
           return yield* new TaskError({
@@ -176,7 +174,7 @@ export function makeWorkspaceConsultations(
         valid: number;
       }>`SELECT
       o.id,q.id AS "questionId",q.text AS question,q.phase,
-      EXISTS(SELECT 1 FROM aleph_respondents w LEFT JOIN aleph_live_respondents v ON v.task_id=w.task_id
+      EXISTS(SELECT 1 FROM aleph_respondents w LEFT JOIN aleph_current_respondents v ON v.task_id=w.task_id
         WHERE w.question_id=q.id AND v.task_id IS NULL)=0 AS valid
       FROM aleph_workspace_offers o JOIN aleph_questions q ON q.id=o.question_id AND q.project_id=o.project_id
       JOIN aleph_respondents a ON a.question_id=q.id AND a.final=1 AND a.agent_id=o.agent_id AND a.lead_revision=o.lead_revision

@@ -12,6 +12,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
   ChevronLeftIcon,
+  ArrowUpIcon,
   Minimize2Icon,
   PlayIcon,
   CornerUpRightIcon,
@@ -562,6 +563,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         <ListPlusIcon className="size-4" aria-hidden="true" />
       ) : isRunning ? (
         <CornerUpRightIcon className="size-4" aria-hidden="true" />
+      ) : import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" ? (
+        <ArrowUpIcon className="size-[1.125rem]" strokeWidth={2.2} aria-hidden="true" />
       ) : (
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
           <path

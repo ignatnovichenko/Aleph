@@ -1,3 +1,5 @@
+import { UPCOMPUTER_PRODUCT_NAME } from "@t3tools/shared/upcomputerIdentity";
+import { opal, graphite } from "@t3tools/shared/alephPalette";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -83,6 +85,12 @@ class ContextMenuImageCopyError extends Schema.TaggedError<ContextMenuImageCopyE
 }
 // Match --workspace-topbar-height in apps/web/src/index.css; native macOS buttons stay 14 points at any zoom.
 const WORKSPACE_TOPBAR_HEIGHT = 52;
+// Center the Linux controls over the 40px pane header plus the inset at its top.
+function titlebarHeight(platform: NodeJS.Platform) {
+  if (platform === "win32") return WINDOWS_TITLEBAR_HEIGHT;
+  if (platform === "linux" && UPCOMPUTER_PRODUCT_NAME === "Aleph") return 60;
+  return WORKSPACE_TOPBAR_HEIGHT;
+}
 const MACOS_WINDOW_BUTTON_RADIUS = 7;
 
 function parseMailtoAddress(rawUrl: string): Option.Option<string> {
@@ -214,6 +222,8 @@ function getIconOption(
 }
 
 function getInitialWindowBackgroundColor(shouldUseDarkColors: boolean): string {
+  if (UPCOMPUTER_PRODUCT_NAME === "Aleph")
+    return shouldUseDarkColors ? graphite.canvas : opal.canvas;
   return shouldUseDarkColors ? "#131313" : "#fefefe";
 }
 
@@ -499,7 +509,7 @@ function getWindowTitleBarOptions(
     titleBarStyle: "hidden",
     titleBarOverlay: {
       color: TITLEBAR_COLOR,
-      height: platform === "win32" ? WINDOWS_TITLEBAR_HEIGHT : WORKSPACE_TOPBAR_HEIGHT,
+      height: titlebarHeight(platform),
       symbolColor: shouldUseDarkColors ? TITLEBAR_DARK_SYMBOL_COLOR : TITLEBAR_LIGHT_SYMBOL_COLOR,
     },
   };
@@ -1092,10 +1102,7 @@ export const make = Effect.gen(function* () {
             Electron.Menu.getApplicationMenu()?.popup({
               window,
               x: 0,
-              y:
-                environment.platform === "win32"
-                  ? WINDOWS_TITLEBAR_HEIGHT
-                  : WORKSPACE_TOPBAR_HEIGHT,
+              y: titlebarHeight(environment.platform),
             });
           });
     if (altMenuTap) {

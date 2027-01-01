@@ -259,6 +259,9 @@ function RunRoutine({
         kind: "recipe",
         id: display.id,
         expectedThread: display.thread,
+        ...(display.controlVersion !== undefined
+          ? { expectedControl: display.controlVersion }
+          : {}),
         steps: program.steps.map(({ op, target }, i) => ({ op, target, value: values[i]! })),
         ...(token ? { token } : {}),
       });

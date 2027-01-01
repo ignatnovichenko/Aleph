@@ -1,3 +1,7 @@
+import { createPortal } from "react-dom";
+import type { SidebarSectionSlots } from "../../../../apps/web/src/product/WebFeature.ts";
+import { useProject } from "../../../../apps/web/src/state/entities.ts";
+import { useVisibleWorkProject } from "../aleph/WorkPosition.tsx";
 import { agentParcel, sourceProps, targetProps } from "../aleph/relay.ts";
 import {
   lazy,
@@ -120,7 +124,19 @@ import {
   TaskThreadTasksButton,
   TaskThreadTasksSubmenu,
 } from "../ui/TaskThreadRunCounts.tsx";
-import { activeBots } from "@t3tools/tasks-client/bots/bots";
+import {
+  ConversationActions,
+  ConversationHeader,
+  ConversationMenuItems,
+  ConversationTree,
+  useConversationControls,
+} from "./ConversationTree.tsx";
+import {
+  activeBots,
+  botInConversation,
+  conversationIds,
+  ownsConversation,
+} from "@t3tools/tasks-client/bots/bots";
 import { botPreviewText } from "@t3tools/tasks-client/bots/botPreview";
 import { useArchivedBotChatNotice, useBotArchive } from "./botArchive.tsx";
 import { LeadDirections } from "../aleph/LeadDirections.tsx";
@@ -245,14 +261,14 @@ function openBotChat(
 }
 
 const AlephIntake = lazy(() => import("../aleph/AlephIntake.tsx"));
-export function SidebarBots() {
+export function SidebarBots(slots: SidebarSectionSlots) {
   const { lists, rememberedCount } = useBotLists();
   const computerScope = useSidebarComputerScope();
   const selected = computerScope === null ? null : ([...computerScope][0] ?? null);
   if (selected !== null && !lists.some((list) => list.environmentId === selected)) {
     return <UnavailableComputerBots environmentId={selected} />;
   }
-  if (lists.length > 0) return <BotsSection lists={lists} />;
+  if (lists.length > 0) return <BotsSection lists={lists} {...slots} />;
   return rememberedCount === null ? null : <LoadingBotsSection rows={rememberedCount} />;
 }
 
@@ -388,10 +404,16 @@ const DRAG_SENSOR_OPTIONS = { activationConstraint: { distance: 6 } };
 const DRAG_MODIFIERS = [restrictToVerticalAxis, restrictToParentElement];
 
 /** The one Bots section over the computers' lists, in the order the user dragged. */
-export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectionList> }) {
+export function BotsSection({
+  lists,
+  primary,
+  activity,
+}: SidebarSectionSlots & {
+  readonly lists: ReadonlyArray<BotSectionList>;
+}) {
   const gt = useGT();
   const [order, setOrder] = useBotOrder();
-  const shown = orderBots(useShownBots(lists), shownBotOrder(order, lists));
+  const scopedBots = orderBots(useShownBots(lists), shownBotOrder(order, lists));
   const sensors = useSensors(useSensor(PointerSensor, DRAG_SENSOR_OPTIONS));
   const handleDragEnd = (event: DragEndEvent) => {
     if (event.over === null) return;
@@ -427,12 +449,36 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
   });
   const [workOpen, setWorkOpen] = useLocalStorage("aleph:sidebar-work-open", true, Schema.Boolean);
   const localBots = lists[0]!.bots;
+  const currentProject = useVisibleWorkProject(createOn);
+  const projectScope = useSidebarProjectScope();
+  const current = useParams({ strict: false });
+  const activeBot = localBots.find(
+    (bot) =>
+      isActive(createOn, bot) ||
+      (current.environmentId === createOn &&
+        bot.conversations?.some((c) => c.threadId === current.threadId)),
+  );
+  const project =
+    currentProject ??
+    projectScope?.find((ref) => ref.environmentId === createOn)?.projectId ??
+    activeBot?.projectId;
+  // The lead appointment is unique per computer. Surface its home
+  // project when viewing a different one. Never imply a new grant.
   const lead = localBots.find(
     (bot) => bot.lead?.selected && bot.agent.enabled && !bot.agent.archivedAt,
   );
+  const home = useProject(lead ? { environmentId: createOn, projectId: lead.projectId } : null);
+  const elsewhere = !!lead && !!project && lead.projectId !== project;
+  const leadLabel = gt`Set up a lead agent`;
+  const shown =
+    lead && (primary || workOpen)
+      ? scopedBots.filter(
+          (row) => row.environmentId !== createOn || row.bot.agent.id !== lead.agent.id,
+        )
+      : scopedBots;
   const openLead = () => {
     if (lead) openBotChat(navigate, createOn, lead);
-    else void navigate(workPage(createOn, "setup"));
+    else void navigate(workPage(createOn, "setup", project));
   };
   const [intake, setIntake] = useState<WorkIntake | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one owner for the active intake listener.
@@ -447,7 +493,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
   // hides its bot or the bot is archived; a removed bot's chat returns there with the next list.
   const chatKeys = lists
     .flatMap(({ environmentId, bots }) =>
-      bots.map((bot) => scopedThreadKey(scopeThreadRef(environmentId, bot.threadId))),
+      bots.flatMap(conversationIds).map((id) => scopedThreadKey(scopeThreadRef(environmentId, id))),
     )
     .join("\n");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the claims registry entry while mounted
@@ -455,88 +501,110 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
   const create = () => {
     if (canWrite) void navigate(botPage(createOn));
   };
+  // Keep the principal available while Work is collapsed, with the original
+  // row's chat, drag target, permissions, shortcuts and context menu intact.
+  const [topicsSlot, setTopicsSlot] = useState<HTMLDivElement | null>(null);
+  const leadRow = lead ? (
+    <SidebarMenuItem>
+      <BotRow
+        environmentId={createOn}
+        bot={lead}
+        active={isActive(createOn, lead)}
+        onOpen={openLead}
+        onSettings={() => void navigate(botPage(createOn, { bot: lead.agent.id }))}
+        onArchive={() => botArchive.archive(createOn, lead)}
+        principal={{
+          topicsSlot,
+          role: primary ? gt`Aleph` : gt`Lead agent`,
+          project: elsewhere ? (home?.title ?? gt`Other project`) : null,
+        }}
+      />
+    </SidebarMenuItem>
+  ) : (
+    allowSetup &&
+    canWrite && (
+      <SidebarMenuItem>
+        <SidebarCompactTooltip label={primary ? gt`Aleph` : leadLabel}>
+          <button
+            className={cn(
+              SIDEBAR_LIST_ROW,
+              screen === "setup" ? SIDEBAR_LIST_ROW_ACTIVE : SIDEBAR_LIST_ROW_REST,
+            )}
+            onClick={openLead}
+            aria-label={primary ? gt`Aleph` : leadLabel}
+            data-aleph-lead={primary ? "" : undefined}
+            data-sidebar-list-row={primary ? "" : undefined}
+            aria-current={screen === "setup" ? "page" : undefined}
+          >
+            <span className={SIDEBAR_BOT_FACE_SLOT}>
+              {primary ? (
+                <span data-aleph-agent-mark="idle" aria-hidden />
+              ) : (
+                <StarIcon className="size-4" />
+              )}
+            </span>
+            <span className="min-w-0 flex-1 truncate font-medium [[data-sidebar-compact=true]_&]:hidden">
+              {primary ? gt`Aleph` : leadLabel}
+            </span>
+          </button>
+        </SidebarCompactTooltip>
+      </SidebarMenuItem>
+    )
+  );
+  const workNavigation = (
+    <div className={cn(SIDEBAR_SECTION_GAP, "mb-3")}>
+      <SidebarSectionHeader
+        title={activity ? gt`Work` : gt`Work center`}
+        open={workOpen}
+        onToggle={() => setWorkOpen(!workOpen)}
+      />
+      {workOpen && (
+        <div className={cn(SIDEBAR_SECTION_HEADER_GAP, SIDEBAR_MENU_SCOPE)}>
+          <SidebarMenu>
+            {!primary ? leadRow : null}
+            {tabs.map(({ key, title, Icon }) => (
+              <SidebarMenuItem key={key}>
+                <SidebarCompactTooltip label={title}>
+                  <button
+                    aria-label={title}
+                    className={cn(
+                      SIDEBAR_LIST_ROW,
+                      screen === key ? SIDEBAR_LIST_ROW_ACTIVE : SIDEBAR_LIST_ROW_REST,
+                    )}
+                    aria-current={screen === key ? "page" : undefined}
+                    onClick={() => void navigate(workPage(createOn, key, project, screen === key))}
+                  >
+                    <span className={SIDEBAR_BOT_FACE_SLOT}>
+                      <Icon className="size-[17px] stroke-[1.65]" />
+                    </span>
+                    <span className="truncate [[data-sidebar-compact=true]_&]:hidden">{title}</span>
+                  </button>
+                </SidebarCompactTooltip>
+              </SidebarMenuItem>
+            ))}
+          </SidebarMenu>
+        </div>
+      )}
+    </div>
+  );
   return (
     <Collapsible open={open}>
-      <div className={cn(SIDEBAR_SECTION_GAP, "mb-3")}>
-        <SidebarSectionHeader
-          title={gt`Work center`}
-          open={workOpen}
-          onToggle={() => setWorkOpen(!workOpen)}
-        />
-        {workOpen && (
-          <div className={cn(SIDEBAR_SECTION_HEADER_GAP, SIDEBAR_MENU_SCOPE)}>
-            <SidebarMenu>
-              {(lead || (allowSetup && canWrite)) && (
-                <SidebarMenuItem>
-                  <SidebarCompactTooltip label={lead ? lead.agent.name : gt`Set up a lead agent`}>
-                    <button
-                      className={cn(
-                        SIDEBAR_LIST_ROW,
-                        (lead && isActive(createOn, lead)) || screen === "setup"
-                          ? SIDEBAR_LIST_ROW_ACTIVE
-                          : SIDEBAR_LIST_ROW_REST,
-                      )}
-                      onClick={openLead}
-
-                      aria-label={gt`Lead agent`}
-                    >
-                      <span className={SIDEBAR_BOT_FACE_SLOT}>
-                        {lead ? (
-                          <BotAvatar
-                            id={lead.agent.id}
-                            appearance={lead.appearance}
-                            state="idle"
-                            size={18}
-                          />
-                        ) : (
-                          <StarIcon className="size-4" />
-                        )}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate font-medium [[data-sidebar-compact=true]_&]:hidden">
-                        {lead ? gt`Lead agent` : gt`Set up a lead agent`}
-                      </span>
-                      {lead && (
-                        <span className="max-w-[35%] truncate text-xs text-sidebar-muted-foreground [[data-sidebar-compact=true]_&]:hidden">
-                          {lead.agent.name}
-                        </span>
-                      )}
-                    </button>
-                  </SidebarCompactTooltip>
-                </SidebarMenuItem>
-              )}
-              {tabs.map(({ key, title, Icon }) => (
-                <SidebarMenuItem key={key}>
-                  <SidebarCompactTooltip label={title}>
-                    <button
-                      aria-label={title}
-                      className={cn(
-                        SIDEBAR_LIST_ROW,
-                        screen === key ? SIDEBAR_LIST_ROW_ACTIVE : SIDEBAR_LIST_ROW_REST,
-                      )}
-                      aria-current={screen === key ? "page" : undefined}
-                      onClick={() => void navigate(workPage(createOn, key))}
-                    >
-                      <span className={SIDEBAR_BOT_FACE_SLOT}>
-                        <Icon className="size-[17px] stroke-[1.65]" />
-                      </span>
-                      <span className="truncate [[data-sidebar-compact=true]_&]:hidden">
-                        {title}
-                      </span>
-                    </button>
-                  </SidebarCompactTooltip>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </div>
-        )}
-      </div>
+      {primary && leadRow
+        ? createPortal(<SidebarMenu className={SIDEBAR_MENU_SCOPE}>{leadRow}</SidebarMenu>, primary)
+        : null}
+      {primary && <div ref={setTopicsSlot} data-lead-topics="" />}
+      {activity ? createPortal(workNavigation, activity) : workNavigation}
       <div className={SIDEBAR_SECTION_GAP}>
         <SidebarSectionHeader
-          title={gt`Bots`}
+          title={primary ? gt`My agents` : gt`Bots`}
           open={open}
           onToggle={() => setOpen(!open)}
           action={
-            <SidebarSectionHeaderAction label={gt`New bot`} track="bots.create" onClick={create}>
+            <SidebarSectionHeaderAction
+              label={primary ? gt`New agent` : gt`New bot`}
+              track="bots.create"
+              onClick={create}
+            >
               <PlusIcon />
             </SidebarSectionHeaderAction>
           }
@@ -578,17 +646,18 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
             </DndContext>
 
             {/* The section always shows; the Projects filter only picks its rows. */}
-            {shown.length > 0 ? null : lists.some((list) => activeBots(list.bots).length > 0) ? (
+            {shown.length > 0 ? null : scopedBots.length === 0 &&
+              lists.some((list) => activeBots(list.bots).length > 0) ? (
               <li className="px-3 py-1 text-xs text-sidebar-muted-foreground [[data-sidebar-compact=true]_&]:hidden">
                 {gt`No bots in this project`}
               </li>
             ) : (
               <>
-                {canWrite && readyBots.offers ? (
+                {canWrite && !scopedBots.length && readyBots.offers ? (
                   <ReadyBotsCard environmentId={createOn} onClose={readyBots.close} />
                 ) : null}
                 <SidebarEmptyRow
-                  label={gt`New bot`}
+                  label={primary ? gt`New agent` : gt`New bot`}
                   track="bots.create"
                   disabled={!canWrite}
                   onClick={create}
@@ -687,7 +756,9 @@ export function BotRow({
   onOpen,
   onSettings,
   onArchive,
+  principal,
 }: {
+  readonly principal?: { role: string; project: string | null; topicsSlot: HTMLDivElement | null };
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
   readonly active: boolean;
@@ -700,10 +771,27 @@ export function BotRow({
   const status = useBotStatus(environmentId, bot);
   const detail = m(status.detail);
   const dragging = useContext(BotDragging);
-  const [twoLine] = useBotMessagePreviews();
+  const [previews] = useBotMessagePreviews();
+  const isPrincipal = !!principal && import.meta.env.VITE_ALEPH_DISTRIBUTION === "1";
+  const conversations = useConversationControls({ environmentId, bot });
+  const route = useParams({ strict: false });
+  const inBranch =
+    route.environmentId === environmentId &&
+    !!bot.conversations?.some((c) => c.threadId === route.threadId);
+  const [collapsed, setCollapsed] = useState<string | null>(null);
+  const selected = inBranch ? route.threadId : active ? bot.threadId : "";
+  const expanded =
+    collapsed !== selected && (!!selected || isPrincipal || collapsed === "expanded");
+  const hasTopics = conversations.supported && !!bot.conversations?.length;
+  const topics =
+    hasTopics && expanded ? <ConversationTree bot={bot} environmentId={environmentId} /> : null;
+  const twoLine = previews && !isPrincipal;
+  const displayName = isPrincipal ? gt`Aleph` : bot.agent.name;
   const compact = useSidebarCompact();
   const desktopHere = usePrimaryEnvironmentId() === environmentId;
-  const canRename = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && !compact;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canRename = canOperate && !compact && !isPrincipal;
+  const canUseDesktop = desktopHere && canOperate && (active || bot.lead?.selected);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -749,6 +837,9 @@ export function BotRow({
   };
   const isRowEvent = (event: ReactMouseEvent | ReactKeyboardEvent) =>
     (event.target as Element).closest("button, input") === null;
+  const principalTitle = principal
+    ? [...new Set([principal.role, bot.agent.name, principal.project].filter(Boolean))].join(" · ")
+    : undefined;
   const nameClassName = twoLine ? BOT_ROW_NAME : sidebarListRowTitleClassName(active);
   const name =
     renaming !== null ? (
@@ -777,28 +868,31 @@ export function BotRow({
       />
     ) : detail ? (
       <Tooltip disabled={dragging}>
-        <TooltipTrigger render={<span className={nameClassName} />}>
-          {bot.agent.name}
-        </TooltipTrigger>
+        <TooltipTrigger render={<span className={nameClassName} />}>{displayName}</TooltipTrigger>
         <TooltipPopup side="top">{detail}</TooltipPopup>
       </Tooltip>
     ) : (
-      <span className={nameClassName}>{bot.agent.name}</span>
+      <span className={nameClassName}>{displayName}</span>
     );
   // The face shows the status as a picture, such as a question mark; this says it.
   const spokenStatus = detail ?? (status.label && m(status.label.label));
   const nameAndStatus = (
     <>
       {name}
-      {desktopHere && canRename && renaming === null && (active || bot.lead?.selected) ? (
+      {!isPrincipal && principal?.project && renaming === null && (
+        <span className="max-w-[32%] truncate text-xs text-sidebar-muted-foreground [[data-sidebar-compact=true]_&]:hidden">
+          {principal.project}
+        </span>
+      )}
+      {canUseDesktop && !compact && renaming === null && !conversations.supported ? (
         <Tooltip disabled={dragging}>
           <TooltipTrigger
             render={
               <button
                 type="button"
                 className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                data-aleph-lead-action={isPrincipal ? "" : undefined}
                 aria-label={gt`Work in an app`}
-
                 onClick={() => openDesktopControl({ environmentId, threadId: bot.threadId })}
               >
                 <MonitorIcon className="size-3.5" />
@@ -808,15 +902,25 @@ export function BotRow({
           <TooltipPopup side="top">{gt`Work in an app`}</TooltipPopup>
         </Tooltip>
       ) : null}
-      {bot.lead?.selected && renaming === null ? (
+      {conversations.supported && !compact && renaming === null && (
+        <ConversationActions
+          controls={conversations}
+          name={displayName}
+          expanded={expanded}
+          toggle={
+            hasTopics ? () => setCollapsed(expanded ? (selected ?? "") : "expanded") : undefined
+          }
+        />
+      )}
+      {bot.lead?.selected && renaming === null && !conversations.supported ? (
         <Tooltip disabled={dragging}>
           <TooltipTrigger
             render={
               <button
                 type="button"
                 className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                data-aleph-lead-action={isPrincipal ? "" : undefined}
                 aria-label={gt`Lead agent directions`}
-
                 onClick={() => setDirectionsOpen(true)}
               >
                 <StarIcon aria-hidden className="size-3 fill-current" />
@@ -833,7 +937,7 @@ export function BotRow({
     <TaskThreadTasksButton
       environmentId={environmentId}
       threadId={bot.threadId}
-      label={gt`Tasks for ${{ name: bot.agent.name }}`}
+      label={gt`Tasks for ${{ name: displayName }}`}
       className={sidebarListRowExtraActionClassName(tasksMenuOpen)}
       onOpenChange={setTasksMenuOpen}
     />
@@ -841,7 +945,7 @@ export function BotRow({
   const settingsButton = (
     <button
       type="button"
-      aria-label={gt`Settings for ${{ name: bot.agent.name }}`}
+      aria-label={gt`Settings for ${{ name: displayName }}`}
       className={sidebarListRowActionClassName(tasksMenuOpen)}
       onClick={onSettings}
     >
@@ -852,7 +956,7 @@ export function BotRow({
     <>
       <SidebarRowContextMenu disabled={renaming !== null}>
         <SidebarCompactTooltip
-          label={detail ? `${bot.agent.name}: ${detail}` : bot.agent.name}
+          label={[principalTitle ?? bot.agent.name, detail].filter(Boolean).join(" · ")}
           disabled={dragging}
         >
           <SidebarRowContextMenuTrigger
@@ -861,6 +965,10 @@ export function BotRow({
                 role="button"
                 tabIndex={0}
                 aria-current={active ? "page" : undefined}
+                aria-label={isPrincipal ? displayName : principalTitle}
+                data-aleph-lead={isPrincipal ? "" : undefined}
+                data-topic-parent={conversations.supported ? "" : undefined}
+                data-contains-current={inBranch || undefined}
                 data-sidebar-list-row=""
                 data-bot-two-line={twoLine ? "" : undefined}
                 {...(bot.agent.enabled && !bot.agent.archivedAt && renaming === null
@@ -905,15 +1013,18 @@ export function BotRow({
                           if (event.pointerType === "mouse" && event.button === 0)
                             event.stopPropagation();
                         }}
-
                         className={twoLine ? SIDEBAR_BOT_ROW_FACE_SLOT : SIDEBAR_BOT_FACE_SLOT}
                       >
-                        <BotAvatar
-                          id={bot.agent.id}
-                          appearance={bot.appearance}
-                          state={status.state}
-                          size={20}
-                        />
+                        {isPrincipal ? (
+                          <span aria-hidden="true" data-aleph-agent-mark={status.state} />
+                        ) : (
+                          <BotAvatar
+                            id={bot.agent.id}
+                            appearance={bot.appearance}
+                            state={status.state}
+                            size={20}
+                          />
+                        )}
                       </span>
                     }
                   />
@@ -968,6 +1079,13 @@ export function BotRow({
         </SidebarCompactTooltip>
         {/* A sibling of the row: clicks in the portaled menu do not bubble to the row. */}
         <MenuPopup align="start" sideOffset={2}>
+          <ConversationMenuItems controls={conversations} />
+          {(isPrincipal || conversations.supported) && canUseDesktop ? (
+            <MenuItem onClick={() => openDesktopControl({ environmentId, threadId: bot.threadId })}>
+              <MonitorIcon />
+              {gt`Work in an app`}
+            </MenuItem>
+          ) : null}
           {bot.lead?.selected ? (
             <MenuItem onClick={() => setDirectionsOpen(true)}>
               <StarIcon />
@@ -1019,21 +1137,17 @@ export function BotRow({
           onClose={() => setLeadSelection(null)}
         />
       ) : null}
-      <TaskThreadRunPill
-        environmentId={environmentId}
-        threadId={bot.threadId}
-        name={bot.agent.name}
-      />
+      {!compact &&
+        topics &&
+        (isPrincipal && principal?.topicsSlot
+          ? createPortal(topics, principal.topicsSlot)
+          : topics)}
+      <TaskThreadRunPill environmentId={environmentId} threadId={bot.threadId} name={displayName} />
     </>
   );
 }
 
-/**
- * The chat header accessory. A bot chat has no header: the marker hides the
- * header's content (`ChatHeader`), and the bar floats over the chat with only
- * the window controls (`ChatView`). Its composer rests as the compact row. Other chats are left as they are; the
- * thread's action menu offers turning one into a bot.
- */
+/** Aleph keeps thread controls visible. Up hides the header for bot chats. */
 export function BotHeader({
   environmentId,
   threadId,
@@ -1042,13 +1156,19 @@ export function BotHeader({
   readonly threadId: ThreadId;
 }) {
   const { bots, loaded, enabled } = useBots(environmentId);
-  const bot = enabled && loaded ? bots.find((item) => item.threadId === threadId) : undefined;
+  const owner =
+    enabled && loaded ? bots.find((item) => ownsConversation(item, threadId)) : undefined;
+  const bot = owner ? botInConversation(owner, threadId) : undefined;
   const isBotChat = bot !== undefined;
   useArchivedBotChatNotice(environmentId, bot);
   const chatKey = isBotChat ? scopedThreadKey(scopeThreadRef(environmentId, threadId)) : null;
   // A bot chat runs for days: its minimap shows one tick per day.
   useTimelineMinimapByDay(chatKey);
   useCompactComposerChat(chatKey);
+  if (import.meta.env.VITE_ALEPH_DISTRIBUTION === "1")
+    return owner ? (
+      <ConversationHeader environmentId={environmentId} threadId={threadId} bot={owner} />
+    ) : null;
   if (!isBotChat) return null;
   return <span hidden data-chat-header-hidden />;
 }

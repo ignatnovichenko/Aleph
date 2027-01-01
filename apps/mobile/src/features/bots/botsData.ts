@@ -1,5 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ownsConversation } from "@t3tools/tasks-client/bots/bots";
 import { createBotLists } from "@t3tools/tasks-client/bots/botList";
 import type { TasksWebAvailability } from "@t3tools/tasks-client/rpc";
 import type { Bot } from "@t3tools/tasks-contracts/v1";
@@ -151,5 +152,5 @@ export function useThreadBot(
   threadId: ThreadId | null,
 ): Bot | null {
   const bots = useComposerBots(threadId === null ? null : environmentId);
-  return threadId === null ? null : (bots.find((bot) => bot.threadId === threadId) ?? null);
+  return threadId === null ? null : (bots.find((bot) => ownsConversation(bot, threadId)) ?? null);
 }

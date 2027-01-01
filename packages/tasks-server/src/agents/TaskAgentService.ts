@@ -10,6 +10,7 @@ import {
   type TaskAgentRun,
 } from "@t3tools/tasks-contracts/v1";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { CODEX_CLOUD_MANAGED_MODEL } from "@t3tools/contracts/providerInstance";
 import {
   CommandId,
   type EnvironmentId,
@@ -60,6 +61,7 @@ import {
   decisionScopeCurrent,
   type ReviewedContinuation,
 } from "../bots/TeamDecisionGuard.ts";
+import { teamInputHolds } from "../bots/TeamInputs.ts";
 import { teamTaskCurrent } from "../bots/TeamRunGuard.ts";
 import { workspaceRunAllowed } from "../workspaces/WorkspaceGuard.ts";
 import { workspacePrompt } from "../workspaces/WorkspaceSkills.ts";
@@ -725,13 +727,8 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /**
-   * Releases the provider sessions of an ended task-agent run's thread now
-   * instead of after the provider idle timeout, so a finished run keeps no
-   * provider process. The orchestrator refuses while the thread still has
-   * active, queued or blocked work, and changes nothing else on the thread. A
-   * later message (a continuation) attaches a session again.
-   */
+  // A continuation reconnects. The orchestrator keeps the session if its
+  // thread still has active, queued or blocked work.
   const releaseEndedRunSessions = Effect.fn("TaskAgentService.releaseEndedRunSessions")(
     function* (threadId: ThreadId) {
       yield* threads.dispatch({
@@ -1932,6 +1929,19 @@ const make = Effect.gen(function* () {
       return;
     if (workspace && !(yield* workspaceRunAllowed(sql, task.id, agent.id, false))) return;
     if (task.id.startsWith("aleph-work:") && !(yield* teamTaskCurrent(sql, task, agent))) {
+      const reasons = (yield* teamInputHolds(sql, task.projectId, [task.id])).get(task.id);
+      if (reasons?.length && !reasons.some((r) => r.permanent)) {
+        // Only a never-started original assignment is resumable. A stopped
+        // or retried external operation remains an explicit owner decision.
+        const pending = yield* sql`INSERT OR IGNORE INTO aleph_team_deferred(task_id,stamp)
+          SELECT t.id,t.updated_at FROM tasks t JOIN aleph_team_work w ON w.task_id=t.id
+          WHERE t.id=${task.id} AND t.updated_at=${task.updatedAt} AND t.created_at=t.updated_at
+            AND lower(trim(t.status))='to do' AND NOT EXISTS(
+              SELECT 1 FROM task_agent_runs x WHERE x.task_id=t.id)
+          RETURNING task_id`;
+        if (pending.length) yield* repository.announceAgentsChanged;
+        return;
+      }
       yield* recordNotStarted(
         task,
         agent,
@@ -2156,8 +2166,19 @@ const make = Effect.gen(function* () {
           taskId: task.id,
           agentId: agent.id,
         });
-        if (Option.isNone(held) || held.value.id !== run.id || held.value.status !== "running")
+        if (Option.isNone(held) || held.value.id !== run.id || held.value.status !== "running") {
+          if (delivery) yield* workspaceFiles.release(delivery.paths);
           return;
+        }
+        // A source, grant or upstream receipt could have changed since the
+        // run was reserved. Discard local copies before the first turn.
+        const current = workspace
+          ? yield* workspaceRunAllowed(sql, task.id, agent.id, true)
+          : yield* teamTaskCurrent(sql, task, agent);
+        if (!current) {
+          if (delivery) yield* workspaceFiles.release(delivery.paths);
+          return yield* stopActiveRun(run, "stop-requested");
+        }
       }
       const body = prompt({
         agent,
@@ -2172,7 +2193,10 @@ const make = Effect.gen(function* () {
         events,
         previousRun: previousRun ?? null,
       });
-      if (workPaused(host?.settingsPath)) return yield* stopActiveRun(run, "stop-requested");
+      if (workPaused(host?.settingsPath)) {
+        if (delivery) yield* workspaceFiles.release(delivery.paths);
+        return yield* stopActiveRun(run, "stop-requested");
+      }
       yield* threads.sendToThread({
         projectId: task.projectId,
         commandId: CommandId.make(yield* randomId("task-agent-turn-start")),
@@ -2180,7 +2204,7 @@ const make = Effect.gen(function* () {
         messageId: taskAgentRunMessageId(run.id),
         text: [
           delivery ? workspacePrompt(body, delivery.skill) : body,
-          ...(duty ? [dutyBrief(duty)] : []),
+          ...(duty ? [dutyBrief(duty, modelSelection.model === CODEX_CLOUD_MANAGED_MODEL)] : []),
         ].join("\n\n"),
         attachments: delivery?.attachments ?? [],
         modelSelection,
@@ -2702,7 +2726,7 @@ const make = Effect.gen(function* () {
 This thread continues ended run ${run.id} (status "${run.status}") as a new run.
 - agentRunId: ${continuation.id}
 ${claimLine(startedTask, continuation.id)}
-Finish as before: release the task in your final task_update, or end with a fenced task_agent_result JSON block.
+${continuation.modelSelection.model === CODEX_CLOUD_MANAGED_MODEL ? "Finish with one fenced task_agent_result JSON block including the complete output. Aleph applies it to the task. Do not call local task tools." : "Finish as before: release the task in your final task_update, or end with a fenced task_agent_result JSON block."}
 
 ${message.text}`,
             ),

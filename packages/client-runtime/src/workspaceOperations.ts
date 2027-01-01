@@ -1,6 +1,13 @@
+import { diffWordsWithSpace } from "diff";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   MAX_WORKSPACE_BATCH,
+  resolveWorkspaceDirectory,
+  type WorkspaceIndex,
+  type WorkspaceMethod,
+  affectedWorkspaceStages,
+  type WorkspaceCase,
+  type WorkspaceInputDecision,
   type BatchPlan,
   type BatchRow,
   type Bot,
@@ -141,4 +148,82 @@ export function exactSelection(text: string, from: number, to: number) {
   const raw = text.slice(start, end);
   if (!raw.trim()) return null;
   return { start: start + raw.length - raw.trimStart().length, text: raw.trim() };
+}
+
+export function previewInputChange(before: string, after: string) {
+  // A bounded text preview. Dense replacements fall back to two exact copies
+  // instead of trying an unbounded word alignment on the UI thread.
+  const chunks = diffWordsWithSpace(before, after, { maxEditLength: 350 });
+  const piece = (item: NonNullable<typeof chunks>[number], offset: number) => ({
+    text: item.value,
+    emphasis: !!(item.added || item.removed),
+    offset,
+  });
+  return !chunks
+    ? null
+    : {
+        before: chunks.map(piece).filter((item) => !chunks[item.offset]?.added),
+        after: chunks.map(piece).filter((item) => !chunks[item.offset]?.removed),
+      };
+}
+
+export function workspaceInputImpact(
+  record: WorkspaceCase,
+  decisions: WorkspaceInputDecision["choices"],
+) {
+  const sources = new Set(decisions.filter((d) => d.action !== "keep").map((d) => d.key));
+  const affected = affectedWorkspaceStages(
+    record.stages,
+    (record.inputs?.items ?? []).flatMap((item) => (sources.has(item.key) ? item.stages : [])),
+  );
+  const direct = new Set<number>();
+  const recipients = new Set<string>();
+  const preserve = new Set<number>();
+  for (const [i, provenance] of affected) {
+    const stage = record.stages[i]!;
+    if (provenance === "source") direct.add(i);
+    recipients.add(stage.agentId);
+    for (const participant of stage.specialists ?? []) recipients.add(participant.agentId);
+  }
+  const first = affected.keys().next().value;
+  const restart = first !== undefined && first <= record.current;
+  if (restart)
+    for (const event of [...record.history, ...(record.preserved ?? [])])
+      if (
+        event.stage >= first &&
+        !affected.has(event.stage) &&
+        (event.decision === "approved" || event.decision === "passed")
+      )
+        preserve.add(event.stage);
+  return { affected, direct, recipients, preserve, first, restart };
+}
+
+// A role in the current plan and a discovery grant are different from
+// assignments in a running snapshot. Never infer one from another.
+export function workspaceRoles(index: WorkspaceIndex | null) {
+  type Role = { method: WorkspaceMethod; discovery: boolean; stages: string[] };
+  const byPerson = new Map<string, Map<string, Role>>();
+  const methods = index?.methods ?? [];
+  const plans = resolveWorkspaceDirectory(methods);
+  const known = new Map(methods.map((m) => [m.id, m]));
+  const role = (method: WorkspaceMethod, id: string) => {
+    const row = byPerson.get(id) ?? new Map<string, Role>();
+    const value: Role = row.get(method.id) ?? { method, discovery: false, stages: [] };
+    row.set(method.id, value);
+    byPerson.set(id, row);
+    return value;
+  };
+  for (const { method, plan } of plans) {
+    if (!plan.ok) continue;
+    for (const stage of plan.stages) {
+      role(method, stage.agentId).stages.push(stage.name);
+      for (const person of stage.specialists ?? [])
+        role(method, person.agentId).stages.push(stage.name);
+    }
+  }
+  for (const grant of index?.access ?? []) {
+    const method = known.get(grant.methodId);
+    if (grant.current && method) role(method, grant.agentId).discovery = true;
+  }
+  return { plans, byPerson };
 }

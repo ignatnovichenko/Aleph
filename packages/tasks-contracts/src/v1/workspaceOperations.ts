@@ -108,6 +108,7 @@ const BatchReport = Schema.Struct({
         "running",
         "review",
         "failed",
+        "inputs",
         "changed",
         "done",
         "cancelled",

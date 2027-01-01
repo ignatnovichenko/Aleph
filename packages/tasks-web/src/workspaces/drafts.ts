@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { WorkspaceStage, WorkspaceStep, TaskAgentId } from "@t3tools/tasks-contracts/v1";
 import { usePrimaryEnvironmentId } from "../../../../apps/web/src/state/environments.ts";
@@ -75,7 +76,7 @@ export async function loadWorkDraft(scope: string, id: string): Promise<WorkDraf
   const db = await openDraftDatabase();
   return read(db.transaction("content").objectStore("content").get([scope, id]));
 }
-export class DraftConflict extends Error {}
+export class DraftConflict extends Schema.TaggedError<DraftConflict>()("DraftConflict", {}) {}
 export const draftsChanged = "aleph.workspace.drafts.changed";
 
 async function change(scope: string, id: string, revision: number, data: WorkDraft | null) {
@@ -109,7 +110,10 @@ async function change(scope: string, id: string, revision: number, data: WorkDra
           updatedAt: Date.now(),
           steps: data.rows.length,
           files: data.rows.reduce(
-            (n, r) => n + r.picks.length + (r.step.kind === "stage" ? r.step.templates.length : 0),
+            (n, r) =>
+              n +
+              r.picks.filter((p) => !p.replaces).length +
+              (r.step.kind === "stage" ? r.step.templates.length : 0),
             0,
           ),
         };

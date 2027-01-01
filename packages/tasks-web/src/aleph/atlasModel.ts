@@ -9,6 +9,7 @@ import type { ScopedArtifact } from "../artifacts/artifactData.ts";
 import type { Display } from "./DesktopWatch.tsx";
 import {
   metadataOf,
+  rosterOrigin,
   taskLane,
   type Row,
   type Overview,
@@ -17,7 +18,8 @@ import {
 } from "./workCenterModel.ts";
 
 type Destination =
-  | { kind: "team"; team: LeadDirection }
+  | { kind: "team"; team: LeadDirection; crew?: never }
+  | { kind: "team"; crew: NonNullable<Overview["personnel"]>["crews"][number]; team?: never }
   | { kind: "method"; method: WorkspaceMethod }
   | { kind: "agent"; bot: Bot }
   | { kind: "case"; record: Process }
@@ -26,13 +28,14 @@ type Destination =
   | { kind: "desktop"; desktop: Display };
 export const orders = ["team", "method", "case", "agent", "task", "artifact", "desktop"] as const;
 export type Level = (typeof orders)[number];
-type Edge =
+export type Edge =
   | "member"
   | "assigned"
   | "nested"
   | "case"
   | "task"
   | "output"
+  | "input"
   | "desktop"
   | "process"
   | "related";
@@ -110,7 +113,8 @@ export function buildAtlas({
     const t = start({ kind: "task", task }, task.id, task.title, taskLane(task));
     byTask.set(task.id, t.id);
     if (task.assigneeAgentRunId) byRun.set(task.assigneeAgentRunId, t.id);
-    const id = task.activeAgentId ?? metadataOf(task).botId;
+    const metadata = metadataOf(task);
+    const id = task.activeAgentId ?? metadata.botId ?? metadata.targetAgentId;
     if (typeof id === "string") edge("agent:" + id, t.id, "assigned");
   }
   for (const m of data.workspace?.methods ?? []) {
@@ -125,8 +129,9 @@ export function buildAtlas({
   }
   const groups = new Map<TaskId, string>();
   for (const record of data.workspace?.cases ?? []) {
-    const state: Lane =
-      record.phase === "running"
+    const state: Lane = record.inputNotice
+      ? "blocked"
+      : record.phase === "running"
         ? (nodes.get("task:" + record.taskId)?.lane ?? "waiting")
         : record.phase === "changed"
           ? "blocked"
@@ -149,13 +154,16 @@ export function buildAtlas({
       { kind: "team", team: t },
       t.id,
       team?.name || t.brief.goal,
-      t.run && activeTeams.has(t.run.id) ? "running" : undefined,
+      t.inputHold ? "blocked" : t.run && activeTeams.has(t.run.id) ? "running" : undefined,
     );
     const members = new Set([
       ...(team?.members.map((m) => m.agentId) ?? []),
       ...(t.run?.assignments.map((a) => a.agentId) ?? []),
     ]);
     if (team) members.add(team.leadId);
+    for (const source of t.brief.tasks)
+      edge(groups.get(source.id) ?? "task:" + source.id, node.id, "input");
+    for (const id of t.inputHold?.cases ?? []) edge("case:" + id, node.id, "input");
     for (const id of members) edge(node.id, "agent:" + id, "member");
     for (const a of t.run?.assignments ?? []) {
       if (!a.taskId || a.reused) continue;
@@ -165,6 +173,29 @@ export function buildAtlas({
       if (c) edge(node.id, c, "case");
     }
   }
+  const routed = new Map<string, DirectionTask[]>();
+  const duties = new Map(data.activity?.map((a) => [a.taskId, a]));
+  for (const task of data.tasks) {
+    const ref = rosterOrigin(task, duties.get(task.id));
+    if (!ref) continue;
+    const list = routed.get(ref.id) ?? [];
+    list.push(task);
+    routed.set(ref.id, list);
+  }
+  for (const crew of data.personnel?.crews ?? []) {
+    const { roster } = crew;
+    const connected = routed.get(roster.id) ?? [];
+    if (crew.archived && !connected.length) continue;
+    const node = start(
+      { kind: "team", crew },
+      "roster:" + roster.id,
+      roster.name,
+      connected.some((t) => taskLane(t) === "running") ? "running" : undefined,
+    );
+    if (!crew.archived)
+      for (const m of roster.members) edge(node.id, "agent:" + m.worker.id, "member");
+    for (const t of connected) edge(node.id, "task:" + t.id, "task");
+  }
   for (const doc of docs) {
     const item = start({ kind: "artifact", doc }, doc.id, doc.title);
     const run = doc.sourceRunId && byRun.get(doc.sourceRunId);
@@ -172,6 +203,9 @@ export function buildAtlas({
     if (run) edge(run, item.id, "output");
     if (thread) edge(thread, item.id, "output");
   }
+  for (const record of data.workspace?.cases ?? [])
+    for (const source of record.sourceIds ?? [])
+      edge(source.kind + ":" + source.id, "case:" + record.id, "input");
   // Only show a display with a current identifier in this project. A matching
   // name or a historical worker is not evidence that the viewer can see it.
   for (const desktop of screens) {
@@ -220,4 +254,71 @@ export function surrounds(graph: ReturnType<typeof buildAtlas>, current: AtlasNo
       (a, b) => graph.rank(a.item) - graph.rank(b.item),
     );
   return { left: rows(from), right: rows(to) };
+}
+
+export type MapLink = { item: AtlasNode; relation: Edge; via?: AtlasNode; distance?: number };
+
+// Only explicitly granted copies carry data. A common person or source thread
+// never creates a material dependency. The graph is a navigation aid; the
+// server's versioned watch set, including retained copies, decides what blocks.
+export function documentTrail(
+  nodes: ReadonlyMap<string, AtlasNode>,
+  centre: AtlasNode,
+  side: "incoming" | "outgoing",
+): MapLink[] {
+  const links: MapLink[] = [];
+  const seen = new Set([centre.id]);
+  const queue = [{ node: centre, depth: 0 }];
+  for (const { node, depth } of queue) {
+    for (const [id, edge] of node[side]) {
+      if (edge !== "input" || seen.has(id)) continue;
+      const item = nodes.get(id);
+      if (!item) continue;
+      seen.add(id);
+      links.push({
+        item,
+        relation: edge,
+        distance: depth + 1,
+        ...(depth > 0 ? { via: node } : {}),
+      });
+      queue.push({ node: item, depth: depth + 1 });
+    }
+  }
+  return links;
+}
+
+export function linkVersions(source: AtlasNode, recipient: AtlasNode) {
+  return recipient.kind !== "case"
+    ? []
+    : (recipient.record.sourceIds ?? [])
+        .filter((s) => s.kind + ":" + s.id === source.id)
+        .map((s) => s.version);
+}
+
+// A path through an agent is real only when the displayed task also belongs
+// to that exact case or team. Don't light up unrelated work on the other side.
+export function traceLinks(
+  centre: AtlasNode,
+  hot: MapLink,
+  side: "left" | "right",
+  opposite: readonly MapLink[],
+) {
+  const steps = new Set([hot.item.id]);
+  if (hot.relation === "related" || hot.via) return steps;
+  for (const edge of opposite) {
+    if (edge.relation === "related" || edge.via) continue;
+    const source = side === "left" ? hot.item : edge.item;
+    const target = side === "left" ? edge.item : hot.item;
+    const confirmed = source.outgoing.get(target.id);
+    const taskOutput =
+      centre.kind === "task" &&
+      centre.outgoing.get(target.id) === "output" &&
+      ["case", "agent", "team"].includes(source.kind);
+    // Two named edges through a case show a reference chain. The version
+    // comparison is deliberately kept separate from membership/ownership.
+    const materials =
+      centre.kind === "case" && edge.relation === "input" && hot.relation === "input";
+    if ((confirmed && confirmed !== "related") || taskOutput || materials) steps.add(edge.item.id);
+  }
+  return steps;
 }

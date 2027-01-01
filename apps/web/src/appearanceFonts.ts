@@ -10,8 +10,10 @@ import {
   MIN_PROMPT_FONT_SIZE,
 } from "@t3tools/contracts/settings";
 
-export const DEFAULT_SANS_FONT_STACK =
+const systemSans =
   '-apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif';
+export const DEFAULT_SANS_FONT_STACK =
+  import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" ? `"Lab One Fold", ${systemSans}` : systemSans;
 
 // Some engines map `ui-monospace` to a proportional font, so prefer concrete names.
 export const DEFAULT_CODE_FONT_STACK =
@@ -77,7 +79,11 @@ export function applyAppearanceFontVariables(
   const families: ReadonlyArray<readonly [variable: string, custom: string, fallback: string]> = [
     ["--font-sans", preferences.sans, DEFAULT_SANS_FONT_STACK],
     ["--font-mono", preferences.code, DEFAULT_CODE_FONT_STACK],
-    ["--font-composer", preferences.separate ? preferences.composer : "", "var(--font-sans)"],
+    [
+      "--font-composer",
+      preferences.separate ? preferences.composer : "",
+      "var(--aleph-writing-font, var(--font-sans))",
+    ],
   ];
   for (const [variable, custom, fallback] of families) {
     const list = cssFontFamilies(custom);
@@ -89,7 +95,9 @@ export function applyAppearanceFontVariables(
   }
 
   const markerWidth = probeWidth(
-    appearanceFontStack(preferences.sans, DEFAULT_SANS_FONT_STACK),
+    import.meta.env.VITE_ALEPH_DISTRIBUTION === "1"
+      ? "system-ui, sans-serif"
+      : appearanceFontStack(preferences.sans, DEFAULT_SANS_FONT_STACK),
     LIST_MARKER_PROBE_TEXT,
   );
   if (markerWidth === null) {
@@ -101,7 +109,11 @@ export function applyAppearanceFontVariables(
   root.style.fontSize = `${clampInterfaceFontSize(preferences.sizeInterface)}px`;
   root.style.setProperty(
     "--font-size-prompt",
-    preferences.separate ? `${clampPromptFontSize(preferences.sizePrompt)}px` : "var(--text-sm)",
+    preferences.separate
+      ? `${clampPromptFontSize(preferences.sizePrompt)}px`
+      : import.meta.env.VITE_ALEPH_DISTRIBUTION === "1"
+        ? "1rem"
+        : "var(--text-sm)",
   );
   const code = clampCodeFontSize(preferences.sizeCode);
   root.style.setProperty("--font-size-code", `${code}px`);

@@ -17,6 +17,7 @@ import { msg } from "gt-react";
 // may reach web state at module load. The UI below loads on first render.
 import {
   defineExperimentalWebFeature,
+  type SidebarSectionSlots,
   type ExperimentalWebArchiveSectionProps,
   type ExperimentalWebEmptyChatProps,
   type ExperimentalWebNotificationCardProps,
@@ -58,7 +59,7 @@ const LazySidebarBots = lazy(() =>
 );
 // The composer's `@` asks synchronously too; an open composer loads this module and the list.
 let botRecipients: typeof import("./bots/botRecipients.ts") | undefined;
-function subscribeBotRecipients(
+export function subscribeBotRecipients(
   environmentId: ExperimentalWebThreadAccessoryProps["environmentId"],
   onChange: () => void,
 ) {
@@ -84,9 +85,12 @@ function subscribeBotRecipients(
  */
 export const isBotChatThread = (thread: ExperimentalWebThreadAccessoryProps) =>
   botMenu?.isBotChat(thread) ?? false;
+export function readChatBot(thread: ExperimentalWebThreadAccessoryProps | null) {
+  return thread === null ? null : (botRecipients?.readChatBot(thread) ?? null);
+}
 const noSubscription = () => () => {};
-/** The bot whose own chat `thread` is, by name, kept current; null for other chats and without one. */
-export function useBotChatName(thread: ExperimentalWebThreadAccessoryProps | null) {
+/** The bot whose own chat `thread` is, kept current; null for other chats and without one. */
+export function useChatBot(thread: ExperimentalWebThreadAccessoryProps | null) {
   const environmentId = thread?.environmentId;
   const subscribe = useCallback(
     (onChange: () => void) =>
@@ -95,10 +99,21 @@ export function useBotChatName(thread: ExperimentalWebThreadAccessoryProps | nul
         : subscribeBotRecipients(environmentId, onChange),
     [environmentId],
   );
-  return useSyncExternalStore(subscribe, () =>
-    thread === null ? null : (botRecipients?.readBotChatName(thread) ?? null),
-  );
+  return useSyncExternalStore(subscribe, () => readChatBot(thread));
 }
+export function agentConversationTarget(
+  environmentId: ExperimentalWebThreadAccessoryProps["environmentId"] | null | undefined,
+  thread?: ExperimentalWebThreadAccessoryProps | null,
+) {
+  if (!environmentId || import.meta.env.VITE_ALEPH_DISTRIBUTION !== "1") return null;
+  return botRecipients?.conversationTarget(environmentId, thread) ?? null;
+}
+
+export type { TopicOptions } from "./bots/openConversation.ts";
+export const openAgentConversation = async (
+  ...args: Parameters<typeof import("./bots/openConversation.ts").openAgentConversation>
+) => (await import("./bots/openConversation.ts")).openAgentConversation(...args);
+
 const LazyBotHeader = lazy(() =>
   import("./bots/Bots.tsx").then((module) => ({ default: module.BotHeader })),
 );
@@ -161,10 +176,10 @@ function ArchivedBots(props: ExperimentalWebArchiveSectionProps) {
   );
 }
 
-function SidebarBots() {
+function SidebarBots(slots: SidebarSectionSlots) {
   return (
     <Suspense fallback={<RememberedBotChatsHold />}>
-      <LazySidebarBots />
+      <LazySidebarBots {...slots} />
     </Suspense>
   );
 }

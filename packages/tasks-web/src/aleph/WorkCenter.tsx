@@ -1,4 +1,24 @@
-import { useMemo, useState, useEffect, useRef, lazy, Suspense } from "react";
+import {
+  Menu,
+  MenuTrigger,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+} from "../../../../apps/web/src/components/ui/menu.tsx";
+import type { DirectionTarget } from "./DirectionForm.tsx";
+import { WorkSearch, WorkLoading } from "./WorkSearch.tsx";
+import { saveMap } from "./atlasState.ts";
+import { orders } from "./atlasModel.ts";
+import {
+  resetSearch,
+  rememberTeam,
+  WorkPosition,
+  useReportWorkProject,
+  useWorkChoice,
+  useWorkPosition,
+} from "./WorkPosition.tsx";
+import { useDeferredValue, useMemo, useState, useEffect, useRef, lazy, Suspense } from "react";
+import { useIsScratchProjectGroup } from "../../../../apps/web/src/sidebarProjects/sidebarProjectIcons.tsx";
 import { useNowMinute } from "../../../../apps/web/src/hooks/useNowMinute.ts";
 import { useNavigate } from "@tanstack/react-router";
 import type { ChatCapture } from "../../../../apps/web/src/lib/alephCapture.ts";
@@ -9,7 +29,7 @@ import {
   ArrowRightLeftIcon,
   Columns2Icon,
   ArrowLeftIcon,
-  SearchIcon,
+  EllipsisIcon,
   RefreshCwIcon,
   XIcon,
 } from "lucide-react";
@@ -41,6 +61,7 @@ import { BrowserButton } from "./BrowserButton.tsx";
 import { PulseToggle } from "./Pulse.tsx";
 import { PauseButton } from "./GlobalPause.tsx";
 import { QuickLook } from "./QuickLook.tsx";
+import { MonitorSwitch, useMonitorView } from "./WorkSwitch.tsx";
 import ProcessDirectory from "./ProcessDirectory.tsx";
 import { useWorkTabs, type WorkTab } from "./WorkTabs.tsx";
 
@@ -64,7 +85,7 @@ type Props = {
   focusProject?: string | undefined;
   follow?: { id: string; project: string } | undefined;
   desktop?: { id: string; project: string } | undefined;
-  changeTab: (tab: WorkTab) => void;
+  changeTab: (tab: WorkTab, project?: string) => void;
   close: () => void;
   chat: (b: Bot) => void;
   settings: (b: Bot) => void;
@@ -77,26 +98,36 @@ export default function WorkCenter(props: Props) {
   const { environmentId, bots, close } = props;
   const gt = useGT();
   const session = useEnvironmentSessionId(environmentId);
-  const projects = taskProjectsOf(useSidebarProjectSnapshots(false)).filter(
-    (p) => p.environmentId === environmentId,
-  );
+  const isScratch = useIsScratchProjectGroup();
+  const projects = taskProjectsOf(
+    useSidebarProjectSnapshots(false).map((snapshot) =>
+      isScratch(snapshot) ? { ...snapshot, displayName: gt`No project` } : snapshot,
+    ),
+  ).filter((p) => p.environmentId === environmentId);
   const projectScope = useSidebarProjectScope();
   const active = projectScope?.find((s) => s.environmentId === environmentId)?.projectId;
+  const [origin] = useState(active);
+  const requested = props.focusProject ?? (props.desktop ?? props.follow)?.project;
   const [override, setOverride] = useState<{ active: ProjectId | undefined; id: ProjectId }>();
   const select = (id: ProjectId) => setOverride({ active, id });
   const selected =
     props.capture?.projectId ??
     (override && active === override.active
       ? override.id
-      : (projects.find(
-          (p) => p.id === (props.focusProject ?? (props.desktop ?? props.follow)?.project),
-        )?.id ?? active)) ??
+      : origin === active && requested
+        ? requested
+        : active) ??
     bots.find((b) => b.lead?.selected)?.projectId ??
     bots[0]?.projectId;
   const tab = props.initial;
   const project =
-    projects.find((p) => p.id === selected) ?? (props.capture ? undefined : projects[0]);
+    projects.find((p) => p.id === selected) ??
+    (props.capture || (requested && requested === selected) ? undefined : projects[0]);
   const access = useTasksWebAccess(environmentId);
+  useReportWorkProject(
+    environmentId,
+    access.canReadAgents && access.canReadTasks ? project?.id : undefined,
+  );
   const lead =
     project &&
     bots.find(
@@ -111,13 +142,15 @@ export default function WorkCenter(props: Props) {
       <WorkspaceViewLayout title={gt`Work center`} onNavigateBack={close}>
         <p className="pt-6 text-sm text-muted-foreground">
           {!project
-            ? gt`Add a project to see its agents and tasks.`
+            ? requested
+              ? gt`This project is unavailable. Select another project in the sidebar.`
+              : gt`Add a project to see its agents and tasks.`
             : gt`You need access to tasks and agents on this computer.`}
         </p>
       </WorkspaceViewLayout>
     );
   return (
-    <ForProject
+    <ScopedProject
       key={JSON.stringify([
         tab,
         session,
@@ -127,6 +160,7 @@ export default function WorkCenter(props: Props) {
         lead?.lead?.revision,
       ])}
       {...props}
+      changeTab={(key) => props.changeTab(key, project.id)}
       bots={bots.filter((b) => b.projectId === project.id && !b.agent.archivedAt)}
       project={project}
       projects={projects}
@@ -134,6 +168,26 @@ export default function WorkCenter(props: Props) {
       select={select}
       tab={tab}
     />
+  );
+}
+function workKey(
+  env: string,
+  session: string,
+  project: string,
+  tab: WorkTab,
+  lead: Bot | undefined,
+) {
+  return JSON.stringify([env, session, project, tab, lead?.agent.id, lead?.lead?.revision]);
+}
+function ScopedProject(props: Parameters<typeof ForProject>[0]) {
+  const session = useEnvironmentSessionId(props.environmentId);
+  const page = useWorkPosition(
+    session ? workKey(props.environmentId, session, props.project.id, props.tab, props.lead) : null,
+  );
+  return (
+    <WorkPosition value={page}>
+      <ForProject {...props} />
+    </WorkPosition>
   );
 }
 function ForProject({
@@ -162,6 +216,7 @@ function ForProject({
   const gt = useGT(),
     tabs = useWorkTabs(),
     navigate = useNavigate();
+  const session = useEnvironmentSessionId(environmentId);
   const [scope] = useState<LeadScope | null>(() =>
     lead?.lead?.selected
       ? { agentId: lead.agent.id, leadRevision: lead.lead.revision, projectId: project.id }
@@ -169,8 +224,9 @@ function ForProject({
   );
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState(false);
-  const [query, search] = useState("");
-  const [showShelf, toggleShelf] = useState(false);
+  const [searchText, search] = useWorkChoice("search", "");
+  const query = useDeferredValue(searchText.trim());
+  const [showShelf, toggleShelf] = useWorkChoice("handoff", false);
   const allowShelf = ["agents", "analytics", "board", "workspaces"].includes(tab);
   const [tool, launch] = useState<WorkTool | null>(null);
   const reconcileNow = useRef<() => void>(() => {});
@@ -178,13 +234,14 @@ function ForProject({
     follow?.project === project.id ? { kind: "case", id: follow.id } : null,
   );
   const [capturing, setCapturing] = useState(!!capture);
-  const [team, setTeam] = useState<string | null>(null);
+  const [team, setTeam] = useState<DirectionTarget | null>(null);
   const [auth, setAuth] = useState<LeadDirection | null>(null);
 
   const [focusTask, inspectJob] = useState<Overview["tasks"][number]["id"]>();
   const hidden = !!focusTask || capturing || !!view || team !== null || !!auth;
   const tasks = useOpenTask();
   const board = useBoardView(environmentId, project.id);
+  const monitor = useMonitorView(environmentId, project.id);
   const { urgent, talking } = useUrgentRequests(
     environmentId,
     project.id,
@@ -239,10 +296,12 @@ function ForProject({
           project.id,
           scope,
           workspaces,
-          permissions,
+          permissions && tab === "teams",
           () => gone,
           delta,
           workforce && ["board", "analytics", "inbox", "agents", "teams"].includes(tab),
+          tab === "store",
+          compare && (tab === "teams" || tab === "analytics"),
         );
         if (!gone) {
           snapshot = fresh;
@@ -287,7 +346,8 @@ function ForProject({
           return;
         }
         if (!change.agentsChanged && change.taskIds.length === 0) return;
-        for (const id of change.taskIds) modified.add(id);
+        if (tab === "store" && !change.agentsChanged) return;
+        if (tab !== "store") for (const id of change.taskIds) modified.add(id);
         schedule();
       },
       () => {
@@ -304,8 +364,11 @@ function ForProject({
       reconcileNow.current = () => {};
       window.removeEventListener("focus", focus);
     };
-  }, [project.id, scope, environmentId, workspaces, permissions, hidden, tab, workforce]);
-  const rows = useMemo(() => (data ? buildRows(data, bots) : []), [data, bots]);
+  }, [project.id, scope, environmentId, workspaces, permissions, hidden, tab, workforce, compare]);
+  const rows = useMemo(
+    () => (data && tab !== "store" ? buildRows(data, bots) : []),
+    [data, bots, tab],
+  );
   const minute = useNowMinute();
   const inbox = tab === "inbox" ? requests(urgent, rows, Date.parse(minute + "Z")) : [];
   const open = (row: Row) => {
@@ -313,7 +376,8 @@ function ForProject({
       launch({ kind: "variants", row });
       return;
     }
-    if (row.duty?.status === "held") return inspectJob(row.duty.taskId);
+    if (row.duty?.status === "held" && !row.process?.inputNotice)
+      return inspectJob(row.duty.taskId);
     const t = row.target;
     if (t.kind === "chat") {
       setView(t);
@@ -334,7 +398,7 @@ function ForProject({
       });
     else tasks.open(environmentId, t.task.id);
   };
-  const showTeam = (id?: string) => setTeam(id ?? "");
+  const showTeam = (target?: DirectionTarget) => setTeam(target ?? "");
   if (capture && capturing)
     return (
       <CaptureFromChat
@@ -349,7 +413,7 @@ function ForProject({
     );
   if (view)
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={<WorkLoading />}>
         <Workspace
           onAssignment={(id) => {
             setView(null);
@@ -366,12 +430,14 @@ function ForProject({
     );
   if (team !== null && lead)
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={<WorkLoading />}>
         <Direction
           page
           environmentId={environmentId}
           bot={lead}
-          initialId={team || undefined}
+          initialId={typeof team === "string" ? team || undefined : undefined}
+          seed={typeof team === "string" ? undefined : team}
+          {...(workspaces ? { openCase: (id: string) => setView({ kind: "case", id }) } : {})}
           onClose={() => setTeam(null)}
           openChat={() => chat(lead)}
         />
@@ -384,7 +450,7 @@ function ForProject({
         title={gt`Assignment history`}
         onNavigateBack={() => inspectJob(undefined)}
       >
-        <Suspense fallback={null}>
+        <Suspense fallback={<WorkLoading />}>
           <ScreensPanel
             key={project.id}
             environmentId={environmentId}
@@ -406,7 +472,9 @@ function ForProject({
       inset={false}
       {...(!auth && tab === "board"
         ? { switches: <BoardSwitch view={board} /> }
-        : { title: auth ? gt`Team permissions` : (chosen?.title ?? gt`Work center`) })}
+        : !auth && tab === "analytics"
+          ? { switches: <MonitorSwitch view={monitor} /> }
+          : { title: auth ? gt`Team permissions` : (chosen?.title ?? gt`Work center`) })}
       onNavigateBack={auth ? () => setAuth(null) : close}
       navigateOnEscape={false}
       toolbar={
@@ -424,80 +492,91 @@ function ForProject({
                 options={projects.map((p) => ({ id: p.id, name: p.name }))}
               />
             )}
-            {tab !== "screens" && (
-              <label className="flex min-w-0 w-36 items-center gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1.5 focus-within:ring-1 focus-within:ring-ring/40">
-                <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                <input
-                  type="search"
-                  aria-label={gt`Search`}
-                  value={query}
-                  onChange={(e) => search(e.target.value)}
-                  placeholder={gt`Search`}
-                  className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
-                />
-              </label>
-            )}
-            {["board", "agents", "analytics", "screens"].includes(tab) && (
-              <span className="pointer-events-none mx-2 hidden items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground min-[1340px]:flex">
-                <kbd className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px]">{gt`Space`}</kbd>
-                {gt`Preview`}
-              </span>
-            )}
-            {(tab === "analytics" || tab === "board") && impact && (
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                title={gt`Decision impact`}
-                aria-label={gt`Decision impact`}
-                onClick={() => launch({ kind: "impact" })}
-              >
-                <CombineIcon />
-              </Button>
-            )}
-            {allowShelf && (
-              <Button
-                size="icon-sm"
-                variant={showShelf ? "secondary" : "ghost"}
-                aria-pressed={showShelf}
-                title={gt`Handoff tray`}
-                aria-label={gt`Handoff tray`}
-                onClick={() => toggleShelf(!showShelf)}
-              >
-                <ArrowRightLeftIcon />
-              </Button>
-            )}
+            {tab !== "screens" && <WorkSearch query={searchText} search={search} />}
+            {tab === "board" && <BoardTools view={board} canCreate={access.canMutateTasks} />}
             <BrowserButton
               environmentId={environmentId}
               projectId={project.id}
               name={project.name}
               bots={bots}
             />
-            <PulseToggle environmentId={environmentId} projectId={project.id} name={project.name} />
             <PauseButton environmentId={environmentId} />
-            {tab === "board" && compare && (
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                title={gt`Get several variants`}
-                aria-label={gt`Get several variants`}
-                onClick={() => launch({ kind: "variants" })}
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant={allowShelf && showShelf ? "secondary" : "ghost"}
+                    aria-label={gt`More actions`}
+                    title={gt`More actions`}
+                  />
+                }
               >
-                <Columns2Icon />
-              </Button>
-            )}
-            {tab === "board" && <BoardTools view={board} canCreate={access.canMutateTasks} />}
-            {tab !== "screens" && tab !== "store" && (
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                title={gt`Refresh`}
-                aria-label={gt`Refresh`}
-                onClick={refresh}
-              >
-                <RefreshCwIcon />
-              </Button>
-            )}
-            <Button size="icon-sm" variant="ghost" aria-label={gt`Close`} onClick={close}>
+                <EllipsisIcon />
+              </MenuTrigger>
+              <MenuPopup align="end" className="min-w-56">
+                {allowShelf && (
+                  <MenuItem onClick={() => toggleShelf(!showShelf)}>
+                    <ArrowRightLeftIcon /> {showShelf ? gt`Hide handoff tray` : gt`Handoff tray`}
+                  </MenuItem>
+                )}
+                {(tab === "analytics" || tab === "board") && impact && (
+                  <MenuItem onClick={() => launch({ kind: "impact" })}>
+                    <CombineIcon /> {gt`Decision impact`}
+                  </MenuItem>
+                )}
+                {tab === "board" && compare && (
+                  <MenuItem onClick={() => launch({ kind: "variants" })}>
+                    <Columns2Icon /> {gt`Get several variants`}
+                  </MenuItem>
+                )}
+                <PulseToggle
+                  environmentId={environmentId}
+                  projectId={project.id}
+                  name={project.name}
+                />
+                {tab !== "screens" && tab !== "store" && (
+                  <MenuItem onClick={refresh}>
+                    <RefreshCwIcon />
+                    {gt`Refresh`}
+                  </MenuItem>
+                )}
+                {[
+                  "board",
+                  "agents",
+                  "analytics",
+                  "screens",
+                  "workspaces",
+                  "teams",
+                  "inbox",
+                  "store",
+                ].includes(tab) && (
+                  <>
+                    <MenuSeparator />
+                    <div className="flex items-center justify-between gap-6 px-2.5 py-1 text-xs text-muted-foreground">
+                      <span>{gt`Preview`}</span>
+                      <kbd>{gt`Space`}</kbd>
+                    </div>
+                    <div className="flex items-center justify-between gap-6 px-2.5 py-1 text-xs text-muted-foreground">
+                      <span>{gt`Browse previews`}</span>
+                      <kbd>← →</kbd>
+                    </div>
+                  </>
+                )}
+                <MenuSeparator />
+                <MenuItem onClick={close}>
+                  <XIcon />
+                  {gt`Close`}
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              className="@max-[37rem]/tasks-header:hidden"
+              aria-label={gt`Close`}
+              onClick={close}
+            >
               <XIcon />
             </Button>
           </div>
@@ -521,7 +600,7 @@ function ForProject({
           />
         </div>
       ) : (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-150">
+        <div className="aleph-surface flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
           <Tools value={{ launch, create: compare, impact }}>
             {tool && (
               <Suspense fallback={null}>
@@ -573,8 +652,43 @@ function ForProject({
                 )}
               </Suspense>
             )}
-            {["board", "agents", "analytics", "inbox", "screens"].includes(tab) && (
-              <QuickLook environmentId={environmentId} projectId={project.id} />
+            {[
+              "board",
+              "agents",
+              "analytics",
+              "inbox",
+              "screens",
+              "teams",
+              "workspaces",
+              "store",
+            ].includes(tab) && (
+              <QuickLook
+                environmentId={environmentId}
+                projectId={project.id}
+                bots={bots}
+                rows={rows}
+                open={open}
+                chat={chat}
+                onMap={
+                  tab === "analytics" || !session
+                    ? undefined
+                    : (key) => {
+                        const where = workKey(
+                          environmentId,
+                          session,
+                          project.id,
+                          "analytics",
+                          lead,
+                        );
+                        resetSearch(where);
+                        saveMap(where, {
+                          trail: [key],
+                          level: orders.find((k) => key.startsWith(k + ":")) ?? "agent",
+                        });
+                        changeTab("analytics");
+                      }
+                }
+              />
             )}
             {showShelf && allowShelf && (
               <Suspense fallback={null}>
@@ -608,7 +722,7 @@ function ForProject({
                 open={open}
               />
             ) : tab === "screens" ? (
-              <Suspense fallback={null}>
+              <Suspense fallback={<WorkLoading />}>
                 <ScreensPanel
                   key={project.id}
                   initialDesktop={desktop?.project === project.id ? desktop.id : undefined}
@@ -623,9 +737,9 @@ function ForProject({
                 />
               </Suspense>
             ) : !data ? (
-              <div className="p-6 text-sm text-muted-foreground">{!error && gt`Loading…`}</div>
+              !error && <WorkLoading />
             ) : tab === "store" ? (
-              <Suspense fallback={null}>
+              <Suspense fallback={<WorkLoading />}>
                 <Store
                   search={query}
                   context={{
@@ -656,6 +770,7 @@ function ForProject({
               />
             ) : (
               <ProcessDirectory
+                monitor={monitor}
                 clearSearch={() => search("")}
                 page={tab}
                 urgent={urgent}
@@ -671,6 +786,11 @@ function ForProject({
                 permissions={canGrant && permissions && access.canMutateTasks}
                 workspace={setView}
                 team={showTeam}
+                roster={(id) => {
+                  if (session)
+                    rememberTeam(workKey(environmentId, session, project.id, "teams", lead), id);
+                  changeTab("teams");
+                }}
                 grant={setAuth}
                 chat={chat}
                 open={open}

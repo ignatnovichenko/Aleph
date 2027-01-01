@@ -3,6 +3,8 @@ import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/con
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
 import { modelShortName } from "@t3tools/provider-core/modelShortName";
+import { codexCloudClient } from "@t3tools/provider-codex-cloud/client";
+export { CLOUD_DRIVER, CLOUD_MODEL, isCloudThreadId } from "@t3tools/provider-codex-cloud/client";
 import { cursorClient } from "@t3tools/provider-cursor/client";
 import { fxClient } from "@t3tools/provider-fx/client";
 import { kiroClient } from "@t3tools/provider-kiro/client";
@@ -57,6 +59,7 @@ export const providerClients = makeProviderClientRegistry([
     acpRegistryAgentIds: ["claude-acp"],
     settingsSchema: ClaudeSettings,
   },
+  codexCloudClient,
   cursorClient,
   fxClient,
   openCodeClient,

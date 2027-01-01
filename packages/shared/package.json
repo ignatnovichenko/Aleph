@@ -20,6 +20,7 @@
     "./socketFrameParts": "./src/socketFrameParts.ts",
     "./composerPullRequestMatches": "./src/composerPullRequestMatches.ts",
     "./themePalettes": "./src/themePalettes.ts",
+    "./alephPalette": "./src/alephPalette.ts",
     "./themeColors": "./src/themeColors.ts",
     "./themeFile": "./src/themeFile.ts",
     "./vscodeThemeImport": "./src/vscodeThemeImport.ts",

@@ -66,70 +66,72 @@ export function SidebarThreadHeader({
     : gt`New thread`;
 
   return (
-    <div className="isolate flex items-center gap-1">
-      <SidebarCompactSearch />
-      <div
-        className={cn(
-          "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground",
-          productSurface("sidebarProjects") === "upcomputer" && SIDEBAR_SEARCH_ROW_TEXT,
-        )}
-      >
-        <SearchIcon className="size-(--sidebar-icon-size) shrink-0 text-(--sidebar-icon-color)" />
-        <SidebarSearchInput
-          inputRef={searchInputRef}
-          query={searchQuery}
-          onQueryChange={onSearchQueryChange}
-          onFocus={onSearchFocus}
-          onKeyDown={onSearchKeyDown}
-          isSearching={isSearching}
-          resultKeys={searchResultKeys}
-          highlight={searchHighlight}
-        />
-        {isSearching ? (
-          <Button
-            type="button"
-            size="icon-micro"
-            variant="ghost-muted"
-            className="shrink-0"
-            aria-label={gt`Clear thread search`}
-            onClick={() => {
-              onClearSearch();
-              searchInputRef.current?.focus();
-            }}
-          >
-            <XIcon className="size-3" />
-          </Button>
+    <>
+      <div className="isolate flex items-center gap-1">
+        <SidebarCompactSearch />
+        <div
+          className={cn(
+            "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground",
+            productSurface("sidebarProjects") === "upcomputer" && SIDEBAR_SEARCH_ROW_TEXT,
+          )}
+        >
+          <SearchIcon className="size-(--sidebar-icon-size) shrink-0 text-(--sidebar-icon-color)" />
+          <SidebarSearchInput
+            inputRef={searchInputRef}
+            query={searchQuery}
+            onQueryChange={onSearchQueryChange}
+            onFocus={onSearchFocus}
+            onKeyDown={onSearchKeyDown}
+            isSearching={isSearching}
+            resultKeys={searchResultKeys}
+            highlight={searchHighlight}
+          />
+          {isSearching ? (
+            <Button
+              type="button"
+              size="icon-micro"
+              variant="ghost-muted"
+              className="shrink-0"
+              aria-label={gt`Clear thread search`}
+              onClick={() => {
+                onClearSearch();
+                searchInputRef.current?.focus();
+              }}
+            >
+              <XIcon className="size-3" />
+            </Button>
+          ) : null}
+        </div>
+        {/* The UpComputer surface moves these actions into its sidebar sections. */}
+        {productSurface("sidebarProjects") === "upstream" ? (
+          <div className="flex shrink-0 items-center">
+            {hasProjects ? projectScope : null}
+            <SidebarHeaderIconButton
+              label={gt`New thread`}
+              data-track="sidebar.new_thread"
+              tooltip={
+                showNewThreadInProjectHint ? (
+                  <span className="flex flex-col gap-0.5">
+                    <span>{newThreadLabel}</span>
+                    <span className="text-muted-foreground">
+                      {newThreadInProjectShortcutLabel
+                        ? gt`New thread in current project: Shift+click (${{ shortcut: newThreadInProjectShortcutLabel }})`
+                        : gt`New thread in current project: Shift+click`}
+                    </span>
+                  </span>
+                ) : (
+                  newThreadLabel
+                )
+              }
+              disabled={newThreadDisabled}
+              onClick={onNewThread}
+            >
+              <SquarePenIcon />
+            </SidebarHeaderIconButton>
+          </div>
         ) : null}
       </div>
-      {/* The UpComputer surface moves these actions into its sidebar sections. */}
-      {productSurface("sidebarProjects") === "upstream" ? (
-        <div className="flex shrink-0 items-center">
-          {hasProjects ? projectScope : null}
-          <SidebarHeaderIconButton
-            label={gt`New thread`}
-            data-track="sidebar.new_thread"
-            tooltip={
-              showNewThreadInProjectHint ? (
-                <span className="flex flex-col gap-0.5">
-                  <span>{newThreadLabel}</span>
-                  <span className="text-muted-foreground">
-                    {newThreadInProjectShortcutLabel
-                      ? gt`New thread in current project: Shift+click (${{ shortcut: newThreadInProjectShortcutLabel }})`
-                      : gt`New thread in current project: Shift+click`}
-                  </span>
-                </span>
-              ) : (
-                newThreadLabel
-              )
-            }
-            disabled={newThreadDisabled}
-            onClick={onNewThread}
-          >
-            <SquarePenIcon />
-          </SidebarHeaderIconButton>
-        </div>
-      ) : null}
-    </div>
+    </>
   );
 }
 

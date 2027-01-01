@@ -42,7 +42,7 @@ const handlers = McpToolAccess.toLayer(
         return yield* new TaskError({
           message: "Memory and task writes are unavailable in plan mode.",
         });
-      if (bot.threadId !== threadId && thread.projectId !== bot.projectId)
+      if (thread.projectId !== bot.projectId)
         return yield* new TaskError({
           message: `This chat is in a project ${bot.agent.name} isn't set up for, so its memory and tasks are unavailable here. Ask the user to open the bot's settings and choose its working project again.`,
         });
@@ -280,7 +280,13 @@ const handlers = McpToolAccess.toLayer(
       bot_history_search: McpToolAccess.readsAsCaller((input) =>
         result(
           Effect.gen(function* () {
-            const { bot } = yield* caller(false);
+            const { bot, thread } = yield* caller(false);
+            const related = yield* bots.conversationHistory(
+              bot,
+              thread.id,
+              input.query,
+              input.index ?? 0,
+            );
             const found = yield* threads.searchThread({
               threadId: bot.threadId,
               query: input.query,
@@ -288,6 +294,7 @@ const handlers = McpToolAccess.toLayer(
             });
             return {
               ...found,
+              ...(related.length ? { otherConversations: related } : {}),
               ...(found.match === null
                 ? {}
                 : {
@@ -313,7 +320,11 @@ const handlers = McpToolAccess.toLayer(
               return yield* new TaskError({
                 message: "The task would run in broader modes than this chat.",
               });
-            return yield* bots.assign({ agentId: bot.agent.id, ...input });
+            return yield* bots.assign({
+              ...input,
+              agentId: bot.agent.id,
+              sourceThreadId: thread.id,
+            });
           }),
         ),
       ),

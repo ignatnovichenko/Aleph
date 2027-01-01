@@ -1709,7 +1709,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
     if (artifact) {
       const label = hastPlainTextDeep(node);
       return environmentId ? (
-        <ArtifactMarkdownLink environmentId={environmentId} link={artifact} label={label} />
+        <ArtifactMarkdownLink
+          environmentId={environmentId}
+          link={artifact}
+          label={label}
+          standalone={
+            import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" && !!threadRef && leading && trailing
+          }
+        />
       ) : (
         <span>{label}</span>
       );

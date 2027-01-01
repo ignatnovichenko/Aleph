@@ -1428,7 +1428,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const agentSetupOfferPlaceholder = useAgentSetupOfferTyping(routeThreadRef.threadId)
     ? m(AGENT_SETUP_OFFER_COPY.typePlaceholder)
     : null;
-  const idlePlaceholder = useComposerIdlePlaceholder(
+  const { placeholder: idlePlaceholder, messageTarget } = useComposerIdlePlaceholder(
     routeThreadRef,
     activeThread,
     routeKind === "server",
@@ -1483,7 +1483,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? undefined
       : clampManagedRuntimeMode(managedPolicy, compatibleRuntimeMode, compatibleRuntimeModes);
 
+  const cloud =
+    selectedProviderEntry?.driverKind === "codex-cloud" ? selectedProviderEntry.snapshot : null;
+  const cloudBlock = !cloud
+    ? null
+    : cloud.statusPending
+      ? gt`Checking connection…`
+      : cloud.statusReason === "version_unsupported"
+        ? gt`Update Codex CLI to use --cloud, then refresh the connection.`
+        : cloud.auth.status === "unauthenticated"
+          ? gt`Run codex login and sign in with ChatGPT on this computer.`
+          : cloud.status !== "ready" || !cloud.installed
+            ? gt`Check Codex Cloud in provider settings.`
+            : null;
   const providerSendBlockReason =
+    cloudBlock ??
     getAntigravitySendBlockReason(selectedProviderEntry?.snapshot, selectedModel, m) ??
     (selectedProviderEntry?.driverKind === "opencode" && selectedModel.trim().length === 0
       ? gt`Choose an OpenCode model before sending.`
@@ -3613,7 +3627,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isBotChat = useIsCompactComposerChat(environmentId, activeThreadId);
   const isComposerCompactRow = isComposerCompact({
     isBotChat,
-    enabled: settings.composerCompact,
+    // Aleph keeps the model and permissions visible even at rest. The same
+    // editor and send actions survive resizing, attachments and theme changes.
+    enabled: import.meta.env.VITE_ALEPH_DISTRIBUTION !== "1" && settings.composerCompact,
     hasMultilinePrompt,
     hasLongPrompt,
     hasAttachments:
@@ -5740,8 +5756,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     answeringQuestion={activePendingProgress !== null}
                     // Switching threads lands focus here, so the label names the thread.
                     ariaLabel={
-                      activeThread
-                        ? gt`Message ${{ title: activeThread.title }}`
+                      messageTarget
+                        ? gt`Message ${{ title: messageTarget }}`
                         : gt({ context: "noun, label of the message input" })`Message`
                     }
                     suggestionListId={composerSuggestionListId}

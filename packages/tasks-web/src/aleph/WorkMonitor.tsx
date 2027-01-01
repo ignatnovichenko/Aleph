@@ -1,18 +1,18 @@
+import { ActivitySummary } from "./ActivitySummary.tsx";
 import { useNowMinute } from "../../../../apps/web/src/hooks/useNowMinute.ts";
 import { WorkActions } from "./WorkActions.tsx";
-import { quickLook } from "./QuickLook.tsx";
-import { useState, type ReactNode, lazy, Suspense } from "react";
+import { quickLook, previewWork } from "./QuickLook.tsx";
+import { useWorkChoice, useWorkScroll } from "./WorkPosition.tsx";
+import { WorkLoading } from "./WorkSearch.tsx";
+import type { workspaceRoles } from "@t3tools/client-runtime/workspace-operations";
+import { type ReactNode, lazy, Suspense } from "react";
 import { useGT } from "gt-react";
 import {
   ArrowUpRightIcon,
-  ListIcon,
-  WaypointsIcon,
   ChevronRightIcon,
-  InboxIcon,
   LayersIcon,
   MessagesSquareIcon,
   UsersRoundIcon,
-  BotIcon,
   PlusIcon,
   XIcon,
   MonitorIcon,
@@ -24,11 +24,10 @@ import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { BotAvatar } from "../bots/botData.tsx";
 import { useTasksWebAccess } from "../environmentApi.ts";
 import type { DirectoryProps } from "./ProcessDirectory.tsx";
-import { matches, metadataOf, type Row, type Lane } from "./workCenterModel.ts";
+import { matches, metadataOf, rosterOrigin, type Row, type Lane } from "./workCenterModel.ts";
 import { ShortDate, StatusMark, useLanes } from "./WorkBoard.tsx";
 
-import { useEnvironmentSessionId } from "../../../../apps/web/src/state/session.ts";
-import { recallMap, leaveMap, showMap } from "./atlasState.ts";
+const WorkLoad = lazy(() => import("./WorkLoad.tsx"));
 const Atlas = lazy(() => import("./Atlas.tsx"));
 type Source = {
   key: string;
@@ -42,6 +41,7 @@ type Source = {
 };
 export type MonitorModel = {
   directory: DirectoryProps;
+  membership: ReturnType<typeof workspaceRoles>["byPerson"];
   teams: readonly LeadDirection[];
   owned: ReadonlyMap<string, readonly Row[]>;
   active: ReadonlySet<string>;
@@ -55,39 +55,44 @@ function Activity({ row, onOpen }: { row: Row; onOpen: () => void }) {
     lanes = useLanes();
   const who = row.bot;
   const task = row.task;
-  const hint = row.variants
-    ? gt`Compare results`
-    : row.duty?.status === "held"
-      ? gt`Review handover`
-      : row.duty?.status === "queued" && row.duty.needsScreen
-        ? gt`Waiting for a desktop`
-        : row.request
-          ? gt`Open conversation`
-          : row.team?.run?.queuePausedAt
-            ? gt`Queue paused`
-            : row.team?.run?.budgetHold
-              ? gt`Budget paused`
-              : row.lane === "blocked" && task?.latestRunStatus === "failed"
-                ? gt`Run failed`
-                : row.process?.phase === "changed"
-                  ? gt`Sources changed`
-                  : row.members?.length
-                    ? gt`Parallel work` + " · " + row.members.length
-                    : row.discussion
-                      ? row.discussion.names.join(", ")
-                      : (row.team?.brief.team?.name ??
-                        (row.task?.audience === "person" ? gt`My task` : ""));
+  const hint = row.team?.inputHold
+    ? gt`Sources changed`
+    : row.process?.inputNotice
+      ? gt`Sources changed` + " · " + gt`Step` + " " + (row.process.inputNotice.from + 1)
+      : row.variants
+        ? gt`Compare results`
+        : row.duty?.status === "held"
+          ? gt`Review handover`
+          : row.duty?.status === "queued" && row.duty.needsScreen
+            ? gt`Waiting for a desktop`
+            : row.request
+              ? gt`Open conversation`
+              : row.team?.run?.queuePausedAt
+                ? gt`Queue paused`
+                : row.team?.run?.budgetHold
+                  ? gt`Budget paused`
+                  : row.lane === "blocked" && task?.latestRunStatus === "failed"
+                    ? gt`Run failed`
+                    : row.process?.phase === "changed"
+                      ? gt`Sources changed`
+                      : row.members?.length
+                        ? gt`Parallel work` + " · " + row.members.length
+                        : row.discussion
+                          ? row.discussion.names.join(", ")
+                          : (row.team?.brief.team?.name ??
+                            (row.task?.audience === "person" ? gt`My task` : ""));
   const stage = row.process;
   const minute = useNowMinute();
   const deadline = row.lane !== "done" ? row.team?.brief.deadline : null;
-  const caption = [stage?.method.name, row.step, hint]
+  const changed = !!(row.process?.inputNotice || row.team?.inputHold);
+  const caption = [stage?.method.name, row.step, changed ? "" : hint]
     .filter((s, i, a) => s && s !== row.title && a.indexOf(s) === i)
     .join(" · ");
   return (
     <div className="group/actions relative">
       <button
         type="button"
-        className="group flex w-full items-start gap-3 rounded-lg px-2 py-3 text-start hover:bg-foreground/[0.035] focus-visible:bg-muted"
+        className="aleph-row group flex w-full items-start gap-3 rounded-lg px-2 py-3 text-start hover:bg-foreground/[0.035] focus-visible:bg-muted"
         {...quickLook({ kind: "task", row, open: onOpen })}
         onClick={onOpen}
       >
@@ -100,15 +105,15 @@ function Activity({ row, onOpen }: { row: Row; onOpen: () => void }) {
           <StatusMark lane={row.lane} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="line-clamp-2 text-sm leading-5 font-medium wrap-anywhere" dir="auto">
+          <span className="text-sm leading-5 font-medium wrap-anywhere" dir="auto">
             {row.title}
           </span>
           {caption && (
-            <span className="mt-1 block truncate text-xs leading-4 text-muted-foreground">
+            <span className="mt-1 block text-xs leading-5 wrap-anywhere text-muted-foreground">
               {caption}
             </span>
           )}
-          <span className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
             {who && (
               <>
                 <BotAvatar
@@ -119,6 +124,11 @@ function Activity({ row, onOpen }: { row: Row; onOpen: () => void }) {
                 />
                 <span className="truncate">{who.agent.name}</span>
               </>
+            )}
+            {changed && (
+              <span className="ms-1 inline-flex items-center gap-1 rounded-md bg-amber-500/[0.08] px-1.5 py-0.5 text-[11px] text-amber-800 dark:text-orange-200">
+                {hint}
+              </span>
             )}
             {stage && (
               <span className="ms-auto flex items-center gap-1.5 tabular-nums">
@@ -156,11 +166,14 @@ function Activity({ row, onOpen }: { row: Row; onOpen: () => void }) {
           >
             <ShortDate value={deadline ?? row.stamp} />
           </span>
-          <ChevronRightIcon className="size-3 text-muted-foreground opacity-0 group-hover:opacity-100" />
+          <span className="w-6" />
         </span>
       </button>
-      <div className="absolute end-1 top-2 hidden items-center rounded-md bg-popover shadow-sm ring-1 ring-border group-hover/actions:flex group-focus-within/actions:flex">
-        <WorkActions row={row} />
+      <div className="absolute end-1 top-2.5 flex items-center text-muted-foreground opacity-0 group-hover/actions:opacity-100 group-focus-within/actions:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:none)]:opacity-100">
+        <WorkActions
+          row={row}
+          menu={{ parcel: null, preview: () => previewWork({ kind: "task", row, open: onOpen }) }}
+        />
       </div>
     </div>
   );
@@ -178,8 +191,8 @@ function Stream({
   closed?: boolean;
 }) {
   const gt = useGT();
-  const [shown, show] = useState(!closed);
-  const [limit, more] = useState(12);
+  const [shown, show] = useWorkChoice("monitor:group:" + label, !closed);
+  const [limit, more] = useWorkChoice("monitor:limit:" + label, 12);
   if (!rows.length) return null;
   return (
     <section className="mb-4">
@@ -217,42 +230,16 @@ function Stream({
 }
 
 export function WorkMonitor(model: MonitorModel) {
-  const gt = useGT(),
-    d = model.directory;
-  const session = useEnvironmentSessionId(d.environmentId);
-  const stateKey = JSON.stringify([d.environmentId, d.projectId, session]);
-  const [spatial, set] = useState(() => !!recallMap(stateKey));
+  const { stateKey, spatial, matrix } = model.directory.monitor;
   return (
     <>
-      <div className="mx-4 mb-2 flex shrink-0 items-center gap-1">
-        <Button
-          variant={spatial ? "ghost" : "secondary"}
-          size="xs"
-          aria-pressed={!spatial}
-          onClick={() => {
-            leaveMap(stateKey);
-            set(false);
-          }}
-        >
-          <ListIcon />
-          {gt`Activity`}
-        </Button>
-        <Button
-          variant={spatial ? "secondary" : "ghost"}
-          size="xs"
-          aria-pressed={spatial}
-          onClick={() => {
-            showMap(stateKey);
-            set(true);
-          }}
-        >
-          <WaypointsIcon />
-          {gt`Work map`}
-        </Button>
-      </div>
       {spatial ? (
-        <Suspense fallback={null}>
+        <Suspense fallback={<WorkLoading />}>
           <Atlas key={stateKey} stateKey={stateKey} model={model} />
+        </Suspense>
+      ) : matrix ? (
+        <Suspense fallback={<WorkLoading />}>
+          <WorkLoad {...model} />
         </Suspense>
       ) : (
         <Timeline {...model} />
@@ -271,16 +258,19 @@ function Timeline({
   const gt = useGT(),
     lanes = useLanes();
   const access = useTasksWebAccess(d.environmentId);
-  const [section, switchTo] = useState<Section>("agents");
-  const [key, select] = useState("");
-  const [all, expand] = useState(false);
-  const [mode, setMode] = useState<"current" | "action" | "done">("current");
+  const [section, switchTo] = useWorkChoice<Section>("monitor:section", "agents");
+  const [key, select] = useWorkChoice("monitor:key", "");
+  const [all, expand] = useWorkChoice("monitor:all", false);
+  const [mode, setMode] = useWorkChoice<"current" | "action" | "done">("monitor:mode", "current");
+  const scroll = useWorkScroll("monitor:" + section);
+  const rail = useWorkScroll("monitor:people:" + section);
   const query = d.search.trim().toLocaleLowerCase();
   const projected = [...d.urgent, ...d.rows];
   const open = projected.filter((r) => r.lane !== "done");
   const pending = open.filter((r) => r.lane === "blocked" || r.lane === "review");
   const sources: Record<Section, Source[]> = { agents: [], teams: [], workspaces: [] };
   const byMethod = new Map<string, Row[]>();
+  const byRoster = new Map<string, Row[]>();
   const byTeam = new Map<string, Row[]>();
   const byAgent = new Map<string, Map<string, Row>>();
   const link = (agent: string, r: Row) => {
@@ -297,6 +287,8 @@ function Timeline({
     const method = r.process?.method.id ?? r.discussion?.methodId;
     if (method) append(byMethod, method, r);
     if (r.team) append(byTeam, r.team.id, r);
+    const origin = rosterOrigin(r.task, r.duty);
+    if (origin) append(byRoster, origin.id, r);
     if (r.bot) link(r.bot.agent.id, r);
     // A completed joint discussion also belongs to each participant's history.
     if (r.lane === "done") {
@@ -349,10 +341,23 @@ function Timeline({
         open: () => d.team(t.id),
         action: gt`Open team`,
       });
+  for (const { roster, archived } of d.data.personnel?.crews ?? []) {
+    const entries = byRoster.get(roster.id) ?? [];
+    if (archived && !entries.length) continue;
+    sources.teams.push({
+      key: "r:" + roster.id,
+      name: roster.name + (archived ? " · " + gt`Archived` : ""),
+      live: entries.some((row) => row.lane === "running"),
+      node: <UsersRoundIcon className="size-4 text-muted-foreground" />,
+      rows: entries,
+      open: () => d.roster(roster.id),
+      action: gt`Open team`,
+    });
+  }
   const kinds = [
-    { id: "agents", name: gt`Agents`, icon: BotIcon },
-    { id: "workspaces", name: gt`Workspaces`, icon: LayersIcon },
-    { id: "teams", name: gt`Teams`, icon: UsersRoundIcon },
+    { id: "agents", name: gt`Agents` },
+    { id: "workspaces", name: gt`Workspaces` },
+    { id: "teams", name: gt`Teams` },
   ] as const;
   const selected = sources[section].find((s) => s.key === key);
   // Group by source first, then project back into the chronological feed.
@@ -426,99 +431,48 @@ function Timeline({
   const desktops = duty.filter((a) => a.screen);
   const held = duty.filter((a) => a.status === "held");
   const group = (lane: Lane) => work.filter((row) => row.lane === lane);
-  // One short mark per agent or process. Large directories use the same
-  // proportions in three spans so the header stays cheap when the team grows.
-  const strip = (parts: Array<[number, string, string]>) => {
-    const total = parts.reduce((sum, [n]) => sum + n, 0);
-    return (
-      <span
-        className="mt-2.5 flex h-[4px] gap-0.5 overflow-hidden rounded-sm bg-transparent"
-        role="img"
-        aria-label={parts
-          .filter(([n]) => n)
-          .map(([n, , label]) => label + " · " + n)
-          .join("   ")}
-      >
-        {parts.map(
-          ([n, color, label]) =>
-            n > 0 && (
-              <span key={label} style={{ flex: n }} className="flex min-w-[2px] gap-0.5">
-                {Array.from({ length: total <= 20 ? n : 1 }, (_, j) => (
-                  <span className={"flex-1 rounded-full " + color} key={j} />
-                ))}
-              </span>
-            ),
-        )}
-      </span>
-    );
-  };
   return (
-    <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-both">
+    <div
+      ref={scroll}
+      className="aleph-scroll scrollbar-gutter-both @container flex min-h-0 flex-1 flex-col overflow-y-auto"
+    >
       <div className="mx-auto w-full max-w-[1320px] px-4 pb-7 @3xl:px-6">
-        <div className="mb-3 mt-2 grid grid-cols-2 gap-1 rounded-2xl bg-foreground/[0.036] p-1.5 @2xl:grid-cols-4">
-          {kinds.map(({ name, id, icon: Icon }) => {
-            const total = sources[id].length,
-              busy = sources[id].filter((r) => r.live).length,
-              waiting = sources[id].filter(
+        <div className="@container/signals mb-3 mt-1">
+          <div className="grid gap-1 rounded-[20px] bg-foreground/[0.022] p-1 ring-1 ring-inset ring-foreground/5 @min-[330px]/signals:grid-cols-2 @min-[730px]/signals:grid-cols-4">
+            {kinds.map(({ name, id }) => {
+              const total = sources[id].length,
+                busy = sources[id].filter((r) => r.live).length;
+              const awaiting = sources[id].filter(
                 (s) => !s.live && s.rows.some((r) => r.lane === "blocked" || r.lane === "review"),
               ).length;
-            return (
-              <button
-                type="button"
-                key={id}
-                aria-pressed={id === section}
-                onClick={() => openSection(id)}
-                className={
-                  "min-w-0 rounded-[11px] px-3.5 py-3 text-start transition-colors " +
-                  (id === section
-                    ? "bg-background shadow-xs ring-1 ring-black/[0.05] dark:bg-white/10"
-                    : "hover:bg-foreground/5")
-                }
-              >
-                <span className="flex items-center gap-2 text-[13px]">
-                  <Icon className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{name}</span>
-                </span>
-                <span className="mt-2 flex items-baseline gap-1 text-[22px] leading-7 font-semibold tracking-tight tabular-nums">
-                  {busy}
-                  <span className="text-[13px] font-normal text-muted-foreground">/ {total}</span>
-                  <span className="ms-1 truncate text-xs font-normal tracking-normal text-muted-foreground">{gt`In progress`}</span>
-                </span>
-                {strip([
-                  [busy, "bg-emerald-500", gt`In progress`],
-                  [waiting, "bg-orange-500", gt`Needs you`],
-                  [total - busy - waiting, "bg-foreground/10", gt`Other`],
-                ])}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => d.navigate("inbox")}
-            className="group min-w-0 rounded-[11px] px-3.5 py-3 text-start hover:bg-foreground/5"
-          >
-            <span className="flex items-center gap-2 text-[13px]">
-              <InboxIcon className="size-4 shrink-0 text-muted-foreground" />
-              <span className="truncate">{gt`Inbox`}</span>
-              <ArrowUpRightIcon className="ms-auto size-3.5 text-muted-foreground" />
-            </span>
-            <span className="mt-2 flex items-baseline gap-2 text-[22px] leading-7 font-semibold tracking-tight tabular-nums">
-              {pending.length}
-              <span className="truncate text-xs font-normal tracking-normal text-muted-foreground">{gt`Needs you`}</span>
-            </span>
-            {strip([
-              [
-                pending.filter((r) => r.lane === "blocked").length,
-                lanes.blocked.dot,
-                lanes.blocked.title,
-              ],
-              [
-                pending.filter((r) => r.lane === "review").length,
-                lanes.review.dot,
-                lanes.review.title,
-              ],
-            ])}
-          </button>
+              return (
+                <ActivitySummary
+                  key={id}
+                  name={name}
+                  total={total}
+                  selected={id === section}
+                  open={() => openSection(id)}
+                  first={{ count: busy, label: gt`In progress`, ink: "work" }}
+                  second={{ count: awaiting, label: gt`Needs you`, ink: "input" }}
+                />
+              );
+            })}
+            <ActivitySummary
+              name={gt`Inbox`}
+              total={pending.length}
+              open={() => d.navigate("inbox")}
+              first={{
+                count: pending.filter((r) => r.lane === "review").length,
+                label: lanes.review.title,
+                ink: "ready",
+              }}
+              second={{
+                count: pending.filter((r) => r.lane === "blocked").length,
+                label: lanes.blocked.title,
+                ink: "input",
+              }}
+            />
+          </div>
         </div>
         {duty.length > 0 && (
           <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-1.5 pb-3 text-xs text-muted-foreground">
@@ -568,7 +522,7 @@ function Timeline({
                 <ArrowUpRightIcon />
               </Button>
             </div>
-            <div className="max-h-60 overflow-y-auto @3xl:max-h-[68vh]">
+            <div ref={rail} className="aleph-scroll max-h-60 overflow-y-auto @3xl:max-h-[68vh]">
               {items.map((s) => (
                 <div
                   key={s.key}
@@ -664,7 +618,7 @@ function Timeline({
           </aside>
           <main
             key={selected?.key ?? section}
-            className="min-w-0 @3xl:col-start-1 @3xl:row-start-1"
+            className="aleph-reveal min-w-0 @3xl:col-start-1 @3xl:row-start-1"
           >
             {selected && (
               <div className="mb-2 flex items-center gap-2.5 rounded-lg bg-muted/50 px-3 py-2">

@@ -495,6 +495,8 @@ export function AppSidebarLayout({
     ...sidebarToggleStyle,
   } as CSSProperties;
 
+  const rail = <SidebarRail onDoubleClick={adaptiveSidebar?.reset ?? resetSidebarWidth} />;
+  const separateRail = import.meta.env.VITE_ALEPH_DISTRIBUTION === "1";
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
@@ -507,11 +509,14 @@ export function AppSidebarLayout({
       >
         {showSidebar ? (
           <>
-            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
+            {import.meta.env.VITE_ALEPH_DISTRIBUTION !== "1" ? (
+              <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
+            ) : null}
             <Sidebar
               side="left"
               collapsible="offcanvas"
               data-app-sidebar=""
+              desktopRail={separateRail ? rail : undefined}
               {...sidebarArea}
               role="navigation"
               aria-label={gt`Threads`}
@@ -529,7 +534,7 @@ export function AppSidebarLayout({
               style={sidebarToggleStyle}
             >
               <ThreadSidebar routeReveal={sidebarRouteReveal} />
-              <SidebarRail onDoubleClick={adaptiveSidebar?.reset ?? resetSidebarWidth} />
+              {separateRail ? null : rail}
             </Sidebar>
           </>
         ) : null}

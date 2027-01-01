@@ -1,0 +1,147 @@
+/* Only Aleph work surfaces. Up's own color variables and contrast settings
+   follow the user's theme. No animation clock runs on an idle surface. */
+@layer components {
+  .aleph-surface {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--foreground) 17%, transparent) transparent;
+    scrollbar-gutter: auto;
+  }
+  .aleph-surface :where(button, summary, [tabindex]):focus-visible:not([data-slot]) {
+    outline: 2px solid color-mix(in srgb, var(--ring) 80%, transparent);
+    outline-offset: -2px;
+    border-radius: 0.45rem;
+  }
+  .aleph-surface :where(button, a, summary) {
+    touch-action: manipulation;
+  }
+  .aleph-surface :where(button, input, [tabindex]) {
+    scroll-margin-block: 0.45rem;
+  }
+  .aleph-surface :where(.aleph-scroll) {
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+    scrollbar-color: transparent transparent;
+  }
+  .aleph-surface .aleph-scroll:is(:hover, :focus-within) {
+    scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
+  }
+  [data-aleph-ready] {
+    outline: 1.5px dashed color-mix(in srgb, var(--foreground) 34%, transparent);
+    outline-offset: -2px;
+  }
+  [data-aleph-over] {
+    background: color-mix(in srgb, var(--primary) 11%, var(--background)) !important;
+    outline: 2px solid color-mix(in srgb, var(--primary) 72%, transparent) !important;
+    outline-offset: -2px;
+    box-shadow: 0 6px 18px rgb(0 0 0/7%);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .aleph-reveal {
+      animation: aleph-reveal 175ms cubic-bezier(0.16, 0.76, 0.22, 1) both;
+    }
+    .aleph-surface :where(.aleph-scroll) {
+      transition: scrollbar-color 180ms ease-out;
+    }
+    .aleph-surface :where(.aleph-row) {
+      transition:
+        background-color 140ms,
+        box-shadow 140ms,
+        opacity 140ms;
+    }
+    .aleph-surface :where(.aleph-progress) {
+      transition:
+        width 260ms cubic-bezier(0.17, 0.8, 0.24, 1),
+        background-color 140ms;
+    }
+    .aleph-surface :where(.aleph-staged) {
+      animation: aleph-reveal 180ms cubic-bezier(0.22, 0.7, 0.25, 1) 105ms backwards;
+    }
+    [data-aleph-over] {
+      animation: aleph-accept 160ms ease-out;
+    }
+  }
+  @keyframes aleph-reveal {
+    from {
+      opacity: 0;
+      translate: 0 4px;
+    }
+    to {
+      opacity: 1;
+      translate: 0 0;
+    }
+  }
+  @keyframes aleph-accept {
+    from {
+      outline-offset: -6px;
+    }
+    to {
+      outline-offset: -2px;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .aleph-follow {
+    animation: aleph-route 540ms cubic-bezier(0.27, 0.58, 0.3, 1) both;
+  }
+  .aleph-follow[data-side="right"] {
+    animation-direction: reverse;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aleph-follow {
+    display: none;
+  }
+}
+@keyframes aleph-route {
+  from {
+    stroke-dashoffset: 12;
+    opacity: 0;
+  }
+  20%,
+  75% {
+    opacity: 1;
+  }
+  to {
+    stroke-dashoffset: -100;
+    opacity: 0;
+  }
+}
+
+@layer components {
+  .aleph-assemble::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(
+        ellipse at 38% 18%,
+        color-mix(in srgb, #89a5f2 10%, transparent),
+        transparent 29%
+      ),
+      radial-gradient(
+        ellipse at 61% 15%,
+        color-mix(in srgb, #9acbbf 8%, transparent),
+        transparent 31%
+      );
+  }
+  .aleph-seat {
+    background: var(--background);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .aleph-seat {
+      animation: aleph-seat-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    }
+    .aleph-assemble button:active {
+      scale: 0.98;
+    }
+    @keyframes aleph-seat-in {
+      from {
+        transform: translateY(4px) scale(0.8);
+        opacity: 0;
+      }
+    }
+  }
+}

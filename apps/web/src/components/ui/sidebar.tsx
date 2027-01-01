@@ -311,6 +311,7 @@ function Sidebar({
   variant = "sidebar",
   collapsible = "offcanvas",
   resizable = false,
+  desktopRail,
   className,
   children,
   ...props
@@ -319,6 +320,8 @@ function Sidebar({
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
   resizable?: boolean | SidebarResizableOptions;
+  /** Keep a drag handle outside a scrolling or filtered inner surface. */
+  desktopRail?: React.ReactNode;
 }) {
   const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
   const gt = useGT();
@@ -447,6 +450,7 @@ function Sidebar({
           >
             {children}
           </div>
+          {desktopRail}
         </div>
       </div>
       {offcanvasCollapsed && side === "left" && resolvedResizable && (

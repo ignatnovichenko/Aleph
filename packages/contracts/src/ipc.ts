@@ -1207,6 +1207,9 @@ export type AlephBarReview = {
 /** Native, local-only work strip. No bridge or permission token is exposed to its window. */
 export type AlephPulse = {
   readonly scope: string;
+  readonly dark: boolean;
+  readonly leadAddress: string;
+  readonly issue: "answer" | "discussion" | "original" | "none";
   readonly ru: boolean;
   readonly project: string;
   readonly lead: string;
@@ -1222,10 +1225,18 @@ export type AlephPulse = {
   readonly busy: boolean;
   readonly paused: boolean;
   readonly allowPause: boolean;
-  readonly update?: { readonly id: number; readonly text: string } | undefined;
+  readonly update?:
+    | {
+        readonly id: number;
+        readonly address: string;
+        readonly text?: string;
+        readonly note: string;
+      }
+    | undefined;
 };
 export type AlephPulseAction = {
   readonly scope: string;
+  readonly address: string;
   readonly action:
     | "close"
     | "message"
@@ -1236,6 +1247,7 @@ export type AlephPulseAction = {
     | "lead"
     | "pause"
     | "previous"
+    | "focus"
     | "next";
   readonly item: string;
   readonly text: string;

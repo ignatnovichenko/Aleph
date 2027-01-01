@@ -12,7 +12,8 @@ import {
   useResizeImageAttachments,
 } from "../../hooks/useResizeImageAttachments";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, MoonIcon, SunIcon } from "lucide-react";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
@@ -650,7 +651,8 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu
       ? [gt`Show skills in slash menu`]
       : []),
-    ...(settings.composerCompact !== DEFAULT_UNIFIED_SETTINGS.composerCompact
+    ...(import.meta.env.VITE_ALEPH_DISTRIBUTION !== "1" &&
+    settings.composerCompact !== DEFAULT_UNIFIED_SETTINGS.composerCompact
       ? [gt`Full composer in bot chats`]
       : []),
     ...(settings.composerRichTextEnabled !== DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled
@@ -950,6 +952,48 @@ function AutoSettleDaysInput({
   );
 }
 
+/** Uses the appearance store shared with the full palette editor and the desktop shell. */
+function AlephThemeSetting() {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const { resolvedTheme, setAppearanceMode } = useTheme();
+  return (
+    <SettingsSection id="aleph-appearance" title={gt`Appearance`}>
+      <SettingsRow
+        {...setting("aleph-theme")}
+        control={
+          <ToggleGroup
+            aria-label={gt`Theme appearance`}
+            data-aleph-appearance=""
+            value={[resolvedTheme]}
+            onValueChange={([next]) => {
+              if (next !== "light" && next !== "dark") return;
+              if (!setAppearanceMode(next)) {
+                toastManager.add(
+                  stackedThreadToast({
+                    type: "error",
+                    title: gt`Couldn’t save theme selection`,
+                    description: gt`Try again.`,
+                  }),
+                );
+              }
+            }}
+          >
+            <Toggle value="light" data-track="settings.appearance.light">
+              <SunIcon aria-hidden="true" />
+              {gt`Light`}
+            </Toggle>
+            <Toggle value="dark" data-track="settings.appearance.dark">
+              <MoonIcon aria-hidden="true" />
+              {gt`Dark`}
+            </Toggle>
+          </ToggleGroup>
+        }
+      />
+    </SettingsSection>
+  );
+}
+
 export function GeneralSettingsPanel() {
   const gt = useGT();
   const m = useMessages();
@@ -965,6 +1009,7 @@ export function GeneralSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      {import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" ? <AlephThemeSetting /> : null}
       <SettingsSection id="notifications" title={gt`Notifications`}>
         <NotificationSettings />
         <WebPushSettings />
@@ -1432,27 +1477,29 @@ export function ChatSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="composer" title={gt`Composer`}>
-        <SettingsRow
-          {...setting("composer-compact")}
-          description={gt`Show the model and other controls in bot chats too, instead of one line that grows as you write.`}
-          resetAction={
-            settings.composerCompact !== DEFAULT_UNIFIED_SETTINGS.composerCompact ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset full composer in bot chats to default`}
-                onClick={() =>
-                  updateSettings({ composerCompact: DEFAULT_UNIFIED_SETTINGS.composerCompact })
-                }
+        {import.meta.env.VITE_ALEPH_DISTRIBUTION !== "1" ? (
+          <SettingsRow
+            {...setting("composer-compact")}
+            description={gt`Show the model and other controls in bot chats too, instead of one line that grows as you write.`}
+            resetAction={
+              settings.composerCompact !== DEFAULT_UNIFIED_SETTINGS.composerCompact ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset full composer in bot chats to default`}
+                  onClick={() =>
+                    updateSettings({ composerCompact: DEFAULT_UNIFIED_SETTINGS.composerCompact })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                checked={!settings.composerCompact}
+                onCheckedChange={(checked) => updateSettings({ composerCompact: !checked })}
+                aria-label={gt`Full composer in bot chats`}
               />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={!settings.composerCompact}
-              onCheckedChange={(checked) => updateSettings({ composerCompact: !checked })}
-              aria-label={gt`Full composer in bot chats`}
-            />
-          }
-        />
+            }
+          />
+        ) : null}
         <SettingsRow
           {...setting("composer-rich-text")}
           description={gt`Show formatted Markdown as you type.`}

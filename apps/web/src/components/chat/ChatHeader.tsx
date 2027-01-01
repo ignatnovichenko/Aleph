@@ -13,6 +13,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
+import { useChatBot } from "@t3tools/tasks-web/feature";
+import { alephConversationTitle } from "../../alephPrincipal";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import { ChevronDownIcon } from "lucide-react";
 import {
@@ -61,6 +63,7 @@ interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
+  isPrincipal?: boolean;
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
@@ -90,6 +93,7 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
+  isPrincipal,
   activeThreadLinkOrigin,
   isServerThread,
   activeProject,
@@ -103,6 +107,20 @@ export const ChatHeader = memo(function ChatHeader({
 }: ChatHeaderProps) {
   const gt = useGT();
   const m = useMessages();
+  const topicOwner = useChatBot(
+    isServerThread &&
+      import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" &&
+      activeThreadTitle === "New thread"
+      ? scopeThreadRef(activeThreadEnvironmentId, activeThreadId)
+      : null,
+  );
+  const displayTitle = alephConversationTitle(
+    activeThreadTitle,
+    !!isPrincipal,
+    m,
+    topicOwner?.conversations?.find((c) => c.threadId === activeThreadId),
+  );
+  const projectAfterTitle = isPrincipal && showsUpComputerComposerContextRow();
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
@@ -303,6 +321,7 @@ export const ChatHeader = memo(function ChatHeader({
     // window drag region and holds the panel controls.
     <div
       ref={breadcrumbContainerRef}
+      data-aleph-principal-header={projectAfterTitle ? "" : undefined}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3 has-[[data-chat-header-hidden]]:hidden",
         rightPanelOpen ? "pr-10" : "pr-24",
@@ -313,7 +332,7 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={gt`Thread breadcrumb`}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
-        {showsUpComputerComposerContextRow() ? (
+        {showsUpComputerComposerContextRow() && !projectAfterTitle ? (
           <ThreadHeaderProjects
             environmentId={activeThreadEnvironmentId}
             threadId={activeThreadId}
@@ -393,7 +412,7 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+        <WorkspaceBreadcrumbItem current className={cn("min-w-10", !projectAfterTitle && "flex-1")}>
           {renamingTitle !== null ? (
             <input
               autoFocus
@@ -422,7 +441,7 @@ export const ChatHeader = memo(function ChatHeader({
                 <button
                   ref={titleButtonRef}
                   type="button"
-                  aria-label={gt`Thread actions for ${{ title: activeThreadTitle }}`}
+                  aria-label={gt`Thread actions for ${{ title: displayTitle }}`}
                   aria-haspopup="menu"
                   data-track="thread.actions"
                   onClick={openMenuFromTitle}
@@ -430,10 +449,10 @@ export const ChatHeader = memo(function ChatHeader({
                   className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
-              label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
+              label={<div dir={textDirection(displayTitle)}>{displayTitle}</div>}
             >
-              <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
-                <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
+              <h2 className="min-w-0" dir={textDirection(displayTitle)}>
+                <WorkspaceBreadcrumbText>{displayTitle}</WorkspaceBreadcrumbText>
               </h2>
               <ChevronDownIcon
                 aria-hidden
@@ -445,17 +464,17 @@ export const ChatHeader = memo(function ChatHeader({
             <SharedTooltipTrigger
               render={
                 <h2
-                  aria-label={activeThreadTitle}
+                  aria-label={displayTitle}
                   className="min-w-0 flex-1"
-                  dir={textDirection(activeThreadTitle)}
+                  dir={textDirection(displayTitle)}
                 />
               }
-              label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
+              label={<div dir={textDirection(displayTitle)}>{displayTitle}</div>}
             >
-              <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
+              <WorkspaceBreadcrumbText>{displayTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
-          {isServerThread ? (
+          {isServerThread && !projectAfterTitle ? (
             <ProductChatHeaderAccessory
               environmentId={activeThreadEnvironmentId}
               threadId={activeThreadId}
@@ -479,7 +498,20 @@ export const ChatHeader = memo(function ChatHeader({
             </SharedTooltipTrigger>
           ) : null}
         </WorkspaceBreadcrumbItem>
+        {projectAfterTitle ? (
+          <ThreadHeaderProjects
+            environmentId={activeThreadEnvironmentId}
+            threadId={activeThreadId}
+            afterTitle
+          />
+        ) : null}
       </WorkspaceBreadcrumb>
+      {projectAfterTitle && isServerThread ? (
+        <ProductChatHeaderAccessory
+          environmentId={activeThreadEnvironmentId}
+          threadId={activeThreadId}
+        />
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

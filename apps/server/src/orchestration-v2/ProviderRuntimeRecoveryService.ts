@@ -787,6 +787,16 @@ export const make = Effect.gen(function* () {
         }
       }
       for (const run of runs) {
+        const observed = projection.providerThreads?.find(
+          (thread) => thread.id === run.providerThreadId,
+        );
+        const remoteContinues =
+          observed?.nativeThreadRef?.nativeId != null &&
+          projection.providerSessions?.some(
+            (session) =>
+              session.id === observed.providerSessionId &&
+              session.capabilities.sessions.turnsSurviveDisconnect === true,
+          );
         // A cancelled run is skipped by the next send. Keep an unbound worktree setup
         // retryable like Stop does, or that send would start in the project checkout.
         const status =
@@ -952,7 +962,9 @@ export const make = Effect.gen(function* () {
                   type: "system_notice" as const,
                   status: "completed" as const,
                   title: trigger === "startup" ? "Server restarted" : "Server shut down",
-                  message: detail,
+                  message: remoteContinues
+                    ? "The remote task may still be running. Open it to check before sending again."
+                    : detail,
                 }),
           },
         });

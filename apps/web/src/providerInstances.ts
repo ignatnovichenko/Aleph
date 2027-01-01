@@ -270,8 +270,10 @@ export function resolveSelectableProviderInstanceEntry(
     ) {
       return requested;
     }
+    if (requested?.driverKind === "codex-cloud" || instanceId === "codex-cloud") return undefined;
   }
-  return entries.find(isProviderInstanceHealthy) ?? entries.find(isProviderInstanceRunnable);
+  const automatic = entries.filter((entry) => entry.driverKind !== "codex-cloud");
+  return automatic.find(isProviderInstanceHealthy) ?? automatic.find(isProviderInstanceRunnable);
 }
 
 export function resolveSelectableProviderInstance(
@@ -298,7 +300,9 @@ export function resolveProjectDefaultProviderModelSelection(
   settings: ServerSettings,
   projectId: ProjectId | null,
 ): ModelSelection | null {
-  const entries = providerInstanceEntriesFor(providers, settings, projectId);
+  const entries = providerInstanceEntriesFor(providers, settings, projectId).filter(
+    (entry) => entry.driverKind !== "codex-cloud",
+  );
   const firstDriverEntries = entries.filter(
     (candidate) => candidate.driverKind === entries[0]?.driverKind,
   );

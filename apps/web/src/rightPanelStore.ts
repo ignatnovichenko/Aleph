@@ -1,13 +1,4 @@
-/**
- * Thread-scoped right-panel surface state.
- *
- * This is intentionally a shallow workspace model: it owns an ordered set of
- * surface descriptors and the active surface, while each feature continues to
- * own its durable resource state. Browser surfaces point at preview tab ids,
- * terminal surfaces point at terminal session ids, file surfaces point at
- * workspace paths, and diff/files remain singleton surfaces, as does each
- * product feature's surface.
- */
+/** Per-thread tabs and selection. Resources stay in their owner's store. */
 import {
   parseScopedThreadKey,
   scopedThreadKey,
@@ -185,6 +176,8 @@ export interface ThreadRightPanelState {
   isOpen: boolean;
   activeSurfaceId: string | null;
   surfaces: RightPanelSurface[];
+  /** A folded home gallery follows the window. An explicitly closed one stays closed. */
+  homeLayout?: "initialized" | "folded";
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
   proactiveDiffTurnId?: RunId;
@@ -241,6 +234,7 @@ interface RightPanelStoreState {
   ) => void;
   /** `automatic` opens it without a click, so it does not move keyboard focus. */
   openFeature: (ref: ScopedThreadRef, featureSurfaceId: string, automatic?: boolean) => void;
+  layoutHomeTabs: (ref: ScopedThreadRef, ids: readonly string[], inline: boolean) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
@@ -572,6 +566,7 @@ const updateThreadStateMap = (
     !next.isOpen &&
     next.activeSurfaceId === null &&
     next.surfaces.length === 0 &&
+    !next.homeLayout &&
     !next.dismissedDeviceSurfaceIds?.length &&
     next.proactiveDiffTurnId === undefined &&
     next.proactiveSubagentsKey === undefined &&
@@ -724,10 +719,13 @@ const userActionOnThread = (
   closesView: boolean,
 ): Partial<RightPanelStoreState> => {
   const updated = updateThread(state, threadKey, (current) => {
-    const next = closesView
+    const result = closesView
       ? showPreviousRightPanelTab(current, updater(current))
       : updater(current);
-    if (next === current) return current;
+    if (result === current) return current;
+    // A deliberate open/close in a narrow tile supersedes the automatic fold.
+    const next =
+      result.homeLayout === "folded" ? { ...result, homeLayout: "initialized" as const } : result;
     const removedDevices = current.surfaces.filter(
       (surface) =>
         surface.kind === "device" && !next.surfaces.some((entry) => entry.id === surface.id),
@@ -1071,6 +1069,10 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                           ),
                       }
                     : {}),
+                  ...(validThreadState?.homeLayout === "initialized" ||
+                  validThreadState?.homeLayout === "folded"
+                    ? { homeLayout: validThreadState.homeLayout }
+                    : {}),
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
                 },
               ];
@@ -1225,6 +1227,55 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return upsertSurface(current, singletonSurface(kind));
           }),
         ),
+      // Opening the principal on a narrow tile must not put a modal gallery
+      // over the conversation. Preserve an open document or a maximized view.
+      layoutHomeTabs: (ref, ids, inline) => {
+        const key = scopedThreadKey(ref);
+        const state = get();
+        const current = state.byThreadKey[key];
+        if (ids.length === 0) return;
+        if (!inline) {
+          if (
+            !current?.isOpen ||
+            current.maximized ||
+            current.activeSurfaceId !== `feature:${ids.at(-1)}`
+          )
+            return;
+          set(
+            automaticUpdate(state, key, (thread) => ({
+              ...thread,
+              isOpen: false,
+              homeLayout: "folded",
+            })),
+          );
+          return;
+        }
+        if (current?.homeLayout === "initialized") return;
+        if (current?.homeLayout === "folded") {
+          set(
+            automaticUpdate(state, key, (thread) => ({
+              ...thread,
+              isOpen: thread.isOpen || thread.activeSurfaceId === `feature:${ids.at(-1)}`,
+              homeLayout: "initialized",
+            })),
+          );
+          return;
+        }
+        // Never replace a restored tab, an explicit close or a view the
+        // person opened while the bot list was loading.
+        const chosen = !!current || state.getUserActionRevision(ref) > 0;
+        set(
+          automaticUpdate(state, key, (thread) => {
+            const seeded = { ...thread, homeLayout: "initialized" as const };
+            if (chosen) return seeded;
+            return ids.reduce<ThreadRightPanelState>(
+              (tabs, id) =>
+                upsertSurface(tabs, { id: `feature:${id}`, kind: "feature", featureSurfaceId: id }),
+              seeded,
+            );
+          }),
+        );
+      },
       openFeature: (ref, featureSurfaceId, automatic = false) =>
         set((state) =>
           (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) =>

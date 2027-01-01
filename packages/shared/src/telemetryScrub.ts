@@ -8,6 +8,19 @@ const TOKEN_PREFIX =
   /\b(?:sk-|sk_live_|pk_live_|rk_live_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|xapp-|npm_|hf_|AIza|AKIA|ASIA)[A-Za-z0-9_-]{8,}/gu;
 const JWT = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/gu;
 const CREDENTIAL_URL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+@\S+/giu;
+/** A conservative check for excerpts that would leave their original conversation.
+ * Never truncate a key and then try to recognize the remaining fragment. */
+export function containsCredential(text: string): boolean {
+  return (
+    text.search(TOKEN_PREFIX) >= 0 ||
+    text.search(JWT) >= 0 ||
+    text.search(CREDENTIAL_URL) >= 0 ||
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----|\bBearer\s+[\w+/=-]{12,}|(?:password|пароль|api[_-]?key|access[_-]?token)\s*[:=]\s*\S+/iu.test(
+      text,
+    )
+  );
+}
+
 const EMAIL = /[A-Za-z0-9.!#$%&'*+=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/gu;
 // A URL's query and fragment can name a project, a user or a token, so only the address stays.
 const URL_QUERY_OR_HASH = /(\bhttps?:\/\/[^\s?#]+)[?#][^\s"\x60<>]*/giu;

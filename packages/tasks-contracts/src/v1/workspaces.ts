@@ -18,6 +18,16 @@ import { TaskId } from "./tasks.ts";
 import { StationApp } from "./workforce.ts";
 import { SavedWorkspaceRows, WorkspaceRows } from "./workspaceRows.ts";
 import { BatchSummary, WorkspaceReviewCopy } from "./workspaceOperations.ts";
+import {
+  InputChange,
+  InputNotice,
+  MAX_WORKSPACE_LINKS,
+  WorkspaceInputDecision,
+  WorkspaceInputPreview,
+  WorkspaceInputs,
+  WorkspaceLink,
+} from "./workspaceInputs.ts";
+export * from "./workspaceInputs.ts";
 import { WorkspaceConsultation } from "./workspaceChat.ts";
 export * from "./workspaceRows.ts";
 export * from "./workspaceOperations.ts";
@@ -28,7 +38,13 @@ const Title = TrimmedNonEmptyString.check(Schema.isMaxLength(160));
 const Note = Schema.String.check(Schema.isMaxLength(4000));
 const Instruction = TrimmedNonEmptyString.check(Schema.isMaxLength(6000));
 const Scope = { projectId: ProjectId };
-const File = AgentChatFileAttachment;
+// Only the server stamps a claimed copy. An input may come from an older
+// workstation without a digest. Never trust a client-supplied digest.
+export const WorkspaceFile = Schema.Struct({
+  ...AgentChatFileAttachment.fields,
+  contentDigest: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
+});
+const File = WorkspaceFile;
 export type WorkspaceFile = typeof File.Type;
 
 // Up invokes only one native Claude skill per message. A reference is
@@ -134,7 +150,18 @@ export function resolveWorkspace(
   methods: readonly WorkspaceMethod[],
   rootId: string,
 ): WorkspacePlan {
-  const byId = new Map(methods.map((m) => [m.id, m]));
+  return expandWorkspace(new Map(methods.map((m) => [m.id, m])), rootId);
+}
+
+/** Resolve the same versioned directory with a single lookup index. */
+export function resolveWorkspaceDirectory(methods: readonly WorkspaceMethod[]) {
+  const byId = new Map(methods.map((method) => [method.id, method]));
+  return methods.map((method) => ({ method, plan: expandWorkspace(byId, method.id) }));
+}
+function expandWorkspace(
+  byId: ReadonlyMap<string, WorkspaceMethod>,
+  rootId: string,
+): WorkspacePlan {
   const stages: ExpandedStage[] = [];
   const path: (typeof Origin.Type)[] = [];
   const pending = new Set<string>();
@@ -231,6 +258,16 @@ const Review = Schema.Struct({
 });
 export type CaseReview = typeof Review.Type;
 export const CaseHeader = Schema.Struct({
+  inputNotice: Schema.optional(InputNotice),
+  sourceIds: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        kind: Schema.Literals(["case", "artifact"]),
+        id: TrimmedNonEmptyString,
+        version: PositiveInt,
+      }),
+    ),
+  ),
   // Only identifiers and the public step label are needed by board projections.
   // Never project specialist reports, private prompts or files into an index.
   stepLabel: Schema.optional(Title),
@@ -249,7 +286,48 @@ export const CaseHeader = Schema.Struct({
   taskId: TaskId,
 });
 export type CaseHeader = typeof CaseHeader.Type;
+const PendingResult = Schema.Struct({
+  runId: TrimmedNonEmptyString,
+  taskUpdatedAt: IsoDateTime,
+  result: Schema.String,
+  status: Schema.String,
+  canApprove: Schema.Boolean,
+});
+const PendingGroup = Schema.Array(Schema.Struct({ taskId: TaskId, agentId: TaskAgentId }));
+const WaitingReview = Schema.Struct({
+  stage: NonNegativeInt,
+  taskId: TaskId,
+  pending: Schema.NullOr(PendingResult),
+  parallel: Schema.optional(PendingGroup),
+  ownerReview: Schema.optional(WorkspaceReviewCopy),
+  reports: Schema.optional(Schema.Array(ParallelResult)),
+  check: Schema.optional(DesktopCheck),
+});
 export const WorkspaceCase = Schema.Struct({
+  // Live projection, never trusted back as a command or persisted in a case.
+  inputs: Schema.optional(WorkspaceInputs),
+  inputHistory: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        at: IsoDateTime,
+        note: Note,
+        revision: PositiveInt,
+        taskId: TaskId,
+        changes: Schema.Array(InputChange),
+        restarted: Schema.optional(NonNegativeInt),
+        retired: Schema.Array(Review),
+        superseded: Schema.optional(Schema.Array(WaitingReview)),
+        previous: Schema.optional(PendingResult),
+        reviewed: Schema.optional(WorkspaceReviewCopy),
+        reports: Schema.optional(Schema.Array(ParallelResult)),
+        tasks: Schema.optional(Schema.Array(TaskId)),
+      }),
+    ),
+  ),
+  // Previously accepted, independent stages to reuse only after their inputs
+  // and task receipts have been rechecked at the handoff.
+  preserved: Schema.optional(Schema.Array(Review)),
+  parked: Schema.optional(Schema.Array(WaitingReview)),
   ownerReview: Schema.optional(WorkspaceReviewCopy),
   savedReviews: Schema.optional(
     Schema.Array(
@@ -275,14 +353,7 @@ export const WorkspaceCase = Schema.Struct({
   ...CaseHeader.fields,
   // An active group owns a separate native task per specialist. Only its coordinator
   // is allowed to deliver the final step result or hand work to the next step.
-  parallel: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        taskId: TaskId,
-        agentId: TaskAgentId,
-      }),
-    ),
-  ),
+  parallel: Schema.optional(PendingGroup),
   progress: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -302,15 +373,7 @@ export const WorkspaceCase = Schema.Struct({
   latest: Schema.optional(
     Schema.Struct({ status: Schema.String, runStatus: Schema.NullOr(Schema.String) }),
   ),
-  pending: Schema.NullOr(
-    Schema.Struct({
-      runId: TrimmedNonEmptyString,
-      taskUpdatedAt: IsoDateTime,
-      result: Schema.String,
-      status: Schema.String,
-      canApprove: Schema.Boolean,
-    }),
-  ),
+  pending: Schema.NullOr(PendingResult),
 });
 export type WorkspaceCase = typeof WorkspaceCase.Type;
 
@@ -484,6 +547,7 @@ export const WorkspaceAccessRequest = Schema.Struct({
 export type WorkspaceAccessRequest = typeof WorkspaceAccessRequest.Type;
 
 export const WorkspaceIndex = Schema.Struct({
+  linkedInputs: Schema.optional(Schema.Boolean),
   batches: Schema.optional(Schema.Array(BatchSummary)),
   access: Schema.optional(Schema.Array(WorkspaceAccess)),
   standing: Schema.optional(Schema.Array(Standing)),
@@ -502,6 +566,14 @@ export type WorkspaceLookup = typeof WorkspaceLookup.Type;
 export const WorkspaceSave = Schema.Struct({
   ...Scope,
   method: WorkspaceMethod,
+  replacements: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        previous: File.fields.id,
+        upload: File.fields.id,
+      }),
+    ),
+  ),
   portable: Schema.optional(
     Schema.Struct({
       nested: Schema.Array(WorkspaceMethod).check(Schema.isMaxLength(512)),
@@ -606,6 +678,9 @@ export const WorkspaceStart = Schema.Struct({
   methodId: Key,
   instructions: Note,
   files: Schema.Array(File),
+  links: Schema.optional(
+    Schema.Array(WorkspaceLink).check(Schema.isMaxLength(MAX_WORKSPACE_LINKS)),
+  ),
   // Every nested version and every stage recipient must match the preview.
   versions: Versions,
   assignments: Schema.Array(Assignment),
@@ -615,7 +690,8 @@ export const WorkspaceDecision = Schema.Struct({
   ...WorkspaceLookup.fields,
   revision: PositiveInt,
   taskId: TaskId,
-  action: Schema.Literals(["approve", "return", "cancel", "partial"]),
+  action: Schema.Literals(["approve", "return", "cancel", "partial", "revise"]),
+  inputs: Schema.optional(WorkspaceInputDecision),
   shareQuote: Schema.optional(Schema.Boolean),
   partial: Schema.optional(WorkspacePartial),
   note: Note,
@@ -628,6 +704,11 @@ export const WorkspaceCheckRequest = Schema.Struct({
   revision: PositiveInt,
   taskId: TaskId,
   command: Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("inspectInput"),
+      key: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+      proof: WorkspaceInputDecision.fields.proof,
+    }),
     Schema.Struct({ kind: Schema.Literal("compare"), rows: WorkspaceRows }),
     Schema.Struct({ kind: Schema.Literal("removeComparison"), revision: PositiveInt }),
     Schema.Struct({ kind: Schema.Literal("prepare"), target: CheckTarget }),
@@ -638,6 +719,7 @@ export const WorkspaceCheckRequest = Schema.Struct({
 });
 export type WorkspaceCheckRequest = typeof WorkspaceCheckRequest.Type;
 export const WorkspaceCheckReply = Schema.Struct({
+  input: Schema.optional(WorkspaceInputPreview),
   preview: Schema.optional(Schema.Struct({ messageId: MessageId, text: Schema.String })),
 });
 export type WorkspaceCheckReply = typeof WorkspaceCheckReply.Type;

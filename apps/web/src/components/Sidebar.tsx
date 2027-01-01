@@ -1268,6 +1268,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const threadListRef = useRef<HTMLUListElement | null>(null);
   const searchResultsListRef = useRef<HTMLUListElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
+  const aleph = import.meta.env.VITE_ALEPH_DISTRIBUTION === "1";
+  const [primarySlot, setPrimarySlot] = useState<HTMLDivElement | null>(null);
+  const [activitySlot, setActivitySlot] = useState<HTMLDivElement | null>(null);
   const dragLabelOffsetRef = useRef(0);
   const dragCarriedRef = useRef<{ height: number; contentHeight: number } | null>(null);
   const listMotionRef = useRef<ReturnType<typeof createSidebarListMotion> | null>(null);
@@ -3933,9 +3936,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
-      {/* One scroll for everything between the window chrome and the footer. */}
+      {/* The principal stays in reach when scrolling long project and thread lists. */}
       <SidebarContent
         ref={sidebarContentRef}
+        fixedHeader={aleph ? <div data-aleph-primary="" ref={setPrimarySlot} /> : null}
         className={cn(
           "min-h-full",
           // dnd-kit scrolls by the labels that open above the lifted row; a short list must have that room.
@@ -3951,6 +3955,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         <SidebarGroup
           className={cn("z-[1]", sectionHeadersInList && "-mb-(--sidebar-content-inset)")}
         >
+          {aleph && productSurface("sidebarProjects") === "upcomputer" && (
+            <ProductSidebarSections primary={primarySlot} activity={activitySlot} />
+          )}
           {/* UpComputer: around the header alone, as our group also holds the sections below it. */}
           <div
             onBlur={(event) => {
@@ -4035,7 +4042,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           <ProductSidebarNavigation />
           {/* The icon column's New thread, under Tasks. */}
-          {productSurface("sidebarProjects") === "upcomputer" && sidebarProjectRowsShown ? (
+          {!aleph &&
+          productSurface("sidebarProjects") === "upcomputer" &&
+          sidebarProjectRowsShown ? (
             <SidebarThreadsSectionHeader
               onNewThread={handleNewThreadClick}
               currentEnvironmentId={
@@ -4048,6 +4057,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               placement="compact-only"
             />
           ) : null}
+          {aleph ? <div data-aleph-activity="" ref={setActivitySlot} /> : null}
           <SidebarComputersSection />
           {productSurface("sidebarProjects") === "upcomputer" ? (
             <>
@@ -4056,7 +4066,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 onAddProject={openAddProjectCommandPalette}
                 loaded={sidebarProjectRowsShown}
               />
-              <ProductSidebarSections />
+              {!aleph && <ProductSidebarSections primary={primarySlot} activity={activitySlot} />}
             </>
           ) : null}
         </SidebarGroup>

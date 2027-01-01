@@ -25,6 +25,23 @@ export function useWorkTabs() {
 }
 export type WorkTab = ReturnType<typeof useWorkTabs>[number]["key"];
 
-export function workPage(environment: EnvironmentId, view: WorkTab | "setup") {
-  return { to: "/work", search: { view, environment } } as never;
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    alephTabActivation?: number;
+  }
+}
+
+// A detail panel and the tab root share the URL. A repeated click must run
+// the router blockers too, then return to the tab without adding a Back stop.
+export function workPage(environment: EnvironmentId, view: WorkTab | "setup", project?: string, reselect = false) {
+  return {
+    to: "/work",
+    ...(reselect && {
+      replace: true,
+      state: (previous: { alephTabActivation?: number }) => ({
+        alephTabActivation: (previous.alephTabActivation ?? 0) + 1,
+      }),
+    }),
+    search: { view, environment, ...(project ? { deskProject: project } : {}) },
+  } as never;
 }

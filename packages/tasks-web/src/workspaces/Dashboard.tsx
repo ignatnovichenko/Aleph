@@ -181,8 +181,10 @@ export default function Dashboard(props: Props) {
           <Button
             size="icon-sm"
             variant="ghost"
-            title={gt`Workspace`}
-            aria-label={gt`Workspace`}
+            title={gt({ context: "An Aleph business process with stages and agents" })`Workspace`}
+            aria-label={gt({
+              context: "An Aleph business process with stages and agents",
+            })`Workspace`}
             onClick={inspect}
           >
             <LayersIcon />

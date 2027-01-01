@@ -33,13 +33,16 @@ import {
   type TeamDraft,
 } from "./DirectionTeam.tsx";
 
+export type DirectionSeed = Pick<DirectionBrief, "goal" | "outcome" | "askBefore" | "team">;
+export type DirectionTarget = string | DirectionSeed;
+
 interface DirectionFormProps {
   readonly environmentId: EnvironmentId;
   readonly scope: LeadScope;
   readonly specialists: Specialists;
   readonly snapshot: DirectionSnapshot;
   readonly original: LeadDirection | null;
-  readonly seed?: { goal: string; outcome: string; askBefore: string } | undefined;
+  readonly seed?: DirectionSeed | undefined;
   readonly busy: boolean;
   readonly onSave: (brief: DirectionBrief) => Promise<boolean>;
   readonly onBack: () => void;
@@ -72,7 +75,7 @@ export function DirectionForm(props: DirectionFormProps) {
   const [askBefore, setAskBefore] = useState(
     original?.brief.askBefore ?? props.seed?.askBefore ?? "",
   );
-  const [team, setTeam] = useState<TeamDraft | undefined>(original?.brief.team);
+  const [team, setTeam] = useState<TeamDraft | undefined>(original?.brief.team ?? props.seed?.team);
   const [detached, setDetached] = useState<TeamDraft>();
   const prepared = prepareTeam(team, specialists);
   const [tasks, setTasks] = useState<ReadonlyMap<TaskId, DirectionTask>>(snapshot.tasks);

@@ -2,19 +2,44 @@ import { useRef, useId } from "react";
 import { useGT } from "gt-react";
 import {
   AppWindowIcon,
+  CloudIcon,
   FileTextIcon,
   FolderIcon,
   GlobeIcon,
   SheetIcon,
   FileIcon,
 } from "lucide-react";
+import { CODEX_CLOUD_MANAGED_MODEL } from "@t3tools/contracts/providerInstance";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { Bot, StationApp, WorkerRef } from "@t3tools/tasks-contracts/v1";
 import {
   useTextFieldSpeech,
   TextFieldSpeechControls,
 } from "../../../../apps/web/src/speech/useTextFieldSpeech.tsx";
+import { SharedTooltipTrigger } from "../../../../apps/web/src/components/ui/shared-tooltip.tsx";
 import { Choice } from "../workspaces/Fields.tsx";
+export function usesCloud(bot?: Pick<Bot, "agent">) {
+  return bot?.agent.config.modelSelection.model === CODEX_CLOUD_MANAGED_MODEL;
+}
+
+export function CloudBadge() {
+  const gt = useGT();
+  return (
+    <SharedTooltipTrigger
+      label={gt`Codex Cloud manages permissions in its own environment. The bot cannot use this computer's desktop.`}
+      render={
+        <span
+          className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
+          aria-label="Codex Cloud"
+        >
+          <CloudIcon className="size-3.5" />
+          Codex Cloud
+        </span>
+      }
+    />
+  );
+}
+
 export const workerRef = (bot: Bot): WorkerRef => ({
   id: bot.agent.id,
   version: bot.agent.updatedAt,
@@ -39,23 +64,28 @@ export function useStationNames(): Record<StationApp, string> {
   };
 }
 export function StationChoice({
+  cloud,
   value,
   onChange,
   label,
   quiet = false,
 }: {
+  cloud?: boolean;
   value: StationApp;
   onChange: (app: StationApp) => void;
   label: string;
   quiet?: boolean;
 }) {
   const names = useStationNames();
+  if (cloud && value === "none") return <CloudBadge />;
   return (
     <Choice
       quiet={quiet}
       label={label}
       value={value}
-      options={Object.entries(names).map(([id, name]) => ({ id, name }))}
+      options={Object.entries(names)
+        .filter(([id]) => !cloud || id === "none")
+        .map(([id, name]) => ({ id, name }))}
       onChange={(id) => onChange(id as StationApp)}
     />
   );

@@ -5,13 +5,15 @@ const motion = () =>
   !document.hidden && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const timing = { duration: 255, easing: "cubic-bezier(.2,.8,.25,1)" };
 type BoardProps = { rows: readonly Row[]; list: boolean; children: ReactNode };
-type Positions = Map<string, DOMRect>;
+type Positions = { rects: Map<string, { from: DOMRect; lane: string }>; focus: string | undefined };
 function visibleRect(card: HTMLElement) {
   const rect = card.getBoundingClientRect();
   const lane = card.parentElement?.getBoundingClientRect();
   return lane &&
     rect.bottom > lane.top &&
     rect.top < lane.bottom &&
+    rect.bottom > 0 &&
+    rect.top < window.innerHeight &&
     rect.left < window.innerWidth &&
     rect.right > 0
     ? rect
@@ -27,37 +29,91 @@ export class MovingBoard extends Component<BoardProps, unknown, Positions | null
     return this.root.current?.querySelector<HTMLElement>(`[data-work-card="${CSS.escape(key)}"]`);
   }
   override getSnapshotBeforeUpdate(before: BoardProps) {
-    if (before.list || this.props.list || !motion() || !this.root.current) return null;
-    const previous = new Map(before.rows.map((r) => [r.key, r.lane]));
-    const positions: Positions = new Map();
-    for (const row of this.props.rows) {
-      const old = previous.get(row.key);
-      if (!old || row.lane === old) continue;
-      const card = this.find(row.key);
-      const rect = card && visibleRect(card);
-      if (rect) positions.set(row.key, rect);
-      if (positions.size >= 8) break;
+    const root = this.root.current;
+    if (!root) return null;
+    const active = document.activeElement;
+    const focus =
+      active instanceof HTMLElement && root.contains(active)
+        ? active.closest<HTMLElement>("[data-work-card]")?.dataset.workCard
+        : undefined;
+    const rects: Positions["rects"] = new Map();
+    if (
+      before.list !== this.props.list ||
+      !motion() ||
+      before.rows.length !== this.props.rows.length
+    )
+      return { rects, focus };
+    const old = new Map<string, string>();
+    const indexes = new Map<string, number>();
+    function place(row: Row) {
+      const offset = indexes.get(row.lane) ?? 0;
+      indexes.set(row.lane, offset + 1);
+      return row.lane + "/" + offset;
     }
-    return positions;
+    for (const row of before.rows) old.set(row.key, place(row));
+    indexes.clear();
+    const changes = new Set<string>();
+    for (const row of this.props.rows) if (old.get(row.key) !== place(row)) changes.add(row.key);
+    if (!changes.size) return { rects, focus };
+    // One traversal instead of a selector per card. Skip work below the fold
+    // and never clone a whole list while filtering or switching views.
+    const area = root.getBoundingClientRect();
+    for (const card of root.querySelectorAll<HTMLElement>("[data-work-card]")) {
+      const key = card.dataset.workCard!;
+      if (!changes.delete(key)) continue;
+      const from = visibleRect(card);
+      if (
+        from &&
+        from.bottom > area.top &&
+        from.top < area.bottom &&
+        from.left < area.right &&
+        from.right > area.left
+      )
+        rects.set(key, { from, lane: card.dataset.lane! });
+      if (!changes.size || rects.size >= 28) break;
+    }
+    return { rects, focus };
   }
   override componentDidUpdate(_props: BoardProps, _state: unknown, positions: Positions | null) {
     const overlay = this.layer.current;
-    if (!overlay || !positions?.size) return;
+    if (!overlay || !positions) return;
+    if (positions.focus && document.activeElement === document.body) {
+      this.find(positions.focus)
+        ?.querySelector<HTMLElement>("[data-work-preview]")
+        ?.focus({ preventScroll: true });
+    }
+    if (!positions.rects.size) return;
     const area = overlay.getBoundingClientRect();
-    for (const [key, from] of positions) {
+    let crossing = 0;
+    for (const [key, { from, lane }] of positions.rects) {
       const card = this.find(key);
       if (!card) continue;
       const to = visibleRect(card);
       if (
         !to ||
+        !to.width ||
+        to.top >= area.bottom ||
+        to.bottom <= area.top ||
         to.left >= area.right ||
-        to.right <= area.left ||
-        from.right <= area.left ||
-        from.left >= area.right
+        to.right <= area.left
       )
         continue;
+      if (card.dataset.lane === lane) {
+        const y = from.top - to.top;
+        if (Math.abs(y) > 1 && Math.abs(y) < area.height && from.left === to.left)
+          card.animate([{ translate: `0px ${y}px` }, { translate: "0px 0px" }], {
+            duration: 195,
+            easing: timing.easing,
+          });
+        continue;
+      }
+      if (++crossing > 5) continue;
       const copy = card.cloneNode(true) as HTMLElement;
       copy.removeAttribute("data-work-card");
+      copy.removeAttribute("data-aleph-target");
+      copy.removeAttribute("data-aleph-over");
+      copy.removeAttribute("data-aleph-ready");
+      copy.style.opacity = "1";
       copy.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
       copy
         .querySelectorAll("[data-work-preview]")
@@ -81,6 +137,18 @@ export class MovingBoard extends Component<BoardProps, unknown, Positions | null
         timing,
       );
       const base = card.animate([{ opacity: 0 }, { opacity: 0 }], timing);
+      if (card.dataset.lane === "done") {
+        card.animate(
+          [
+            {
+              backgroundColor:
+                "color-mix(in srgb, var(--color-emerald-500) 17%, var(--background))",
+            },
+            { backgroundColor: "var(--background)" },
+          ],
+          { ...timing, delay: timing.duration, duration: 480 },
+        );
+      }
       const finish = () => {
         copy.remove();
         base.cancel();
@@ -105,7 +173,7 @@ export class MovingBoard extends Component<BoardProps, unknown, Positions | null
 }
 
 export function useDesktopEntrance(id: string) {
-  const origin = useRef<{ id: string; rect: DOMRect; frame: string | undefined } | null>(null);
+  const origin = useRef<{ id: string; rect: DOMRect } | null>(null);
   const screen = useRef<HTMLDivElement>(null);
   function capture(target: string) {
     if (!motion()) return;
@@ -114,7 +182,6 @@ export function useDesktopEntrance(id: string) {
       origin.current = {
         id: target,
         rect: node.getBoundingClientRect(),
-        frame: node.querySelector("img")?.src,
       };
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- match the new display to the tile's last DOM bounds before the browser paints.
@@ -126,10 +193,7 @@ export function useDesktopEntrance(id: string) {
     const to = el.getBoundingClientRect(),
       from = tile.rect;
     if (!from.width || !to.width) return;
-    if (tile.frame) {
-      el.style.backgroundImage = `url("${tile.frame}")`;
-      el.style.backgroundSize = "cover";
-    }
+    // Never paint a cached thumbnail under a new owner's live screen.
     const run = el.animate(
       [
         {
@@ -140,15 +204,7 @@ export function useDesktopEntrance(id: string) {
       ],
       timing,
     );
-    const clear = () => {
-      el.style.backgroundImage = "";
-      el.style.backgroundSize = "";
-    };
-    run.onfinish = clear;
-    return () => {
-      run.cancel();
-      clear();
-    };
+    return () => run.cancel();
   }, [id]);
   return { capture, screen };
 }

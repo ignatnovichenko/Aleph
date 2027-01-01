@@ -1,6 +1,14 @@
+import { ownsConversation } from "@t3tools/tasks-client/bots/bots";
+import { readShownBots } from "../bots/botsData";
+import { useOpenConversation } from "../bots/useConversations";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import { type EnvironmentId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  type EnvironmentId,
+  type RunId,
+  type MessageId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -17,8 +25,28 @@ export function useForkFromRun(environmentId: EnvironmentId, sourceTitle: string
   const forkFromRun = useAtomCommand(threadEnvironment.forkFromRun, "fork from response");
   const selectDetail = useSelectWorkspaceDetail();
   const [busy, setBusy] = useState(false);
-  const fork = ({ sourceThreadId, runId }: { sourceThreadId: ThreadId; runId: RunId }) => {
-    if (busy) return;
+  const agentConversation = useOpenConversation(environmentId);
+  const fork = ({
+    sourceThreadId,
+    runId,
+    messageId,
+  }: {
+    sourceThreadId: ThreadId;
+    runId: RunId;
+    messageId?: MessageId;
+  }) => {
+    if (busy || agentConversation.busy) return;
+    const agent = readShownBots(environmentId)?.find((b) => ownsConversation(b, sourceThreadId));
+    if (agent?.conversations) {
+      const mode =
+        agent.conversations.find((chat) => chat.threadId === sourceThreadId)?.mode ?? "shared";
+      void agentConversation.open(agent, mode, {
+        threadId: sourceThreadId,
+        runId,
+        ...(messageId ? { messageId } : {}),
+      });
+      return;
+    }
     const targetThreadId = ThreadId.make(uuidv4());
     const stillOnSourcePage = watchShownPage();
     setBusy(true);
@@ -60,5 +88,5 @@ export function useForkFromRun(environmentId: EnvironmentId, sourceTitle: string
       })
       .finally(() => setBusy(false));
   };
-  return { fork, busy };
+  return { fork, busy: busy || agentConversation.busy };
 }

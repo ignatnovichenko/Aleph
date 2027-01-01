@@ -35,6 +35,7 @@ import {
   type OrchestrationV2ProviderFailureClass,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  CODEX_CLOUD_MANAGED_MODEL,
   isProviderDriverKind,
   ProviderDriverKind,
   type ProviderInstanceId,
@@ -588,6 +589,7 @@ export function buildLocalDraftThread(
 export function resolveComposerProviderSelection(input: {
   entries: ReadonlyArray<ProviderInstanceEntry>;
   candidateInstanceIds: ReadonlyArray<ProviderInstanceId | null | undefined>;
+  savedSelections?: ReadonlyArray<ModelSelection | null | undefined>;
   lockedProvider: ProviderDriverKind | null;
   lockedInstanceId: ProviderInstanceId | null | undefined;
   /** True for unstarted drafts with no explicit user pick, so sticky/default candidates cannot pick an unrunnable provider over a ready one. */
@@ -610,8 +612,23 @@ export function resolveComposerProviderSelection(input: {
     input.lockedProvider === "antigravity" &&
     input.lockedInstanceId != null &&
     lockedContinuationGroupKey === null;
+  // A missing login or a disabled instance must never move a chat across the
+  // boundary between this computer and a Cloud environment (or between two Clouds).
+  const requestedCloud =
+    requestedInstanceId === "codex-cloud" ||
+    input.lockedProvider === "codex-cloud" ||
+    input.savedSelections?.some(
+      (choice) =>
+        choice?.model === CODEX_CLOUD_MANAGED_MODEL && choice.instanceId === requestedInstanceId,
+    ) ||
+    input.entries.some(
+      (entry) => entry.instanceId === requestedInstanceId && entry.driverKind === "codex-cloud",
+    );
   const compatibleEntries = input.entries.filter(
     (entry) =>
+      (requestedCloud
+        ? entry.instanceId === requestedInstanceId && entry.driverKind === "codex-cloud"
+        : entry.driverKind !== "codex-cloud") &&
       (!input.lockedProvider || entry.driverKind === input.lockedProvider) &&
       (!lockedContinuationGroupKey || entry.continuationGroupKey === lockedContinuationGroupKey) &&
       (!requiresExactInstance || entry.instanceId === input.lockedInstanceId),

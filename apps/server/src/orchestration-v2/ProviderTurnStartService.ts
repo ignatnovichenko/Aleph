@@ -1567,6 +1567,7 @@ export const layer: Layer.Layer<
       const turnContextResult = yield* Effect.result(
         turnContextFor({
           threadId: projection.thread.id,
+          providerDriver: providerThread.driver,
           projectId: projection.thread.projectId,
           messageId: message.id,
           text: message.text,

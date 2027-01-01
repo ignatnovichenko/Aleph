@@ -1,4 +1,7 @@
-import { useState, useRef } from "react";
+import { SharedTooltipTrigger } from "../../../../apps/web/src/components/ui/shared-tooltip.tsx";
+import { useLayoutEffect, useState, useRef } from "react";
+import { useEnvironmentSessionId } from "../../../../apps/web/src/state/session.ts";
+import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -44,16 +47,37 @@ const looks = {
 type Role = keyof typeof prompts;
 const roles = Object.keys(prompts) as Role[];
 
+// The provider modal unmounts this route. Keep one return draft in this
+// window only, without sending names to storage, settings or the URL.
+let providerReturn: {
+  readonly key: string;
+  readonly picked: ProjectId | null;
+  readonly lead: string;
+  readonly names: Record<Role, string>;
+  readonly enabled: Record<Role, boolean>;
+} | null = null;
+
 export function AlephStarter({
   environmentId,
+  focusProject,
   onClose,
   onChat,
 }: {
   environmentId: EnvironmentId;
+  focusProject?: string | undefined;
   onClose: () => void;
   onChat: (bot: Bot) => void;
 }) {
   const gt = useGT();
+  const navigate = useNavigate();
+  const aleph = import.meta.env.VITE_ALEPH_DISTRIBUTION === "1";
+  const session = useEnvironmentSessionId(environmentId);
+  const returnKey = JSON.stringify([environmentId, session, focusProject]);
+  const [restored] = useState(() => (providerReturn?.key === returnKey ? providerReturn : null));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the one-shot handoff only after the router has committed this form
+  useLayoutEffect(() => {
+    providerReturn = null;
+  }, []);
   const labels = {
     lead: gt`Lead agent`,
     analyst: gt`Researcher`,
@@ -75,23 +99,33 @@ export function AlephStarter({
   const scope = useSidebarProjectScope();
   const model = useDefaultBotModel(environmentId);
   const { openScratchProject } = useScratchProject();
-  const [picked, setPicked] = useState<ProjectId | null>(
-    () =>
-      projects.find((p) =>
-        scope?.some((ref) => ref.environmentId === environmentId && ref.projectId === p.id),
-      )?.id ??
-      projects[0]?.id ??
-      null,
+  const [picked, setPicked] = useState<ProjectId | null>(() =>
+    restored
+      ? restored.picked
+      : (projects.find((p) => p.id === focusProject)?.id ??
+        projects.find((p) =>
+          scope?.some((ref) => ref.environmentId === environmentId && ref.projectId === p.id),
+        )?.id ??
+        projects[0]?.id ??
+        null),
   );
-  const [lead, setLead] = useState("");
-  const [names, setNames] = useState(labels);
+  const [lead, setLead] = useState(restored?.lead ?? "");
+  // Assignment rules still use the role, even when the owner edits its name.
+  const [names, setNames] = useState(
+    restored?.names ?? {
+      ...labels,
+      lead: aleph ? gt`Aleph` : labels.lead,
+    },
+  );
   const [editing, rename] = useState<Role | null>(null);
-  const [enabled, setEnabled] = useState({
-    lead: true,
-    analyst: true,
-    author: true,
-    reviewer: true,
-  });
+  const [enabled, setEnabled] = useState(
+    restored?.enabled ?? {
+      lead: true,
+      analyst: true,
+      author: true,
+      reviewer: true,
+    },
+  );
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
   const [failure, setFailure] = useState(false);
@@ -109,7 +143,9 @@ export function AlephStarter({
   const selection = model?.selectionFor(
     picked ? readProject({ environmentId, projectId: picked }) : null,
   );
-  const hasLead = bots.some((b) => b.lead?.selected);
+  const appointed = bots.find((b) => b.lead?.selected);
+  const hasLead = !!appointed;
+  const [beforeRename, rememberName] = useState("");
   const allowed =
     (!lead || old) &&
     (!picked || projects.some((p) => p.id === picked)) &&
@@ -210,40 +246,91 @@ export function AlephStarter({
         disabled: busy,
       }}
     >
-      <WorkspacePageContainer className="max-w-2xl pt-10">
+      <WorkspacePageContainer className="aleph-surface max-w-2xl pt-7">
+        {appointed && !busy && (
+          <div className="flex flex-wrap items-center gap-3 px-3 py-4">
+            <BotAvatar
+              id={appointed.agent.id}
+              appearance={appointed.appearance}
+              state="idle"
+              size={28}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium wrap-anywhere">{appointed.agent.name}</div>
+              <p className="text-xs leading-5 text-muted-foreground">{gt`This computer already has a lead agent. Change the appointment in Agents.`}</p>
+            </div>
+            <Button size="sm" onClick={() => onChat(appointed)}>{gt`Open chat`}</Button>
+          </div>
+        )}
+        {!appointed && !aleph && (
+          <div className="mb-1 flex flex-wrap items-center gap-1 px-3">
+            {old && (
+              <BotAvatar id={old.agent.id} appearance={old.appearance} state="idle" size={29} />
+            )}
+            {roles
+              .filter((role) => role !== "lead" || !old)
+              .map((role) => (
+                <SharedTooltipTrigger
+                  key={role}
+                  label={names[role]}
+                  render={
+                    <div
+                      className={
+                        "transition-[opacity,transform] motion-reduce:transition-none " +
+                        (enabled[role] ? "" : "scale-75 opacity-30")
+                      }
+                    >
+                      <BotAvatar
+                        id={role}
+                        appearance={{ ...looks[role], accessory: "none" }}
+                        state="idle"
+                        size={role === "lead" ? 29 : 23}
+                      />
+                    </div>
+                  }
+                />
+              ))}
+          </div>
+        )}
         <p className="px-3 text-sm text-muted-foreground leading-relaxed">
           {gt`Choose who you work with directly. Add only the specialists you need. You can change the team for each assignment.`}
         </p>
-        <fieldset disabled={busy || failure} className="space-y-5">
+        <fieldset disabled={busy || failure || hasLead} className="space-y-5">
           <SettingsSection title={gt`Working project`} hideTitle>
-            <SettingsRow title={gt`Working project`}>
-              <Choice
-                quiet
-                label={gt`Working project`}
-                value={picked ?? "_scratch"}
-                options={[
-                  ...projects.map((p) => ({ id: p.id, name: p.name })),
-                  { id: "_scratch", name: gt`Personal scratch project` },
-                ]}
-                onChange={(value) => {
-                  setPicked(projects.find((p) => p.id === value)?.id ?? null);
-                  setLead("");
-                }}
-              />
-            </SettingsRow>
-            {existing.length > 0 && (
-              <SettingsRow title={gt`Lead agent`}>
+            <SettingsRow
+              title={gt`Working project`}
+              control={
                 <Choice
                   quiet
-                  label={gt`Lead agent`}
-                  value={lead || "_new"}
+                  label={gt`Working project`}
+                  value={picked ?? "_scratch"}
                   options={[
-                    { id: "_new", name: gt`Create a lead agent` },
-                    ...existing.map((b) => ({ id: b.agent.id, name: b.agent.name })),
+                    ...projects.map((p) => ({ id: p.id, name: p.name })),
+                    { id: "_scratch", name: gt`Personal scratch project` },
                   ]}
-                  onChange={(value) => setLead(value === "_new" ? "" : value)}
+                  onChange={(value) => {
+                    setPicked(projects.find((p) => p.id === value)?.id ?? null);
+                    setLead("");
+                  }}
                 />
-              </SettingsRow>
+              }
+            />
+            {existing.length > 0 && (
+              <SettingsRow
+                title={gt`Lead agent`}
+                control={
+                  <Choice
+                    quiet
+                    label={gt`Lead agent`}
+                    value={lead || "_new"}
+                    options={[
+                      { id: "_new", name: gt`Create a lead agent` },
+                      ...existing.map((b) => ({ id: b.agent.id, name: b.agent.name })),
+                    ]}
+                    onChange={(value) => setLead(value === "_new" ? "" : value)}
+                  />
+                }
+              />
             )}
           </SettingsSection>
           <SettingsSection title={gt`Agents`} hideTitle>
@@ -253,12 +340,18 @@ export function AlephStarter({
                   key={role}
                   title={
                     <span className="group/name flex min-w-0 items-center gap-3">
-                      <BotAvatar
-                        id={role}
-                        appearance={{ ...looks[role], accessory: "none" }}
-                        state="idle"
-                        size={22}
-                      />
+                      {aleph && role === "lead" ? (
+                        <span className="flex size-[22px] shrink-0 items-center justify-center">
+                          <span data-aleph-agent-mark="idle" aria-hidden />
+                        </span>
+                      ) : (
+                        <BotAvatar
+                          id={role}
+                          appearance={{ ...looks[role], accessory: "none" }}
+                          state="idle"
+                          size={22}
+                        />
+                      )}
                       {editing === role ? (
                         <input
                           autoFocus
@@ -270,6 +363,11 @@ export function AlephStarter({
                           onFocus={(e) => e.target.select()}
                           onBlur={() => rename(null)}
                           onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing) return;
+                            if (e.key === "Escape") {
+                              e.stopPropagation();
+                              setNames({ ...names, [role]: beforeRename });
+                            }
                             if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
                           }}
                           onChange={(e) => setNames({ ...names, [role]: e.target.value })}
@@ -278,7 +376,10 @@ export function AlephStarter({
                         <button
                           className="flex min-w-0 items-center gap-2 text-start hover:text-foreground"
                           aria-label={labels[role]}
-                          onClick={() => rename(role)}
+                          onClick={() => {
+                            rememberName(names[role]);
+                            rename(role);
+                          }}
                         >
                           <span className="truncate">{names[role] || labels[role]}</span>
                           <PencilIcon className="size-3 shrink-0 text-muted-foreground" />
@@ -287,15 +388,16 @@ export function AlephStarter({
                     </span>
                   }
                   description={<span className="block ps-[34px]">{purpose[role]}</span>}
-                >
-                  {role !== "lead" && (
-                    <Switch
-                      aria-label={gt`Add ${{ name: labels[role] }}`}
-                      checked={enabled[role]}
-                      onCheckedChange={(on) => setEnabled({ ...enabled, [role]: on })}
-                    />
-                  )}
-                </SettingsRow>
+                  control={
+                    role !== "lead" && (
+                      <Switch
+                        aria-label={gt`Add ${{ name: labels[role] }}`}
+                        checked={enabled[role]}
+                        onCheckedChange={(on) => setEnabled({ ...enabled, [role]: on })}
+                      />
+                    )
+                  }
+                />
               ),
             )}
           </SettingsSection>
@@ -325,11 +427,25 @@ export function AlephStarter({
               className="text-sm"
             >{gt`Review the bot list before continuing. Created here: ${{ created }}. Nothing was retried.`}</p>
           )}
-          {!failure && (
-            <Button className="self-end" disabled={busy || !allowed} onClick={() => void save()}>
-              {busy ? gt`Setting up…` : gt`Set up and open chat`}
-            </Button>
-          )}
+          {!failure &&
+            (aleph && !selection && !!included.length && !hasLead ? (
+              <Button
+                className="self-end"
+                disabled={busy}
+                onClick={() => {
+                  providerReturn = { key: returnKey, picked, lead, names, enabled };
+                  void navigate({ to: "/settings/providers", search: { environmentId } });
+                }}
+              >
+                {gt`Open provider settings`}
+              </Button>
+            ) : (
+              <Button className="self-end" disabled={busy || !allowed} onClick={() => void save()}>
+                {busy
+                  ? gt`Setting up…` + " " + created + "/" + included.length
+                  : gt`Set up and open chat`}
+              </Button>
+            ))}
         </div>
       </WorkspacePageContainer>
     </WorkspaceViewLayout>

@@ -1,11 +1,12 @@
 import { useState, useRef, useMemo, useEffect, useEffectEvent, useSyncExternalStore } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { useAlephDisplayName } from "../../../../apps/web/src/alephPrincipal.ts";
 import { useGT, useLocale } from "gt-react";
 import { PanelTopOpenIcon, PanelTopCloseIcon } from "lucide-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AlephPulse, AlephPulseAction } from "@t3tools/contracts/ipc";
 import { BOTS_RPC_METHODS, type Bot } from "@t3tools/tasks-contracts/v1";
-import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
+import { MenuItem } from "../../../../apps/web/src/components/ui/menu.tsx";
 import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/extensionApi.ts";
 import { readThreadShell } from "../../../../apps/web/src/state/entities.ts";
 import { threadEnvironment } from "../../../../apps/web/src/state/threads.ts";
@@ -18,6 +19,11 @@ import { TextFieldSpeechControls } from "../../../../apps/web/src/speech/useText
 import { useTasksWebAccess } from "../environmentApi.ts";
 import { useOpenTask } from "../ui/openTask.ts";
 import { useBots } from "../bots/botData.tsx";
+import { useTheme } from "../../../../apps/web/src/hooks/useTheme.ts";
+import { useIssueDiscussion } from "./IssueDiscussion.ts";
+import { usePulseQuestion } from "./PulseQuestion.ts";
+import { requestVersion, sourceNotice } from "./workCenterModel.ts";
+import { useOrigin } from "./WorkBoard.tsx";
 import { usePauseStatus } from "./GlobalPause.tsx";
 import type { Place } from "./Station.tsx";
 import { usePulseFeed } from "./pulseFeed.ts";
@@ -45,16 +51,9 @@ export function PulseToggle(place: Place & { name: string }) {
   const active = selected?.projectId === place.projectId && selected.session === session;
   const label = active ? gt`Hide the floating panel` : gt`Pin project above other apps`;
   return (
-    <Button
-      aria-pressed={active}
-      variant={active ? "secondary" : "ghost"}
-      size="icon-sm"
-      aria-label={label}
-      title={label + " · " + place.name}
-      onClick={() => change(active ? null : { ...place, session, token: randomUUID() })}
-    >
-      {active ? <PanelTopCloseIcon /> : <PanelTopOpenIcon />}
-    </Button>
+    <MenuItem onClick={() => change(active ? null : { ...place, session, token: randomUUID() })}>
+      {active ? <PanelTopCloseIcon /> : <PanelTopOpenIcon />} {label}
+    </MenuItem>
   );
 }
 export function PulseHost() {
@@ -98,7 +97,7 @@ function Bound({ pin: target }: { pin: Pin }) {
   }, [allowed, environmentId, target]);
   const lead = local.find((b) => b.lead?.selected && b.agent.enabled);
   return host && allowed && loaded && !failed ? (
-    <Strip key={lead?.agent.id ?? "-"} target={target} bots={local} lead={lead} />
+    <Strip target={target} bots={local} lead={lead} />
   ) : null;
 }
 function Strip({
@@ -114,8 +113,13 @@ function Strip({
   const gt = useGT(),
     ru = useLocale().startsWith("ru");
   const bridge = window.desktopBridge;
+  const leadName = useAlephDisplayName(lead);
   const feed = usePulseFeed(target, bots, lead);
   const { row, waiting, working } = feed;
+  const question = usePulseQuestion(target, row);
+  const discussion = useIssueDiscussion(target);
+  const origin = useOrigin();
+  const theme = useTheme();
   const openTask = useOpenTask();
   const navigate = useNavigate();
   const paused = usePauseStatus();
@@ -127,35 +131,61 @@ function Strip({
   const [busy, wait] = useState(false),
     [note, notify] = useState("");
   const lock = useRef(false);
-  const draft = useRef("");
+  const draft = useRef({ address: "", text: "" });
   const [update, set] = useState<AlephPulse["update"]>();
   const sequence = useRef(0);
   const last = useRef("");
+  const item = row ? JSON.stringify(["issue", requestVersion(row), question?.id]) : "";
+  const issue: AlephPulse["issue"] = !row
+    ? "none"
+    : row.request === "input"
+      ? question?.allow
+        ? "answer"
+        : "original"
+      : "discussion";
+  const leadAddress = lead
+    ? JSON.stringify(["lead", lead.agent.id, lead.lead?.revision, lead.threadId])
+    : "";
+  const respond = (address: string, note: string, text?: string) => {
+    notify("");
+    set({ id: ++sequence.current, address, note, ...(text === undefined ? {} : { text }) });
+  };
   const ownerKey = "aleph-pulse:" + token;
   const speech = useEnvironmentSpeechInput({
     environmentId,
     projectId,
     ownerKey,
     label: "Aleph · " + target.name,
-    disabled: !lead,
+    disabled: !lead && !row,
     offerSetup: false,
     readsActivity: false,
     readsLevel: true,
     readDraft: () => ({
-      text: draft.current,
-      selection: { start: draft.current.length, end: draft.current.length },
+      text: draft.current.text,
+      selection: { start: draft.current.text.length, end: draft.current.text.length },
     }),
     commitDraft: (value) => {
-      if (value.length > 8000) {
-        notify(gt`The transcript is too long. Open chat to continue.`);
-        return;
-      }
-      set({ id: ++sequence.current, text: value });
-      notify(gt`Review the text before sending.`);
+      const address = draft.current.address;
+      if (pin !== target || !address) return;
+      if (value.length > 8000)
+        respond(address, gt`The transcript is too long. Open chat to continue.`);
+      else respond(address, gt`Review the text before sending.`, value);
+      draft.current = { address: "", text: "" };
     },
   });
   const { phase } = speech.state;
-  const item = row ? JSON.stringify([row.key, row.stamp, row.task?.updatedAt, row.request]) : "";
+  const [voicePress, record] = useState<{ address: string; text: string }>();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the native editor when a blocked microphone, grant cancellation or empty recording produces no transcript.
+  useEffect(() => {
+    if (voicePress && draft.current === voicePress && !speech.blocksSubmission) {
+      draft.current = { address: "", text: "" };
+      set({
+        id: ++sequence.current,
+        address: voicePress.address,
+        note: gt`Your draft is still here.`,
+      });
+    }
+  }, [voicePress, speech.blocksSubmission, gt]);
   const action = useEffectEvent(async (cmd: AlephPulseAction) => {
     if (pin !== target || cmd.scope !== token) return;
     if (cmd.action === "close") {
@@ -208,21 +238,75 @@ function Strip({
       return;
     }
     if (cmd.action === "cancel") {
+      draft.current = { address: "", text: "" };
       speech.cancel();
       notify("");
       return;
     }
-    if (lock.current || !lead) return;
-    if (cmd.action === "voice") {
-      notify("");
-      if (phase === "recording") await speech.stop();
-      else if (!speech.blocksSubmission && speech.available) {
-        draft.current = cmd.text;
-        await speech.start();
-      }
+    if (cmd.action !== "voice" && cmd.action !== "message") return;
+    if (lock.current) {
+      respond(cmd.address, gt`Your draft is still here.`);
       return;
     }
-    if (cmd.action !== "message" || !cmd.text.trim() || paused || speech.blocksSubmission) return;
+    if (cmd.action === "voice" && phase === "recording") {
+      await speech.stop();
+      return;
+    }
+    const address = cmd.address;
+    const direct = !!lead && address === leadAddress;
+    if (
+      !address ||
+      (!direct &&
+        (!row || item !== cmd.item || address !== item || issue === "original" || feed.offline))
+    ) {
+      respond(
+        address,
+        gt`This request changed. Your draft is still attached to its earlier version.`,
+      );
+      return;
+    }
+    if (cmd.action === "voice") {
+      notify("");
+      if (!speech.blocksSubmission && speech.available) {
+        const press = { address, text: cmd.text };
+        draft.current = press;
+        try {
+          await speech.start();
+        } finally {
+          record(press);
+        }
+      } else respond(address, gt`Voice input failed. Check voice settings.`);
+      return;
+    }
+    if (!cmd.text.trim() || speech.blocksSubmission || (direct && paused)) {
+      respond(address, gt`Your draft is still here.`);
+      return;
+    }
+    if (!direct) {
+      if (!row) return;
+      let saved = false;
+      try {
+        if (issue === "answer" && question && row.target.kind === "bot") {
+          saved = question.draft(cmd.text);
+          chat(row.target.threadId);
+        } else if (issue === "discussion") {
+          saved = discussion(row, {
+            source: origin(row),
+            comment: cmd.text,
+            excerpt: sourceNotice(row)
+              ? gt`Sources changed`
+              : feed.preview || row.team?.brief.outcome || row.step || "",
+          });
+        }
+      } catch {
+        respond(address, gt`Your draft is still here.`);
+        return;
+      }
+      if (saved) respond(address, gt`Draft opened in Aleph. Review it there.`, "");
+      else respond(address, gt`The chat already has a draft or changed. Your text is still here.`);
+      return;
+    }
+    if (!lead) return;
     lock.current = true;
     wait(true);
     notify("");
@@ -255,10 +339,9 @@ function Strip({
         },
       });
       if (result._tag !== "Success") throw Error();
-      set({ id: ++sequence.current, text: "" });
-      notify(gt`Sent to the lead agent`);
+      respond(address, gt`Sent to the lead agent`, "");
     } catch {
-      notify(gt`Check the chat before retrying. Your text is still here.`);
+      respond(address, gt`Check the chat before retrying. Your text is still here.`);
     } finally {
       lock.current = false;
       wait(false);
@@ -275,9 +358,12 @@ function Strip({
   }, [bridge]);
   const state: AlephPulse = {
     scope: token,
+    issue,
+    leadAddress,
+    dark: theme.resolvedTheme === "dark",
     ru,
     project: target.name.slice(0, 100),
-    lead: lead?.agent.name ?? "",
+    lead: leadName,
     working,
     waiting,
     position: feed.position,
@@ -287,9 +373,16 @@ function Strip({
     paused,
     title: feed.offline
       ? gt`Reconnecting…`
-      : (row?.title.slice(0, 200) ??
+      : (question?.title.slice(0, 200) ??
+        row?.title.slice(0, 200) ??
         (feed.ready ? gt`Nothing needs your attention` : gt`Connecting…`)),
     preview:
+      question?.text.slice(0, 420) ||
+      (row?.team?.inputHold
+        ? gt`Sources changed`
+        : row?.process?.inputNotice
+          ? gt`Sources changed` + " · " + gt`Step` + " " + (row.process.inputNotice.from + 1)
+          : "") ||
       feed.preview ||
       [row?.bot?.agent.name, row?.step, row?.team?.brief.outcome]
         .filter(Boolean)

@@ -253,12 +253,34 @@ export const DirectionRun = Schema.Struct({
 });
 export type DirectionRun = typeof DirectionRun.Type;
 
+export const DirectionReplacement = Schema.Struct({
+  previous: TaskId,
+  source: DirectionTaskRef,
+  caseId: TrimmedNonEmptyString,
+  revision: version,
+  step: version,
+  label: TrimmedNonEmptyString,
+});
+export type DirectionReplacement = typeof DirectionReplacement.Type;
+
 export const LeadDirection = Schema.Struct({
   id: directionId,
   version,
   assigned: Schema.Boolean,
   proposed: Schema.optional(Schema.Boolean),
   run: Schema.optional(DirectionRun),
+  // Derived live. Only the owner's visible task and case identifiers cross
+  // the wire, never another direction's private evidence or instructions.
+  inputHold: Schema.optional(
+    Schema.Struct({
+      reason: Schema.Literals(["review", "changed"]),
+      tasks: Schema.Array(TaskId),
+      cases: Schema.Array(TrimmedNonEmptyString),
+      replacements: Schema.optional(Schema.Array(DirectionReplacement)),
+      token: TrimmedNonEmptyString,
+      causes: Schema.Array(TrimmedNonEmptyString),
+    }),
+  ),
   updatedAt: IsoDateTime,
   brief: DirectionBrief,
 });

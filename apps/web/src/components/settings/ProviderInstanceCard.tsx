@@ -1154,6 +1154,30 @@ export function ProviderInstanceCard({
     <>
       <SettingsSection title={displayName} icon={titleIconNode} headerAction={editorHeaderAction}>
         <SettingsRow title={gt`Status`} status={statusContent} />
+        {instance.driver === "codex-cloud" ? (
+          <SettingsRow
+            title="ChatGPT"
+            description={
+              <div className="space-y-2 leading-5">
+                <p>{gt`Uses the Codex allowance on your ChatGPT plan. Sign in through Codex CLI on this computer.`}</p>
+                <p>{gt`New messages, chat context and attachments go to the cloud. Local folders and desktop controls stay on this computer.`}</p>
+                {(!enabled || liveProvider?.status !== "ready") && (
+                  <div className="flex flex-wrap gap-2 font-mono text-xs">
+                    <code className="select-all rounded bg-foreground/5 px-2 py-1">
+                      codex login
+                    </code>
+                    <code className="select-all rounded bg-foreground/5 px-2 py-1">
+                      codex exec --help
+                    </code>
+                  </div>
+                )}
+                {(!enabled || liveProvider?.status !== "ready") && (
+                  <p>{gt`Use a CLI with the --cloud option. If it is missing, update Codex and refresh the connection.`}</p>
+                )}
+              </div>
+            }
+          />
+        ) : null}
         <SettingsRow
           title={gt`Display name`}
           control={
@@ -1259,30 +1283,32 @@ export function ProviderInstanceCard({
         </SettingsSection>
       ) : null}
 
-      <SettingsSection
-        title={gt`Environment`}
-        inert={readOnly || instanceLocks?.wholeEnvironment}
-        aria-disabled={readOnly || instanceLocks?.wholeEnvironment || undefined}
-        className={readOnly ? "opacity-50 select-none" : undefined}
-      >
-        {instanceLocks?.wholeEnvironment ? (
-          <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
-        ) : null}
-        <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
-          <ProviderEnvironmentSection
-            environment={genericEnvironment}
-            onChange={updateGenericEnvironment}
-            secretSources={secretSources}
-            environmentId={environmentId}
-            managed={
-              instanceLocks && {
-                names: instanceLocks.environmentNames,
-                reason: instanceLocks.reason,
+      {instance.driver !== "codex-cloud" && (
+        <SettingsSection
+          title={gt`Environment`}
+          inert={readOnly || instanceLocks?.wholeEnvironment}
+          aria-disabled={readOnly || instanceLocks?.wholeEnvironment || undefined}
+          className={readOnly ? "opacity-50 select-none" : undefined}
+        >
+          {instanceLocks?.wholeEnvironment ? (
+            <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
+          ) : null}
+          <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
+            <ProviderEnvironmentSection
+              environment={genericEnvironment}
+              onChange={updateGenericEnvironment}
+              secretSources={secretSources}
+              environmentId={environmentId}
+              managed={
+                instanceLocks && {
+                  names: instanceLocks.environmentNames,
+                  reason: instanceLocks.reason,
+                }
               }
-            }
-          />
-        </div>
-      </SettingsSection>
+            />
+          </div>
+        </SettingsSection>
+      )}
       {environmentId !== undefined && liveProvider?.driver === "acpRegistry" ? (
         <AcpSessionManagementSection
           environmentId={environmentId}
@@ -1303,7 +1329,7 @@ export function ProviderInstanceCard({
               </T>
             </p>
             <ProviderModelsSection
-              canManageCustomModels={!readOnly}
+              canManageCustomModels={!readOnly && instance.driver !== "codex-cloud"}
               canWritePreferences={canWriteSettings}
               instanceId={instanceId}
               driverKind={driverKind}

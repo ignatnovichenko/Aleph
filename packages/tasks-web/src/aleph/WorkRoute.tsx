@@ -16,6 +16,7 @@ import WorkCenter from "./WorkCenter.tsx";
 // real thread, so attachments, provider choices and drafts stay with the native chat.
 export default function WorkRoute() {
   const primary = usePrimaryEnvironmentId();
+  const activation = useLocation({ select: (l) => l.state.alephTabActivation ?? 0 });
   const search = useLocation({ select: (l) => l.search as Record<string, unknown> });
   const environmentId =
     typeof search.environment === "string" && search.environment
@@ -27,10 +28,12 @@ export default function WorkRoute() {
       key={JSON.stringify([
         environmentId,
         session,
+        search.view,
         search.capture,
         search.desktop,
         search.deskProject,
         search.followCase,
+        activation,
       ])}
       environmentId={environmentId}
       view={search.view}
@@ -94,7 +97,14 @@ function WorkRouteContent({
       </WorkspaceViewLayout>
     );
   if (view === "setup")
-    return <AlephStarter environmentId={environmentId} onChat={chat} onClose={close} />;
+    return (
+      <AlephStarter
+        focusProject={focusProject}
+        environmentId={environmentId}
+        onChat={chat}
+        onClose={close}
+      />
+    );
   const page = tabs.find((t) => t.key === view)?.key ?? "inbox";
   return (
     <WorkCenter
@@ -109,7 +119,7 @@ function WorkRouteContent({
       chat={chat}
       settings={(bot) => void navigate(botPage(environmentId, { bot: bot.agent.id }))}
       create={() => void navigate(botPage(environmentId))}
-      changeTab={(key) => void navigate(workPage(environmentId, key))}
+      changeTab={(key, project) => void navigate(workPage(environmentId, key, project))}
     />
   );
 }

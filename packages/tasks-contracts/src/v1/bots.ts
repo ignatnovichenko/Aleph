@@ -1,6 +1,7 @@
 import {
   IsoDateTime,
   MessageId,
+  RunId,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -367,7 +368,40 @@ export const BotLeadChange = Schema.Struct({
 });
 export type BotLeadChange = typeof BotLeadChange.Type;
 
+export const ConversationMode = Schema.Literals(["shared", "isolated"]);
+export const OpenConversation = Schema.Struct({
+  agentId: TaskAgentId,
+  projectId: ProjectId,
+  requestId: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+  mode: ConversationMode,
+  creationSource: Schema.optional(Schema.Literals(["mobile", "web"])),
+  branch: Schema.optional(
+    Schema.Struct({ threadId: ThreadId, runId: RunId, messageId: Schema.optional(MessageId) }),
+  ),
+});
+export type OpenConversation = typeof OpenConversation.Type;
+
+export const AgentConversation = Schema.Struct({
+  threadId: ThreadId,
+  parentId: Schema.NullOr(ThreadId),
+  anchorId: Schema.NullOr(MessageId),
+  mode: ConversationMode,
+  title: Schema.String,
+  updatedAt: IsoDateTime,
+  teamProposalId: Schema.optional(TrimmedNonEmptyString),
+  workspaceOfferId: Schema.optional(TrimmedNonEmptyString),
+  workspaceConsultation: Schema.optional(Schema.Boolean),
+  mandateOffer: Schema.optional(Schema.Boolean),
+  workspaceDiscussion: Schema.optional(
+    Schema.Struct({ methodId: TrimmedNonEmptyString, questionId: TrimmedNonEmptyString }),
+  ),
+  workspaceCaseId: Schema.optional(TrimmedNonEmptyString),
+});
+export type AgentConversation = typeof AgentConversation.Type;
+
 export const Bot = Schema.Struct({
+  /** Optional for older servers. The address for scheduled work stays in threadId. */
+  conversations: Schema.optional(Schema.Array(AgentConversation)),
   /** Absent on servers without a lead. The role itself grants no access. */
   lead: Schema.optional(
     Schema.Struct({
@@ -626,6 +660,8 @@ export const BOTS_RPC_METHODS = {
   decisionImpact: `${BOTS_RPC_NAMESPACE}.decisionImpact`,
   changeStaff: `${BOTS_RPC_NAMESPACE}.changeStaff`,
   setLead: `${BOTS_RPC_NAMESPACE}.setLead`,
+  conversationOrigin: `${BOTS_RPC_NAMESPACE}.conversationOrigin`,
+  openConversation: `${BOTS_RPC_NAMESPACE}.openConversation`,
   setOrder: `${BOTS_RPC_NAMESPACE}.setOrder`,
 } as const;
 const agentInput = Schema.Struct({ agentId: TaskAgentId });
@@ -802,6 +838,16 @@ export const BotsRpcGroup = RpcGroup.make(
   }),
   Rpc.make(BOTS_RPC_METHODS.changeStaff, { payload: StaffAction, error: TaskError }),
   Rpc.make(BOTS_RPC_METHODS.setLead, { payload: BotLeadChange, error: TaskError }),
+  Rpc.make(BOTS_RPC_METHODS.conversationOrigin, {
+    payload: Schema.Struct({ threadId: ThreadId }),
+    success: Schema.NullOr(Schema.String),
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.openConversation, {
+    payload: OpenConversation,
+    success: ThreadId,
+    error: TaskError,
+  }),
   Rpc.make(BOTS_RPC_METHODS.setOrder, { payload: BotOrderInput, error: TaskError }),
   Rpc.make(BOTS_RPC_METHODS.memory, {
     payload: agentInput,

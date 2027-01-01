@@ -6,7 +6,8 @@ import { randomUUID } from "../../../../apps/web/src/lib/utils.ts";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { BotAvatar } from "../bots/botData.tsx";
 import { Check, Choice, Field } from "../workspaces/Fields.tsx";
-import { SpokenNote, StationChoice, workerRef, type Place } from "./Station.tsx";
+import { SpokenNote, StationChoice, usesCloud, workerRef, type Place } from "./Station.tsx";
+import { useRoleReview } from "./RoleReview.tsx";
 import type { Crew, Change } from "./RosterEditor.tsx";
 
 type Entry = {
@@ -55,7 +56,8 @@ export function Dispatch({
   const gt = useGT();
   const [key] = useState(randomUUID),
     lock = useRef(false);
-  const [team, chooseTeam] = useState(origin.crew?.roster.id ?? "single");
+  const [basis, pin] = useState(origin.crew);
+  const team = basis?.roster.id ?? "single";
   const [goal, describe] = useState(origin.goal ?? "");
   const [priority, urgent] = useState(false),
     [busy, wait] = useState(false),
@@ -69,10 +71,25 @@ export function Dispatch({
   const people = bots.map((b) => ({ id: b.agent.id, name: b.agent.name }));
   const teams = data.crews.filter((c) => !c.archived);
   const [more, expand] = useState("");
+  const versions = useRoleReview(
+    bots,
+    origin.crew,
+    rows.flatMap((r) => [r.bot, r.backup]),
+  );
+  const current = teams.find((c) => c.roster.id === team);
+  const revised = basis !== undefined && current?.revision !== basis.revision;
+  const apply = (choice: Crew | undefined) => {
+    pin(choice);
+    versions.review(choice);
+    const entries = choice ? forTeam(choice) : [blank(bots[0]?.agent.id ?? "")];
+    replace(entries);
+    expand("");
+    warn("");
+  };
   const patch = (row: Entry, change: Partial<Entry>) =>
     replace((all) => all.map((v) => (v.id === row.id ? { ...row, ...change } : v)));
   const start = async () => {
-    if (lock.current || !goal.trim()) return;
+    if (lock.current || !goal.trim() || revised || versions.blocked) return;
     lock.current = true;
     wait(true);
     warn("");
@@ -80,6 +97,7 @@ export function Dispatch({
       if (rows.some((r) => !find(r.bot) || (r.backup !== "none" && !find(r.backup)))) throw Error();
       await send({
         kind: "dispatch",
+        ...(basis ? { fromRoster: { id: basis.roster.id, revision: basis.revision } } : {}),
         key,
         goal: goal.trim(),
         priority,
@@ -122,19 +140,47 @@ export function Dispatch({
               { id: "single", name: gt`Choose agents` },
               ...teams.map((c) => ({ id: c.roster.id, name: c.roster.name })),
             ]}
-            onChange={(id) => {
-              chooseTeam(id);
-              const choice = teams.find((c) => c.roster.id === id);
-              replace(choice ? forTeam(choice) : [blank(bots[0]?.agent.id ?? "")]);
-              expand("");
-            }}
+            onChange={(id) => apply(teams.find((c) => c.roster.id === id))}
           />
         ) : (
           <span className="text-[13px] font-medium">{gt`Agents`}</span>
         )}
         <Check label={gt`High priority`} value={priority} onChange={urgent} />
       </div>
-      <div className="divide-y border-y">
+      {revised && (
+        <div role="status" className="space-y-2 border-s-2 border-amber-500/60 ps-3 text-[13px]">
+          <p>
+            {current
+              ? gt`This team has changed. Choose how to continue with your assignment.`
+              : gt`This team was archived. You can keep the roles as an individual assignment.`}
+          </p>
+          {current && (
+            <p className="text-xs text-muted-foreground">
+              {current.roster.members
+                .map((m) => find(m.worker.id)?.agent.name ?? gt`Unavailable`)
+                .join(" · ")}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {current && (
+              <Button
+                size="sm"
+                onClick={() => apply(current)}
+              >{gt`Replace roles with current team`}</Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                pin(undefined);
+                warn("");
+              }}
+            >{gt`Keep my roles separately`}</Button>
+          </div>
+        </div>
+      )}
+      {versions.notice}
+      <fieldset disabled={busy} className="divide-y border-y">
         {rows.map((row) => {
           const bot = find(row.bot);
           const details = more === row.id;
@@ -150,13 +196,29 @@ export function Dispatch({
                   label={gt`Assigned bot`}
                   value={row.bot}
                   options={people}
-                  onChange={(id) => patch(row, { bot: id, backup: "none", automatic: false })}
+                  onChange={(id) => {
+                    versions.select(id);
+                    patch(row, {
+                      bot: id,
+                      backup: "none",
+                      automatic: false,
+                      ...(usesCloud(find(id)) ? { app: "none" } : {}),
+                    });
+                  }}
                 />
                 <div className="ms-auto flex items-center gap-1">
                   <StationChoice
+                    cloud={usesCloud(bot)}
                     label={gt`Desktop app`}
                     value={row.app}
-                    onChange={(app) => patch(row, { app })}
+                    onChange={(app) =>
+                      patch(row, {
+                        app,
+                        ...(app !== "none" && usesCloud(find(row.backup))
+                          ? { backup: "none", automatic: false }
+                          : {}),
+                      })
+                    }
                   />
                   {required && (
                     <Button
@@ -200,11 +262,16 @@ export function Dispatch({
                     value={row.backup}
                     options={[
                       { id: "none", name: gt`Choose on failure` },
-                      ...people.filter((b) => b.id !== row.bot),
+                      ...people.filter(
+                        (b) => b.id !== row.bot && (row.app === "none" || !usesCloud(find(b.id))),
+                      ),
                     ]}
-                    onChange={(backup) => patch(row, { backup, automatic: false })}
+                    onChange={(backup) => {
+                      versions.select(backup);
+                      patch(row, { backup, automatic: false });
+                    }}
                   />
-                  {row.backup !== "none" && (
+                  {row.backup !== "none" && !usesCloud(bot) && (
                     <Check
                       label={gt`Allow one automatic handover if no external action is possible`}
                       value={row.automatic}
@@ -217,19 +284,25 @@ export function Dispatch({
             </div>
           );
         })}
-      </div>
+      </fieldset>
       <Button
         size="sm"
         variant="ghost"
-        disabled={rows.length >= 48}
+        disabled={busy || rows.length >= 48}
         onClick={() => {
           const free = bots.find((b) => rows.every((r) => r.bot !== b.agent.id)) ?? bots[0];
-          if (free) replace([...rows, blank(free.agent.id)]);
+          if (free) {
+            versions.select(free.agent.id);
+            replace([...rows, blank(free.agent.id)]);
+          }
         }}
       >
         <PlusIcon />
         {gt`Add parallel assignment`}
       </Button>
+      {rows.some((row) => usesCloud(find(row.bot)) || usesCloud(find(row.backup))) && (
+        <p className="text-xs leading-relaxed text-muted-foreground">{gt`Cloud agents receive the task brief. Keep Aleph running to coordinate handoffs between agents.`}</p>
+      )}
       {rows.some((row) => row.app !== "none") && (
         <p className="text-xs leading-relaxed text-muted-foreground">{gt`Aleph allocates a separate display for each app. If memory is low, the next task waits. Files remain accessible under your Linux account. Each temporary profile closes on completion.`}</p>
       )}
@@ -249,6 +322,8 @@ export function Dispatch({
         <Button
           disabled={
             busy ||
+            revised ||
+            versions.blocked ||
             !goal.trim() ||
             rows.some((r) => !find(r.bot) || (rows.length > 1 && !r.instruction.trim()))
           }

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { useLocale, useGT } from "gt-react";
+import { useLocale, useGT, useMessages } from "gt-react";
 import {
   HandIcon,
   MonitorIcon,
@@ -22,6 +22,7 @@ import type {
 } from "@t3tools/computer-use-contracts/rpc";
 import { newMessageId } from "../../../../apps/web/src/lib/utils.ts";
 import type { DesktopOpen } from "../../../../apps/web/src/lib/alephDesktop.ts";
+import { readAlephConversationTitle } from "../../../../apps/web/src/alephPrincipal.ts";
 import { readThreadShell } from "../../../../apps/web/src/state/entities.ts";
 import {
   TextFieldDictationCover,
@@ -43,6 +44,7 @@ interface Props {
   target: DesktopOpen;
   host: ComputerUseRuntimeSnapshot;
   session: DesktopSession | undefined;
+  nowMs: number;
   recent: ReadonlyArray<DesktopActivity>;
   busy: boolean;
   error: string;
@@ -53,6 +55,7 @@ export function DesktopForm({
   target,
   host,
   session,
+  nowMs,
   recent,
   busy,
   error,
@@ -62,7 +65,9 @@ export function DesktopForm({
   const gt = useGT();
   const locale = useLocale();
   const { threadId, environmentId } = target;
+  const m = useMessages();
   const chat = readThreadShell({ threadId, environmentId });
+  const chatTitle = readAlephConversationTitle(target, chat?.title ?? "", m);
   const settings = host.settings;
   const supervised = chat?.runtimeMode === "approval-required";
   const sky = settings.engine === "openskydive";
@@ -95,7 +100,7 @@ export function DesktopForm({
   const allowed = settings.allowedApps.length
     ? settings.allowedApps.some((x) => x.toLowerCase() === app.trim().toLowerCase())
     : !sky;
-  const active = session && !session.paused && session.until > Date.now();
+  const active = session && !session.paused && session.until > nowMs;
   const canWrite = settings.mode === "control" && chat?.interactionMode !== "plan";
   const count = Number(max);
   const ready =
@@ -159,6 +164,7 @@ export function DesktopForm({
   }>();
   const [picking, setPicking] = useState(false);
   const [reading, read] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probe the local desktop bridge on open, discard its async reply when switching hosts
   useEffect(() => {
     let live = true;
     const bridge = window.desktopBridge;
@@ -198,7 +204,7 @@ export function DesktopForm({
     <section className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 text-sm">
       <div className="flex items-center gap-2 pe-6 pb-3">
         <MonitorIcon className="size-4 shrink-0 text-muted-foreground" />
-        <h2 className="truncate text-sm font-medium">{chat?.title || gt`Work in an app`}</h2>
+        <h2 className="truncate text-sm font-medium">{chatTitle || gt`Work in an app`}</h2>
         <span className="ms-auto text-xs text-muted-foreground">
           {sky ? "OpenSkydive" : gt`Built-in`}
         </span>
@@ -287,13 +293,13 @@ export function DesktopForm({
               {!local?.windows.length && (
                 <p className="py-2 text-xs text-muted-foreground">{gt`No visible windows found. Enter the application name below.`}</p>
               )}
-              {local?.windows.map((w, i) => {
+              {local?.windows.map((w) => {
                 const allowedName = settings.allowedApps.find(
                   (a) => a.toLowerCase() === w.app.toLowerCase(),
                 );
                 return (
                   <button
-                    key={i}
+                    key={JSON.stringify([w.app, w.title])}
                     className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-start hover:bg-muted disabled:opacity-40"
                     disabled={!!settings.allowedApps.length && !allowedName}
                     onClick={() => {

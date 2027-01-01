@@ -1,12 +1,6 @@
 import type { RestingComposerControlsMeasurement } from "../components/composerFooterLayout";
 
-/*
- * Reads the UpComputer footer row's natural widths from the DOM, as V1's
- * `composerControlsMeasurement` did. Upstream's measurement assumes the model
- * picker leads the row; here fixed controls (attach, separators, the picker)
- * sit anywhere between the blocks, so every direct child that is neither a
- * block nor the overflow trigger counts as fixed.
- */
+/* Fixed controls can appear on either side of the folding blocks. */
 
 function elementOuterWidth(element: HTMLElement): number {
   const width = element.getBoundingClientRect().width;
@@ -28,7 +22,12 @@ function columnGap(element: HTMLElement | null): number {
  * width is recovered from the truncated label, capped by its max width.
  */
 function modelPickerWidths(picker: HTMLElement): { natural: number; minimum: number } {
-  const renderedWidth = elementOuterWidth(picker);
+  // Aleph aligns the picker to the actions with an auto start margin.
+  // That free space is not part of the label or the overflow calculation.
+  const renderedWidth =
+    import.meta.env.VITE_ALEPH_DISTRIBUTION === "1"
+      ? picker.getBoundingClientRect().width
+      : elementOuterWidth(picker);
   if (renderedWidth === 0) return { natural: 0, minimum: 0 };
   const style = getComputedStyle(picker);
   const label = picker.querySelector<HTMLElement>('[data-chat-provider-model-picker-label="true"]');

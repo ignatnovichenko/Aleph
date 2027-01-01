@@ -1,3 +1,4 @@
+import { CODEX_CLOUD_MANAGED_MODEL } from "@t3tools/contracts/providerInstance";
 import type { Task, TaskAgent, TaskAgentRun, TaskId } from "@t3tools/tasks-contracts/v1";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
@@ -53,6 +54,13 @@ export function makeDutyRuntime(
       return "wait" as const;
     }
     const a = assignmentOf(row);
+    if (
+      agent.config.modelSelection.model === CODEX_CLOUD_MANAGED_MODEL &&
+      (a.app !== "none" || a.supervised)
+    ) {
+      yield* hold(row, "unavailable");
+      return "wait" as const;
+    }
     if (a.app === "none") return { row } as DutyAdmission;
     const pool = store.pool();
     if (!pool || !pool.capacity().max) {
@@ -137,7 +145,11 @@ export function makeDutyRuntime(
     // A worker cannot clear a side-effect warning by asserting success.
     // Unknown tools and missing display evidence always require a person.
     const touched = pool?.touched(run.threadId) ?? false;
-    const uncertain = note?.effect === "pending" || note?.effect === "unknown";
+    // A disconnected observer cannot tell whether the job is still running in Cloud.
+    const uncertain =
+      note?.effect === "pending" ||
+      note?.effect === "unknown" ||
+      (run.modelSelection.model === CODEX_CLOUD_MANAGED_MODEL && run.status !== "completed");
     const risk =
       !!summary?.unsafe || touched || lost || uncertain || note?.effect === "confirmed" || !summary;
     const completed =
@@ -214,7 +226,13 @@ export function makeDutyRuntime(
     const orphaned = yield* sql<DutyRow>`SELECT d.* FROM aleph_duty d
       LEFT JOIN aleph_cases c ON c.id=d.request_key AND c.project_id=d.project_id
       WHERE d.workspace=1 AND d.phase IN ('queued','active','held','stopping')
-      AND (c.phase IS NULL OR c.phase IN ('cancelled','changed','done')) AND d.phase!='stopping' LIMIT 32`;
+      AND (c.phase IS NULL OR c.phase IN ('cancelled','changed','done') OR (
+        d.task_id!=c.task_id AND NOT EXISTS (
+          SELECT 1 FROM json_each(c.header_json,'$.groupTaskIds') g WHERE g.value=d.task_id
+        ) AND NOT EXISTS (
+          SELECT 1 FROM aleph_parked_work p WHERE p.task_id=d.task_id AND p.resume=0
+        )
+      )) AND d.phase!='stopping' LIMIT 32`;
     for (const row of orphaned) {
       const stop = !!row.run_id && row.phase === "active";
       if (row.phase === "stopping") continue;
@@ -242,7 +260,11 @@ export function makeDutyRuntime(
     // A long wait for GUI resources must not block screen-free work, nor
     // the transfer of an already allocated desktop.
     const waiting = yield* sql<DutyRow>`SELECT * FROM aleph_duty
-       WHERE phase IN ('queued','active','stopping') AND phase='queued' AND (
+       WHERE phase IN ('queued','active','stopping') AND phase='queued'
+       AND NOT EXISTS (SELECT 1 FROM aleph_parked_work p WHERE p.task_id=aleph_duty.task_id AND p.resume=0)
+       AND (workspace=0 OR NOT EXISTS(
+         SELECT 1 FROM aleph_task_input_changes x WHERE x.task_id=aleph_duty.task_id
+       )) AND (
          ${remaining > 0 || !capacity?.max ? 1 : 0} OR previous_thread IS NOT NULL OR json_extract(assignment,'$.app')='none'
        ) ORDER BY priority DESC,seq ASC LIMIT 128`;
     if (!waiting.length) {
@@ -265,6 +287,14 @@ export function makeDutyRuntime(
         task.status !== "To Do" ||
         (row.workspace && !(yield* workspaceRunAllowed(sql, task.id, row.worker, false)))
       ) {
+        // A revocable input hold is not a failed handover. Let the next
+        // normal queue tick resume it after the owner has decided.
+        if (
+          row.workspace &&
+          (yield* sql`SELECT 1 FROM aleph_task_input_changes x
+          WHERE x.task_id=${row.task_id} LIMIT 1`).length
+        )
+          continue;
         yield* hold(row, "changed");
         continue;
       }

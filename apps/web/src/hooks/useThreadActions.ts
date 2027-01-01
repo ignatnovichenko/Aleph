@@ -69,6 +69,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { removeThreadDetailsExpanded } from "../threadDetailsExpandedStore";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
+import { readChatBot } from "@t3tools/tasks-web/feature";
 import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "../worktreeCleanup";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useClientSettings } from "./useSettings";
@@ -364,6 +365,25 @@ function threadOperationFailure(target: ScopedThreadRef, m: M) {
       );
 }
 
+// Resolve the agent before the mutation drops the conversation from the bot list.
+// Never resurrect an archived source or navigate into a different project.
+function conversationReturnTarget(thread: ScopedThreadRef, removed?: ReadonlySet<ThreadId>) {
+  if (import.meta.env.VITE_ALEPH_DISTRIBUTION !== "1") return null;
+  const agent = readChatBot(thread);
+  const topic = agent?.conversations?.find((chat) => chat.threadId === thread.threadId);
+  if (!agent || !topic) return null;
+  for (const id of [topic.parentId, agent.threadId]) {
+    if (!id || id === thread.threadId || removed?.has(id)) continue;
+    if (id !== agent.threadId && !agent.conversations?.some((chat) => chat.threadId === id))
+      continue;
+    const ref = scopeThreadRef(thread.environmentId, id);
+    const shell = readThreadShell(ref);
+    if (shell && !shell.archivedAt && !shell.deletedAt && shell.projectId === agent.projectId)
+      return ref;
+  }
+  return null;
+}
+
 export function useThreadActions() {
   const m = useMessages();
   const archiveThreadMutation = useOrchestrationCommand(threadEnvironment.archive, {
@@ -510,6 +530,7 @@ export function useThreadActions() {
     const shouldNavigateToDraft =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
       currentRouteThreadRef.environmentId === threadRef.environmentId;
+    const returnTo = shouldNavigateToDraft ? conversationReturnTarget(threadRef) : null;
     let navigatedDuringArchive = false;
     // The missing-thread redirect can replace this entry before the reply arrives; any other
     // history action while the archive is pending is the user's own choice, which must win.
@@ -540,11 +561,19 @@ export function useThreadActions() {
     });
 
     if (shouldNavigateToDraft && !navigatedDuringArchive) {
-      const navigationResult = await settlePromise(() =>
-        handleNewThread(
-          readNewThreadProjectRef(scopeProjectRef(thread.environmentId, thread.projectId)),
-        ),
-      );
+      const navigationResult = await settlePromise(async () => {
+        if (returnTo && readThreadShell(returnTo)) {
+          await router.navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(returnTo),
+            replace: true,
+          });
+        } else {
+          await handleNewThread(
+            readNewThreadProjectRef(scopeProjectRef(thread.environmentId, thread.projectId)),
+          );
+        }
+      });
       if (navigationResult._tag === "Failure") {
         return navigationResult;
       }
@@ -780,14 +809,16 @@ export function useThreadActions() {
     const shouldNavigateToFallback =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
       currentRouteThreadRef.environmentId === threadRef.environmentId;
-    const fallbackThreadId = getFallbackThreadIdAfterDelete({
-      threads,
-      deletedThreadId: threadRef.threadId,
-      deletedThreadIds,
-      sortOrder: sidebarThreadSortOrder,
-      now: new Date().toISOString(),
-      delegatedUnderParent: readDelegatedUnderParent(),
-    });
+    const fallbackThreadId =
+      conversationReturnTarget(threadRef, deletedThreadIds)?.threadId ??
+      getFallbackThreadIdAfterDelete({
+        threads,
+        deletedThreadId: threadRef.threadId,
+        deletedThreadIds,
+        sortOrder: sidebarThreadSortOrder,
+        now: new Date().toISOString(),
+        delegatedUnderParent: readDelegatedUnderParent(),
+      });
     let navigatedDuringDelete = false;
     // The missing-thread redirect and the index draft replace this entry; any other history
     // action while the delete is pending is the user's own choice, which must win.

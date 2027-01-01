@@ -4,6 +4,7 @@ import type { ComponentProps } from "react";
 import { Platform } from "react-native";
 
 import type { AppBarMenu, AppBarTitlePill } from "../../components/ui/AppBar.types";
+import { useConversationMenu } from "../bots/useConversations";
 import { useThreadBot } from "../bots/botsData";
 import { useDesktopMenu } from "../desktop/DesktopEntry";
 import { BotChatHeader } from "../bots/chat/BotChatHeader";
@@ -35,8 +36,13 @@ export function ChatThreadHeader(
 ) {
   const { sidePanel, ...headerProps } = props;
   const bot = useThreadBotPill(sidePanel.thread);
-  const activityMenu = useDesktopMenu(
+  const desktopMenu = useDesktopMenu(
     props.activityMenu,
+    sidePanel.thread.environmentId,
+    sidePanel.thread.id,
+  );
+  const activityMenu = useConversationMenu(
+    desktopMenu,
     sidePanel.thread.environmentId,
     sidePanel.thread.id,
   );
@@ -76,6 +82,7 @@ function useThreadBotPill(thread: SidePanelEntriesInput["thread"]): AppBarTitleP
   const navigation = useNavigation();
   const bot = useThreadBot(thread.environmentId, thread.id);
   if (!bot) return undefined;
+  const chat = bot.conversations?.find((c) => c.threadId === thread.id);
   return {
     icon: (
       <BotCharacter
@@ -84,7 +91,9 @@ function useThreadBotPill(thread: SidePanelEntriesInput["thread"]): AppBarTitleP
         size={Platform.OS === "android" ? 30 : 22}
       />
     ),
-    label: bot.agent.name,
+    label: chat
+      ? `${bot.agent.name} · ${chat.mode === "isolated" ? gt`Separate conversation` : chat.title === "New thread" ? gt`New conversation` : chat.title}`
+      : bot.agent.name,
     accessibilityLabel: gt`Settings for ${{ name: bot.agent.name }}`,
     onPress: () =>
       navigation.navigate("BotSettings", {

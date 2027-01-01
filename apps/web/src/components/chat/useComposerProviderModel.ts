@@ -64,6 +64,13 @@ export function useComposerProviderModel(
   );
   const selection = resolveComposerProviderSelection({
     entries: providerInstanceEntries,
+    savedSelections: [
+      draftModelState.activeProvider
+        ? draftModelState.modelSelectionByProvider[draftModelState.activeProvider]
+        : null,
+      threadModelSelection,
+      projectModelSelection,
+    ],
     candidateInstanceIds: [
       draftModelSelectionApplies(draftModelState, threadStarted)
         ? draftModelState.activeProvider

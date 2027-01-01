@@ -1,3 +1,4 @@
+import { agentConversationTarget, openAgentConversation } from "@t3tools/tasks-web/feature";
 import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
@@ -161,6 +162,15 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         void scratch.startScratchThread(environmentId);
       },
       "chat.new": (event) => {
+        const target = agentConversationTarget(
+          readRouteEnvironmentId() ?? appAtomRegistry.get(primaryEnvironmentIdAtom),
+          readRouteThreadRef(),
+        );
+        if (target) {
+          claim(event);
+          void openAgentConversation(router, m, target);
+          return;
+        }
         const { boringSidebarEnabled } = getClientSettings();
         // UpComputer: New thread opens a chat without a project, as the sidebar's Threads pencil does.
         if (newThreadStartsWithoutProject(boringSidebarEnabled)) {

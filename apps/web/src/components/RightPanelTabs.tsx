@@ -788,6 +788,11 @@ function previewFaviconOf(
   return { url, capturedUrl };
 }
 
+function FeatureTabIcon({ id }: { id: string }) {
+  const Icon = productRightPanelSurface(id)?.icon ?? Blocks;
+  return <Icon className="size-4 shrink-0" />;
+}
+
 function SurfaceIcon({
   surface,
   previewUrl,
@@ -833,10 +838,8 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-4 shrink-0" />;
-    case "feature": {
-      const Icon = productRightPanelSurface(surface.featureSurfaceId)?.icon ?? Blocks;
-      return <Icon className="size-4 shrink-0" />;
-    }
+    case "feature":
+      return <FeatureTabIcon id={surface.featureSurfaceId} />;
     case "subagents":
       return (
         <>
@@ -1290,6 +1293,16 @@ function RightPanelTab(
               onFocus={props.active ? undefined : () => preloadRightPanelSurface(surface.kind)}
               onClick={(event) => onActivate(surface, event.shiftKey)}
             >
+              {import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" &&
+              surface.kind === "feature" &&
+              (surface.featureSurfaceId === "tasks.workers" ||
+                surface.featureSurfaceId === "artifacts") &&
+              !props.active ? (
+                // Compact tabs put the glyph in the activation target, never in the close button.
+                <span data-aleph-tab-icon="" className="hidden" aria-hidden>
+                  <FeatureTabIcon id={surface.featureSurfaceId} />
+                </span>
+              ) : null}
               <span
                 className={cn("truncate", isPreviewFileSurface(surface) && "italic")}
                 dir={
@@ -1322,6 +1335,7 @@ function RightPanelTab(
   return (
     <div
       data-active-tab={props.active}
+      data-feature-tab={surface.kind === "feature" ? surface.featureSurfaceId : undefined}
       data-selected-tab={props.selected || undefined}
       onClick={(event) => {
         if (event.target === event.currentTarget) onActivate(surface, event.shiftKey);
@@ -1837,6 +1851,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
               ownsDesktopTitleBar && tabScrollState.hasOverflow ? "" : undefined
             }
             data-right-panel-tab-list
+            data-many-tabs={props.surfaces.length > 2 || undefined}
             onKeyDown={(event) => {
               if (!hasSelection || event.key !== "Escape" || event.defaultPrevented) return;
               event.preventDefault();
@@ -2044,7 +2059,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         </div>
         {props.layoutControls}
         {ownsDesktopTitleBar && !props.layoutControls ? (
-          <span aria-hidden className="hidden w-24 shrink-0 wco:block" />
+          <span
+            aria-hidden
+            data-panel-controls-space=""
+            className="hidden w-24 shrink-0 wco:block"
+          />
         ) : null}
         {ownsDesktopTitleBar ? (
           <span

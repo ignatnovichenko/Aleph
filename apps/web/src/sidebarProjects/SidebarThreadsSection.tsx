@@ -121,7 +121,8 @@ export function SidebarThreadsSectionHeader(
   const newThreadTooltip = newThreadShortcutLabel
     ? gt`New thread (${{ shortcut: newThreadShortcutLabel }})`
     : gt`New thread`;
-  const newThreadShown = !(newThreadDisabled && !newThread.available);
+  const newThreadShown =
+    import.meta.env.VITE_ALEPH_DISTRIBUTION !== "1" && !(newThreadDisabled && !newThread.available);
   const header = (
     <SidebarSectionHeader
       title={gt`Threads`}
@@ -173,6 +174,7 @@ export function SidebarThreadListEmpty(
       </div>
     );
   }
+  if (import.meta.env.VITE_ALEPH_DISTRIBUTION === "1") return null;
   return <NewThreadRow {...props} />;
 }
 

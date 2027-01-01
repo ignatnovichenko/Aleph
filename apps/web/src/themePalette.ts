@@ -51,7 +51,7 @@ import {
   RESERVED_THEME_IDS,
   APP_THEME_VARIABLES,
   THEME_COLOR_ROLES,
-  UPCOMPUTER_THEME,
+  UPCOMPUTER_THEME as baseTheme,
   type ThemeAppearance,
   type ThemeColorRole,
   type ThemeColors,
@@ -71,9 +71,22 @@ import {
   type MarkedText,
 } from "@t3tools/client-runtime/errors";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
+import { UPCOMPUTER_PRODUCT_NAME } from "@t3tools/shared/upcomputerIdentity";
+import { graphite, opal } from "@t3tools/shared/alephPalette";
 import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
+
+// Keep the installed theme id and any custom/pinned halves across upgrades.
+const UPCOMPUTER_THEME: ThemeDefinition =
+  import.meta.env.VITE_ALEPH_DISTRIBUTION === "1"
+    ? {
+        ...baseTheme,
+        label: UPCOMPUTER_PRODUCT_NAME,
+        colors: opal,
+        variants: { dark: graphite },
+      }
+    : baseTheme;
 
 export {
   EMBER_THEME,

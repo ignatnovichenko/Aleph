@@ -10,7 +10,8 @@ import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-na
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { useOpenArtifactLink } from "../artifacts/openArtifact";
-import { useThreadBot } from "../bots/botsData";
+import { ownsConversation } from "@t3tools/tasks-client/bots/bots";
+import { readShownBots, useThreadBot } from "../bots/botsData";
 import { readAloudController } from "../read-aloud/playback";
 import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
 import { ReadAloudMarkdownText } from "../read-aloud/ReadAloudMarkdownText";
@@ -622,9 +623,12 @@ function AssistantForkButton(props: {
   });
   const gt = useGT();
   const { fork, busy } = useForkFromRun(props.environmentId, props.sourceTitle);
+  const agentBranch = !!readShownBots(props.environmentId)?.some(
+    (b) => b.conversations && ownsConversation(b, props.projectedItem.sourceThreadId),
+  );
   const canFork = canForkProjectedAssistantItem({
     projectedItem: props.projectedItem,
-    capabilities: support.providerSession?.capabilities,
+    capabilities: agentBranch ? undefined : support.providerSession?.capabilities,
   });
   const runId = props.projectedItem.item.runId;
 
@@ -633,10 +637,15 @@ function AssistantForkButton(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt`Fork from this response`}
+      accessibilityLabel={agentBranch ? gt`Continue in a branch` : gt`Fork from this response`}
       disabled={busy}
       onPress={() => {
-        fork({ sourceThreadId: props.projectedItem.sourceThreadId, runId });
+        if (props.projectedItem.item.type === "assistant_message")
+          fork({
+            sourceThreadId: props.projectedItem.sourceThreadId,
+            runId,
+            messageId: props.projectedItem.item.messageId,
+          });
       }}
       className="h-7 w-7 items-center justify-center disabled:opacity-40"
       style={

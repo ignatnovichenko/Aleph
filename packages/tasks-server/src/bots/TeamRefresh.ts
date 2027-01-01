@@ -1,3 +1,4 @@
+import { encodeBrief } from "../persistence/AlephFields.ts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -11,6 +12,7 @@ import {
   type TaskAgentId,
   changedSources,
 } from "@t3tools/tasks-contracts/v1";
+import { replacementOptions, teamInputHolds } from "./TeamInputs.ts";
 import { teamTaskCurrent } from "./TeamRunGuard.ts";
 
 type Part = DirectionRun["assignments"][number];
@@ -49,7 +51,32 @@ export const planRefresh = Effect.fn("TeamRuns.planRefresh")(function* (
     input.sources.some((t) => t.runId !== null || t.stopId !== null)
   )
     return yield* invalid();
-  const plan = changedSources(old.tasks, input.sources, run, old.team.leadId);
+  const replacements = input.replacements ?? [];
+  const swaps = new Map(replacements.map((r) => [r.previous, r.source.id]));
+  if (replacements.length) {
+    const options = yield* replacementOptions(
+      sql,
+      input.projectId,
+      old.tasks.map((t) => t.id),
+    );
+    for (const choice of replacements) {
+      const live = options.get(choice.previous);
+      const next = input.sources.find((t) => t.id === choice.source.id);
+      if (
+        !live ||
+        !next ||
+        live.caseId !== choice.caseId ||
+        live.step !== choice.step ||
+        live.revision !== choice.revision ||
+        live.source.id !== next.id ||
+        live.source.updatedAt !== choice.source.updatedAt ||
+        live.source.updatedAt !== next.updatedAt ||
+        live.label !== choice.label
+      )
+        return yield* invalid();
+    }
+  }
+  const plan = changedSources(old.tasks, input.sources, run, old.team.leadId, replacements);
   if (
     !plan ||
     plan.redo.size !== input.redo.length ||
@@ -73,6 +100,9 @@ export const planRefresh = Effect.fn("TeamRuns.planRefresh")(function* (
       sql,
       { id: accepted.taskId, projectId: input.projectId },
       { id: lead.agentId, updatedAt: lead.agentUpdatedAt },
+      // This operation only validates the old receipt. start() checks
+      // every replacement source again before issuing any new work.
+      "refreshAccepted",
     ))
   )
     return yield* invalid();
@@ -87,12 +117,34 @@ export const planRefresh = Effect.fn("TeamRuns.planRefresh")(function* (
       reused: { runId: evidence.runId, version: evidence.version },
     });
   }
+  if (
+    (yield* teamInputHolds(
+      sql,
+      input.projectId,
+      [...carry.values()].flatMap((a) => (a.taskId ? [a.taskId] : [])),
+    )).size
+  )
+    return yield* invalid();
   const at = DateTime.formatIso(yield* DateTime.now);
-  const brief: DirectionBrief = { ...old, tasks: input.sources };
+  const brief: DirectionBrief = {
+    ...old,
+    tasks: input.sources,
+    ...(old.preparation && swaps.size
+      ? {
+          preparation: {
+            ...old.preparation,
+            assignments: old.preparation.assignments.map((a) => ({
+              ...a,
+              sourceIds: a.sourceIds.map((id) => swaps.get(id) ?? id),
+            })),
+          },
+        }
+      : {}),
+  };
   // Every other term (including access, thresholds and approved roles) stays
   // unchanged. The ordinary launch path rechecks source versions and bots.
   const [next] = yield* sql<{ version: number }>`UPDATE aleph_directions SET version=version+1,
-    updated_at=${at},brief_json=${JSON.stringify(brief)} WHERE id=${row.id}
+    updated_at=${at},brief_json=${yield* encodeBrief(brief)} WHERE id=${row.id}
     AND version=${row.version} AND lead_revision=${input.leadRevision} AND archived=0 RETURNING version`;
   if (!next) return yield* invalid();
   const start: StartDirection = {
@@ -107,7 +159,7 @@ export const planRefresh = Effect.fn("TeamRuns.planRefresh")(function* (
         agentUpdatedAt,
         instruction,
         after,
-        sourceIds,
+        sourceIds: sourceIds?.map((t) => swaps.get(t) ?? t),
         review,
       }),
     ),

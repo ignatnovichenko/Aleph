@@ -90,6 +90,8 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     [M.workspaceResults]: AuthOrchestrationOperateScope,
     [M.standingWorkspace]: AuthOrchestrationOperateScope,
     [M.setLead]: AuthOrchestrationOperateScope,
+    [M.conversationOrigin]: AuthOrchestrationReadScope,
+    [M.openConversation]: AuthOrchestrationOperateScope,
     [M.setOrder]: AuthOrchestrationOperateScope,
     [M.remember]: AuthOrchestrationOperateScope,
     [M.forget]: AuthOrchestrationOperateScope,
@@ -174,6 +176,10 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
         [M.standingWorkspace]: (input) =>
           Effect.flatMap(BotService, (bots) => bots.workspaces.standing.handle(input)),
         [M.setLead]: (input) => Effect.flatMap(BotService, (bots) => bots.setLead(input)),
+        [M.conversationOrigin]: (input) =>
+          Effect.flatMap(BotService, (bots) => bots.conversationOrigin(input.threadId)),
+        [M.openConversation]: (input) =>
+          Effect.flatMap(BotService, (bots) => bots.openConversation(input)),
         [M.setOrder]: (input) => Effect.flatMap(BotService, (bots) => bots.setOrder(input)),
         [M.memory]: (input) => Effect.flatMap(BotService, (bots) => bots.memory(input.agentId)),
         [M.remember]: (input) =>

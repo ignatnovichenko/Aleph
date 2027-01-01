@@ -3,6 +3,7 @@ import type {
   Bot,
   DirectionTask,
   DutyActivity,
+  StaffSnapshot,
   LeadDirection,
   LeadScope,
   TeamPermit,
@@ -32,6 +33,7 @@ export type Row = {
   process?: Process | undefined;
   // Share one owner decision, keep the individual work visible in activity.
   members?: readonly DirectionTask[];
+  people?: readonly Bot[];
   step?: string | undefined;
   team?: LeadDirection | undefined;
   bot?: Bot | undefined;
@@ -46,6 +48,7 @@ export type Row = {
 };
 export type Overview = {
   comparisons?: readonly VariantSet[];
+  personnel?: StaffSnapshot;
   activity?: readonly DutyActivity[];
   tasks: readonly DirectionTask[];
   workspace: WorkspaceIndex | null;
@@ -63,6 +66,7 @@ async function loadTasks(
   const client = readTasksWebClient(environmentId);
   const tasks = new Map<string, DirectionTask>();
   if (delta && delta.ids.length <= 500) {
+    if (!delta.ids.length) return delta.before;
     for (const task of delta.before) tasks.set(task.id, task);
     for (const id of delta.ids) tasks.delete(id);
     if (delta.ids.length) {
@@ -108,12 +112,26 @@ export async function overview(
   cancelled: () => boolean,
   delta?: TaskDelta,
   staff = false,
+  directoryOnly = false,
+  includeDirectory = false,
 ): Promise<Overview> {
   const client = readTasksWebClient(environmentId);
   const issues: ("workspaces" | "teams" | "permits")[] = [];
   const [personnel, tasks, workspace, teams, permits] = await Promise.all([
-    staff ? client.bots.staff({ projectId, summary: true }).catch(() => null) : null,
-    loadTasks(environmentId, projectId, cancelled, delta),
+    staff
+      ? client.bots
+          .staff({
+            projectId,
+            summary: true,
+            ...(includeDirectory ? { includeDirectory: true } : {}),
+          })
+          .catch((error: unknown) => {
+            // Preserve the open roster form on a transient directory failure.
+            if (includeDirectory) throw error;
+            return null;
+          })
+      : null,
+    directoryOnly ? [] : loadTasks(environmentId, projectId, cancelled, delta),
     workspaces
       ? client.bots.workspaces({ projectId }).catch(() => {
           issues.push("workspaces");
@@ -134,6 +152,7 @@ export async function overview(
       : [],
   ]);
   return {
+    ...(personnel?.directoryIncluded ? { personnel } : {}),
     activity: personnel?.activity ?? [],
     comparisons: personnel?.comparisons ?? [],
     tasks,
@@ -186,6 +205,14 @@ export const metadataOf = (task: DirectionTask): Record<string, unknown> =>
   task.metadata && typeof task.metadata === "object" && !Array.isArray(task.metadata)
     ? (task.metadata as Record<string, unknown>)
     : {};
+// Active assignments use the scheduler receipt. Native task metadata retains
+// the same reference for completed work after the duty has left the queue.
+export const rosterOrigin = (task?: DirectionTask, duty?: DutyActivity) => {
+  if (duty?.fromRoster) return duty.fromRoster;
+  if (!task?.id.startsWith("aleph-duty:")) return;
+  const { alephRosterId: id, alephRosterVersion: revision } = metadataOf(task);
+  return typeof id === "string" && typeof revision === "number" ? { id, revision } : undefined;
+};
 const isRequest = (lane: Lane) => lane === "blocked" || lane === "review";
 const latest = (a: string, b?: string) => (b && b > a ? b : a);
 // The run is a snapshot of the approved assignments. A later team edit must
@@ -270,7 +297,7 @@ export function buildRows(data: Overview, bots: readonly Bot[]) {
         ? primary.title.slice(prefix.length).split(" · ")[0]
         : undefined);
     const lane =
-      process.phase === "changed"
+      process.inputNotice || process.phase === "changed"
         ? "blocked"
         : process.phase === "review"
           ? "review"
@@ -311,17 +338,19 @@ export function buildRows(data: Overview, bots: readonly Bot[]) {
     const stuck = parts.find((p) => p.lane === "blocked");
     const active = parts.find((p) => p.lane === "running");
     const focus = stuck ?? head ?? active ?? parts[0];
-    const lane: Lane = run?.accepted
-      ? "done"
-      : !run
-        ? "review"
-        : run.phase === "stale" || run.budgetHold || run.queuePausedAt || stuck
-          ? "blocked"
-          : head && ["done", "review"].includes(head.lane)
-            ? "review"
-            : active
-              ? "running"
-              : "waiting";
+    const lane: Lane = team.inputHold
+      ? "blocked"
+      : run?.accepted
+        ? "done"
+        : !run
+          ? "review"
+          : run.phase === "stale" || run.budgetHold || run.queuePausedAt || stuck
+            ? "blocked"
+            : head && ["done", "review"].includes(head.lane)
+              ? "review"
+              : active
+                ? "running"
+                : "waiting";
     ret.push({
       key: "team:" + team.id,
       wait: teamWait(
@@ -453,9 +482,13 @@ export function buildRows(data: Overview, bots: readonly Bot[]) {
       if (!duty) continue;
       item.duty = duty;
       if (duty.status === "held") item.lane = "blocked";
-      else if (duty.status === "queued" && item.lane !== "running") item.lane = "waiting";
+      else if (duty.status === "queued" && item.lane !== "running" && !isRequest(item.lane))
+        item.lane = "waiting";
     }
   for (const row of ret) {
+    const participants = row.members ?? row.discussion?.participants;
+    if (participants?.length)
+      row.people = [...new Set(participants.map(botOf).filter((person) => person !== undefined))];
     if (row.wait || !isRequest(row.lane)) continue;
     if (row.process?.phase === "review") {
       row.wait = { count: row.process.waitingRecipients ?? 0, since: row.process.updatedAt };
@@ -480,6 +513,7 @@ export function matches(row: Row, search: string) {
     row.step,
     row.members?.map((t) => t.title).join(" "),
     row.discussion?.names.join(" "),
+    row.people?.map((b) => b.agent.name).join(" "),
     row.bot?.agent.name,
     row.team?.brief.team?.name,
     row.process?.method.name,
@@ -494,4 +528,34 @@ export function matches(row: Row, search: string) {
     .trim()
     .split(/\s+/)
     .every((word) => key.includes(word));
+}
+
+export function agentParticipates(agent: string, row: Row) {
+  return (
+    row.bot?.agent.id === agent ||
+    !!row.people?.some((bot) => bot.agent.id === agent) ||
+    !!row.team?.run?.assignments.some((a) => a.agentId === agent && !!a.taskId)
+  );
+}
+export function sourceNotice(row: Row | null | undefined) {
+  return row?.process?.inputNotice ?? row?.team?.inputHold;
+}
+
+export function requestVersion(row: Row) {
+  return JSON.stringify([
+    row.key,
+    row.stamp,
+    row.lane,
+    row.task?.id,
+    row.task?.assigneeAgentRunId,
+    row.task?.latestStop?.runId,
+    row.task?.latestRunStatus,
+    row.bot?.agent.id,
+    row.process?.current,
+    ...(sourceNotice(row) ? [sourceNotice(row)?.token] : []),
+    row.request,
+    row.duty?.status,
+    row.variants?.revision,
+    row.team?.brief.deadline,
+  ]);
 }

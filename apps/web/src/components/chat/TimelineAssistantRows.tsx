@@ -1,3 +1,4 @@
+import { readChatBot } from "@t3tools/tasks-web/feature";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -39,6 +40,17 @@ import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./time
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+function AgentAuthorHeading() {
+  const { threadRef } = use(TimelineRowCtx);
+  const gt = useGT();
+  const agent = readChatBot(threadRef ?? null);
+  return (
+    <MessageAuthorHeading>
+      {agent && !agent.lead?.selected ? agent.agent.name : gt`Aleph`}
+    </MessageAuthorHeading>
+  );
+}
+
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -55,7 +67,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   return (
     <>
       <div className="relative min-w-0 px-1 py-0.5">
-        <MessageAuthorHeading>Aleph</MessageAuthorHeading>
+        <AgentAuthorHeading />
         <div
           data-thread-find-text="true"
           ref={readAloudHighlightRoot(readAloudId)}
@@ -170,7 +182,7 @@ export function SentMessageTimelineRow({
 
   return (
     <div className="min-w-0 px-1 py-0.5">
-      <MessageAuthorHeading>Aleph</MessageAuthorHeading>
+      <AgentAuthorHeading />
       {/* Sent messages have no message id; citations name their turn item instead. */}
       <AssistantCitationSource
         messageId={MessageId.make(row.id)}
@@ -209,14 +221,23 @@ function AssistantForkButton({
     sourceThreadId: projectedItem.sourceThreadId,
     sourceItemId: projectedItem.sourceItemId,
   });
+  const agentBranch =
+    import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" &&
+    !!readChatBot({
+      environmentId: ctx.activeThreadEnvironmentId,
+      threadId: projectedItem.sourceThreadId,
+    })?.conversations;
+  const label = agentBranch ? gt`Continue in a branch` : gt`Fork from this response`;
   const canFork = canForkProjectedAssistantItem({
     projectedItem,
-    capabilities: support.providerSession?.capabilities,
+    capabilities: agentBranch ? undefined : support.providerSession?.capabilities,
   });
 
   const onForkFromRun = ctx.onForkFromRun;
   if (!canFork || onForkFromRun === undefined || projectedItem.item.runId === null) return null;
   const runId = projectedItem.item.runId;
+  if (projectedItem.item.type !== "assistant_message") return null;
+  const messageId = projectedItem.item.messageId;
 
   return (
     <SharedTooltipTrigger
@@ -228,18 +249,16 @@ function AssistantForkButton({
           disabled={busy}
           onClick={() => {
             setBusy(true);
-            void onForkFromRun({ sourceThreadId: projectedItem.sourceThreadId, runId }).finally(
-              () => setBusy(false),
-            );
+            void onForkFromRun({
+              sourceThreadId: projectedItem.sourceThreadId,
+              runId,
+              messageId,
+            }).finally(() => setBusy(false));
           }}
-          aria-label={gt`Fork from this response`}
+          aria-label={label}
         />
       }
-      label={
-        <>
-          <T>Fork from this response</T>
-        </>
-      }
+      label={label}
     >
       <GitForkIcon className={cn("size-3", busy && "motion-safe:animate-pulse")} />
     </SharedTooltipTrigger>

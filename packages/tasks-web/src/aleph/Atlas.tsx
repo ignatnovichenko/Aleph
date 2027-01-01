@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { SharedTooltipTrigger } from "../../../../apps/web/src/components/ui/shared-tooltip.tsx";
+import { AtlasRoutes } from "./AtlasRoutes.tsx";
+import { routeRoots } from "./atlasRoutes.ts";
+import { useRef, useState } from "react";
+import { AtlasCanvas, type EntryPoint } from "./AtlasCanvas.tsx";
+import { AtlasConnections } from "./AtlasConnections.tsx";
+import { useWorkChoice } from "./WorkPosition.tsx";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
@@ -7,16 +13,11 @@ import {
   BotIcon,
   BriefcaseBusinessIcon,
   CheckSquareIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
-  ChevronUpIcon,
   FileIcon,
   HomeIcon,
   LayersIcon,
-  MinusIcon,
   MonitorIcon,
-  PlusIcon,
-  ScanIcon,
   UsersRoundIcon,
   WaypointsIcon,
   ArrowRightLeftIcon,
@@ -38,7 +39,14 @@ import {
   type Parcel,
 } from "./relay.ts";
 import type { MonitorModel } from "./WorkMonitor.tsx";
-import { buildAtlas, orders, surrounds, type AtlasNode, type Level } from "./atlasModel.ts";
+import {
+  buildAtlas,
+  orders,
+  surrounds,
+  type AtlasNode,
+  type Level,
+  type Edge,
+} from "./atlasModel.ts";
 
 import { type History, saveMap, recallMap } from "./atlasState.ts";
 const glyphs = {
@@ -79,276 +87,7 @@ function Avatar({ node, big = false }: { node: AtlasNode; big?: boolean }) {
   );
 }
 
-const pageSize = 5;
-type Neighbors = ReturnType<typeof surrounds>["left"];
-type Relation = Neighbors[number]["relation"] | "jump";
-function Branch({
-  links,
-  side,
-  render,
-  caption,
-  empty,
-}: {
-  links: Neighbors;
-  side: "left" | "right";
-  render: (n: AtlasNode, relation: Relation) => ReactNode;
-  caption: string;
-  empty: string;
-}) {
-  const gt = useGT();
-  const [start, skip] = useState(0);
-  const [type, focus] = useState<Level>();
-  const kinds = new Set(links.map((l) => l.item.kind));
-  const available = type && kinds.has(type) ? links.filter((l) => l.item.kind === type) : links;
-  const offset = Math.min(
-    start,
-    Math.max(0, Math.floor((available.length - 1) / pageSize) * pageSize),
-  );
-  const slice = available.slice(offset, offset + pageSize);
-  const [hot, set] = useState<string>();
-  if (!links.length)
-    return (
-      <p className="self-center text-center text-xs text-muted-foreground max-[600px]:hidden">
-        {empty}
-      </p>
-    );
-  return (
-    <div className="relative flex w-full flex-col gap-1">
-      <div className="flex min-h-7 items-center gap-1 text-[11px] text-muted-foreground">
-        <span className="me-auto truncate">
-          {caption} · {available.length}
-        </span>
-        {kinds.size > 1 && (
-          <select
-            aria-label={caption}
-            className="max-w-[52%] rounded border-none bg-background text-[11px]"
-            value={type && kinds.has(type) ? type : ""}
-            onChange={(e) => {
-              focus((e.target.value as Level) || undefined);
-              skip(0);
-            }}
-          >
-            <option value="">{gt`All`}</option>
-            {Array.from(kinds, (k) => (
-              <option key={k} value={k}>
-                {k === "agent"
-                  ? gt`Agents`
-                  : k === "team"
-                    ? gt`Teams`
-                    : k === "method"
-                      ? gt`Workspaces`
-                      : k === "case"
-                        ? gt`Cases`
-                        : k === "desktop"
-                          ? gt`Desktops`
-                          : k === "task"
-                            ? gt`Tasks`
-                            : gt`Artifacts`}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-      <div className="relative space-y-2.5">
-        <div
-          className={`pointer-events-none absolute top-0 bottom-0 hidden w-[39%] @min-[680px]:block ${side === "left" ? "left-full" : "right-full -scale-x-100"}`}
-        >
-          <svg
-            aria-hidden
-            className="absolute inset-0 size-full overflow-visible"
-            preserveAspectRatio="none"
-            viewBox="0 0 100 100"
-          >
-            {slice.map(({ item, relation }, idx) => {
-              const y = ((idx * 70 + 30) * 100) / (slice.length * 70 - 10);
-              return (
-                <path
-                  key={item.id}
-                  d={`M-1 ${y} C 50 ${y} 48 50 101 50`}
-                  vectorEffect="non-scaling-stroke"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeDasharray={relation === "related" ? "3 4" : undefined}
-                  strokeWidth={hot === item.id ? 2 : 1.2}
-                  className={hot === item.id ? "text-sky-500" : "text-foreground/20"}
-                />
-              );
-            })}
-          </svg>
-        </div>
-        {slice.map(({ item, relation }) => (
-          <div
-            key={item.id}
-            onPointerEnter={() => set(item.id)}
-            onPointerLeave={() => set(undefined)}
-          >
-            {render(item, relation)}
-          </div>
-        ))}
-      </div>
-      <div className="flex min-h-7 items-center justify-center gap-1 text-[11px] text-muted-foreground">
-        {available.length > pageSize && (
-          <>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={gt`Previous` + " · " + caption}
-              disabled={!offset}
-              onClick={() => skip(offset - pageSize)}
-            >
-              <ChevronUpIcon />
-            </Button>
-            {offset + 1}–{offset + slice.length} / {available.length}
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={gt`Next` + " · " + caption}
-              disabled={offset + pageSize >= available.length}
-              onClick={() => skip(offset + pageSize)}
-            >
-              <ChevronDownIcon />
-            </Button>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function Magnifier({ children }: { children: ReactNode }) {
-  const gt = useGT();
-  const plane = useRef<HTMLDivElement>(null),
-    viewport = useRef<HTMLDivElement>(null);
-  const [zoom, set] = useState(100);
-  const [pan, place] = useState({ x: 0, y: 0 });
-  const origin = useRef<{ id: number; x: number; y: number }>(null);
-  const scale = useCallback(
-    (delta: number) => set((z) => Math.max(65, Math.min(170, z + delta))),
-    [],
-  );
-  const reset = () => {
-    viewport.current?.scrollTo(0, 0);
-    set(100);
-    place({ x: 0, y: 0 });
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A native non-passive wheel listener keeps pinch gestures inside the graph, never on the window.
-  useEffect(() => {
-    const el = viewport.current;
-    if (!el) return;
-    const wheel = (e: WheelEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.deltaY) {
-        e.preventDefault();
-        scale(e.deltaY < 0 ? 5 : -5);
-      }
-    };
-    el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
-  }, [scale]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Animate real focus changes, leave live data refreshes and reduced motion alone.
-  useEffect(() => {
-    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      const anim = plane.current?.animate(
-        [
-          { opacity: 0.36, scale: "0.95" },
-          { opacity: 1, scale: "1" },
-        ],
-        { duration: 245, easing: "cubic-bezier(.2,.8,.2,1)" },
-      );
-      return () => anim?.cancel();
-    }
-  }, []);
-  return (
-    <div className="relative isolate flex min-h-0 flex-1 flex-col">
-      <div
-        ref={viewport}
-        role="group"
-        aria-label={gt`Work map`}
-        tabIndex={0}
-        className="@container flex min-h-0 flex-1 cursor-grab flex-col overflow-auto scrollbar-gutter-both rounded-2xl bg-foreground/[0.018] ring-1 ring-border/55 active:cursor-grabbing"
-        style={{
-          backgroundImage:
-            "radial-gradient(circle, color-mix(in srgb, currentColor 11%, transparent) 0.7px, transparent .85px)",
-          backgroundSize: "19px 19px",
-          backgroundPosition: pan.x + "px " + pan.y + "px",
-        }}
-        onKeyDown={(e) => {
-          if (e.target !== e.currentTarget) return;
-          if (e.key === "+" || e.key === "=") scale(10);
-          else if (e.key === "-") scale(-10);
-          else if (e.key === "0") reset();
-          else if (e.key.startsWith("Arrow"))
-            place(({ x, y }) => ({
-              x: x + (e.key === "ArrowLeft" ? 25 : e.key === "ArrowRight" ? -25 : 0),
-              y: y + (e.key === "ArrowUp" ? 25 : e.key === "ArrowDown" ? -25 : 0),
-            }));
-          else return;
-          e.preventDefault();
-        }}
-        onPointerDown={(e) => {
-          if (
-            e.pointerType !== "mouse" ||
-            e.button !== 0 ||
-            (e.target as HTMLElement).closest("button,select,input,a,[draggable=true]")
-          )
-            return;
-          origin.current = { id: e.pointerId, x: e.clientX - pan.x, y: e.clientY - pan.y };
-          e.currentTarget.setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          const start = origin.current;
-          if (start?.id !== e.pointerId) return;
-          place({ x: e.clientX - start.x, y: e.clientY - start.y });
-        }}
-        onLostPointerCapture={() => {
-          origin.current = null;
-        }}
-      >
-        <div
-          ref={plane}
-          className="m-auto w-full max-w-[1210px] px-4 py-10 pb-16 @min-[680px]:px-6"
-          style={{ transform: `translate(${pan.x}px,${pan.y}px) scale(${zoom / 100})` }}
-        >
-          {children}
-        </div>
-      </div>
-      <div className="absolute bottom-3 start-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-full bg-background/95 p-1 text-[11px] tabular-nums shadow-sm ring-1 ring-border backdrop-blur-md">
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="rounded-full"
-          aria-label={gt`Zoom out`}
-          onClick={() => scale(-10)}
-          disabled={zoom <= 65}
-        >
-          <MinusIcon />
-        </Button>
-        <button className="w-12" aria-label={gt`Reset zoom` + " · " + zoom + "%"} onClick={reset}>
-          {zoom}%
-        </button>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="rounded-full"
-          aria-label={gt`Zoom in`}
-          onClick={() => scale(10)}
-          disabled={zoom >= 170}
-        >
-          <PlusIcon />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="rounded-full"
-          title={gt`Recenter`}
-          aria-label={gt`Recenter`}
-          onClick={reset}
-        >
-          <ScanIcon />
-        </Button>
-      </div>
-    </div>
-  );
-}
+type Relation = Edge | "jump";
 
 export default function Atlas({ stateKey, model }: { stateKey: string; model: MonitorModel }) {
   const gt = useGT(),
@@ -374,10 +113,12 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
     screens: screens ?? [],
   });
   const { buckets, nodes } = graph;
+  const roots = routeRoots(d.rows, nodes);
   const [history, remember] = useState<History>(
     () =>
       recallMap(stateKey) ?? {
         trail: [],
+        routes: true,
         level: buckets.get("team")?.length
           ? "team"
           : buckets.get("method")?.length
@@ -386,12 +127,23 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
       },
   );
   const query = d.search.trim().toLocaleLowerCase();
-  const [selectedQuery, lock] = useState("");
-  const [offset, skip] = useState(0);
+  const [selectedQuery, lock] = useWorkChoice("atlas:query", "");
+  const [pages, changePage] = useWorkChoice<{ key: string; offset: number }>("atlas:pages", {
+    key: "",
+    offset: 0,
+  });
+  const pageKey = query || "part:" + history.level;
+  const offset = pages.key === pageKey ? pages.offset : 0;
+  const skip = (n: number) => changePage({ key: pageKey, offset: n });
+  const entry = useRef<EntryPoint | null>(null);
+  const takeEntry = () => {
+    const from = entry.current;
+    entry.current = null;
+    return from;
+  };
   const save = (h: History) => {
     remember(h);
     saveMap(stateKey, h);
-    skip(0);
   };
   const trail = history.trail.flatMap((k) => nodes.get(k) ?? []);
   const current = query && query !== selectedQuery ? undefined : trail.at(-1);
@@ -402,20 +154,35 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
     const i = chain.indexOf(id);
     save({ ...history, trail: i >= 0 ? chain.slice(0, i + 1) : [...chain.slice(-19), id] });
   };
-  const home = () => save({ ...history, trail: [] });
-  const back = () => save({ ...history, trail: trail.slice(0, -1).map((x) => x.id) });
+  const home = () => {
+    if (!current) d.clearSearch();
+    save({ ...history, trail: [] });
+  };
+  const back = () => {
+    const rect = document
+      .querySelector<HTMLElement>("[data-atlas-centre]")
+      ?.getBoundingClientRect();
+    if (current && rect)
+      entry.current = {
+        key: current.id,
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+        keyboard: true,
+      };
+    save({ ...history, trail: trail.slice(0, -1).map((x) => x.id) });
+  };
   const labels: Record<Level, string> = {
     agent: gt`Agents`,
     method: gt`Workspaces`,
     task: gt`Tasks`,
     case: gt`Cases`,
-    team: gt`Directions`,
+    team: gt`Teams`,
     artifact: gt`Artifacts`,
     desktop: gt`Desktops`,
   };
   const singular: Record<Level, string> = {
     agent: gt`Agent`,
-    method: gt`Workspace`,
+    method: gt({ context: "An Aleph business process with stages and agents" })`Workspace`,
     task: gt`Task`,
     case: gt`Case`,
     team: gt`Team`,
@@ -426,7 +193,7 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
     agent: [gt`Participates in`, gt`Work and tools`],
     team: [gt`Connected from`, gt`Members and work`],
     method: [gt`Related work`, gt`Inside this workspace`],
-    case: [gt`Related work`, gt`People and tasks`],
+    case: [gt`Sources and workspace`, gt`Used by`],
     task: [gt`Who and where`, gt`Outputs and tools`],
     artifact: [gt`Sources`, gt`Leads to`],
     desktop: [gt`On this desktop`, gt`Leads to`],
@@ -438,9 +205,10 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
     case: gt`Case`,
     task: gt`Task`,
     output: gt`Source link`,
+    input: gt`Source material`,
     desktop: gt`Desktop`,
     related: gt`Shared agent`,
-    process: gt`Workspace`,
+    process: gt({ context: "An Aleph business process with stages and agents" })`Workspace`,
     jump: "",
   };
   const action: Record<Level, string> = {
@@ -455,9 +223,16 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
   const sub = (n: AtlasNode) => {
     switch (n.kind) {
       case "team":
-        return n.team.brief.goal;
+        if (n.crew) return n.crew.roster.purpose;
+        return n.team.inputHold
+          ? gt`Sources changed` + " · " + n.team.brief.goal
+          : n.team.brief.goal;
       case "case":
-        return [n.record.method.name + " · v" + n.record.method.version, n.record.stepLabel]
+        return [
+          n.record.inputNotice && gt`Sources changed`,
+          n.record.method.name + " · v" + n.record.method.version,
+          n.record.stepLabel,
+        ]
           .filter(Boolean)
           .join(" / ");
       case "agent":
@@ -496,7 +271,8 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
         d.workspace({ kind: "case", id: n.record.id });
         break;
       case "team":
-        d.team(n.team.id);
+        if (n.crew) d.roster(n.crew.roster.id);
+        else d.team(n.team.id);
         break;
       case "method":
         d.workspace({ kind: "dashboard", id: n.method.id });
@@ -527,45 +303,93 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
     if (n.kind === "task") return { ...place, kind: "task", task: n.task };
     if (n.kind === "method") return { ...place, kind: "method", method: n.method };
   };
-  const tile = (n: AtlasNode, relation: Relation) => {
+  const tile = (n: AtlasNode, relation: Relation, description?: string) => {
     const hand = parcel(n);
-    const title = n.lane ? lanes[n.lane].title : singular[n.kind];
+    const title =
+      (n.kind === "case" && n.record.inputNotice) || (n.kind === "team" && n.team?.inputHold)
+        ? gt`Sources changed`
+        : n.lane
+          ? lanes[n.lane].title
+          : singular[n.kind];
     const preview =
-      n.kind === "task"
-        ? quickLook({ kind: "task", row: asRow(n), open: () => open(n) })
-        : n.kind === "agent"
-          ? quickLook({
-              kind: "agent",
-              bot: n.bot,
-              work: owned.get(n.bot.agent.id) ?? [],
-              open: () => open(n),
-            })
-          : undefined;
+      n.kind === "case"
+        ? quickLook({
+            kind: "task",
+            row: d.rows.find((r) => r.key === n.id) ?? {
+              key: n.id,
+              title: n.name,
+              process: n.record,
+              step: n.record.stepLabel,
+              stamp: n.record.updatedAt,
+              lane: n.lane ?? "waiting",
+              target: { kind: "case", id: n.record.id },
+            },
+            open: () => open(n),
+          })
+        : n.kind === "task"
+          ? quickLook({ kind: "task", row: asRow(n), open: () => open(n) })
+          : n.kind === "agent"
+            ? quickLook({
+                kind: "agent",
+                bot: n.bot,
+                work: owned.get(n.bot.agent.id) ?? [],
+                open: () => open(n),
+              })
+            : undefined;
     return (
       <div key={n.id} className="relative min-w-0 rounded-xl" {...(hand ? targetProps(hand) : {})}>
-        <button
-          className="group relative flex h-[60px] w-full min-w-0 cursor-pointer select-none items-center gap-2 rounded-xl bg-background px-3 text-start shadow-xs ring-1 ring-border/90 transition-[box-shadow,translate] hover:shadow-md hover:ring-foreground/30 motion-safe:hover:-translate-y-0.5"
-          aria-label={[singular[n.kind], n.name, captions[relation], n.lane && title]
-            .filter(Boolean)
-            .join(" · ")}
-          {...preview}
-          {...(hand && hand.kind !== "method" ? sourceProps(hand) : {})}
-          onClick={() => focus(n.id)}
-        >
-          <Avatar node={n} />
-          <span className="min-w-0 flex-1">
-            <span dir="auto" className="block truncate text-[13px] font-medium">
-              {n.name}
-            </span>
-            <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              {n.lane && <span className={"size-1.5 shrink-0 rounded-full " + lanes[n.lane].dot} />}
-              <span className="truncate">
-                {relation === "related" || relation === "nested" ? captions[relation] : title}
+        <SharedTooltipTrigger
+          label={[n.name, description, title].filter(Boolean).join(" · ")}
+          render={
+            <button
+              data-atlas-key={n.id}
+
+              className="group relative flex h-[68px] w-full min-w-0 cursor-pointer select-none items-center gap-2 rounded-xl bg-background px-3 text-start shadow-xs ring-1 ring-border/90 transition-[box-shadow,translate] hover:shadow-md hover:ring-foreground/30 motion-safe:hover:-translate-y-0.5"
+              aria-label={[
+                singular[n.kind],
+                n.name,
+                description ?? captions[relation],
+                n.lane && title,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              {...preview}
+              {...(hand && hand.kind !== "method" ? sourceProps(hand) : {})}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                entry.current = {
+                  key: n.id,
+                  x: rect.left + rect.width / 2,
+                  y: rect.top + rect.height / 2,
+                  keyboard: event.detail === 0,
+                };
+                focus(n.id);
+              }}
+            >
+              <Avatar node={n} />
+              <span className="min-w-0 flex-1">
+                <span
+                  dir="auto"
+                  className="line-clamp-2 text-[13px] leading-4 font-medium wrap-anywhere"
+                >
+                  {n.name}
+                </span>
+                <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  {n.lane && (
+                    <span className={"size-1.5 shrink-0 rounded-full " + lanes[n.lane].dot} />
+                  )}
+                  <span className="truncate">
+                    {description ??
+                      (relation === "related" || relation === "nested"
+                        ? captions[relation]
+                        : title)}
+                  </span>
+                </span>
               </span>
-            </span>
-          </span>
-          <ChevronRightIcon className="absolute end-0 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground opacity-0 transition-all group-hover:opacity-100" />
-        </button>
+              <ChevronRightIcon className="absolute end-0 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground opacity-0 transition-all group-hover:opacity-100" />
+            </button>
+          }
+        />
       </div>
     );
   };
@@ -578,17 +402,20 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
   const start = offset < results.length ? offset : 0;
   const choose = (level: Level) => {
     d.clearSearch();
+    skip(0);
     save({ trail: [], level });
   };
+  const routes = !!history.routes && !query && !current && roots.length > 0;
+  const scene = current?.id ?? (query ? "query" : routes ? "routes" : "items:" + history.level);
   const tags = orders.map((l) => {
     const Icon = glyphs[l];
     return (
       <Button
         key={l}
         size="xs"
-        variant={!query && !current && history.level === l ? "secondary" : "ghost"}
+        variant={!routes && !query && !current && history.level === l ? "secondary" : "ghost"}
         onClick={() => choose(l)}
-        aria-pressed={!query && !current && history.level === l}
+        aria-pressed={!routes && !query && !current && history.level === l}
       >
         <Icon />
         {labels[l]}{" "}
@@ -600,7 +427,23 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
   });
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 px-4 pb-4">
-      <nav className="flex shrink-0 flex-wrap items-center gap-1">{tags}</nav>
+      <nav className="aleph-scroll flex shrink-0 items-center gap-1 overflow-x-auto pb-0.5">
+        {roots.length > 0 && (
+          <Button
+            size="xs"
+            variant={routes ? "secondary" : "ghost"}
+            aria-pressed={routes}
+            onClick={() => {
+              d.clearSearch();
+              save({ trail: [], routes: true, level: history.level });
+            }}
+          >
+            <WaypointsIcon />
+            {gt`Overview`}
+          </Button>
+        )}
+        {tags}
+      </nav>
       {(current || query) && (
         <div className="flex min-h-8 shrink-0 items-center gap-1 overflow-x-auto text-xs">
           {current && (
@@ -633,8 +476,10 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
           )}
         </div>
       )}
-      <Magnifier key={current?.id ?? (query ? "query" : history.level)}>
-        {!current || !nearby ? (
+      <AtlasCanvas key={scene} scene={scene} takeEntry={takeEntry} {...(current ? { back } : {})}>
+        {routes ? (
+          <AtlasRoutes roots={roots} nodes={nodes} render={tile} />
+        ) : !current || !nearby ? (
           <div className="mx-auto max-w-[920px]">
             <div className="mb-5 text-center">
               <WaypointsIcon strokeWidth={1.5} className="mx-auto size-6 text-muted-foreground" />
@@ -672,18 +517,19 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
             )}
           </div>
         ) : (
-          <div
-            key={current.id}
-            className="grid grid-cols-1 items-center gap-y-3 @min-[680px]:grid-cols-[29%_27%_29%] @min-[680px]:justify-between"
+          <AtlasConnections
+            centre={current}
+            nearby={nearby}
+            nodes={nodes}
+            render={tile}
+            labels={branchLabels[current.kind]}
+            levels={labels}
+            captions={captions}
           >
-            <Branch
-              links={nearby.left}
-              render={tile}
-              side="left"
-              caption={branchLabels[current.kind][0]}
-              empty={gt`No incoming links`}
-            />
             <article
+              data-atlas-centre=""
+              data-atlas-key={current.id}
+              tabIndex={-1}
               aria-live="polite"
               {...(selected ? targetProps(selected) : {})}
               className="relative z-10 order-first mx-auto flex w-full max-w-[430px] flex-col items-center rounded-2xl bg-background p-4 text-center shadow-[0_8px_40px_-12px_rgba(0,0,0,.14)] ring-1 ring-foreground/15 @min-[680px]:order-none"
@@ -708,7 +554,7 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
                   </>
                 )}
               </div>
-              <h3 className="mt-1 line-clamp-3 max-w-full text-base font-semibold leading-snug tracking-tight wrap-anywhere">
+              <h3 className="aleph-scroll mt-1 max-h-32 max-w-full overflow-auto text-base font-semibold leading-snug tracking-tight wrap-anywhere">
                 {current.name}
               </h3>
               <p className="mt-1 line-clamp-3 max-w-full text-xs leading-5 text-muted-foreground wrap-anywhere">
@@ -716,7 +562,9 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
               </p>
               <div className="mt-3 flex flex-wrap items-center justify-center gap-1">
                 <Button size="sm" onClick={() => open(current)}>
-                  {action[current.kind]}
+                  {current.kind === "case" && current.record.inputNotice
+                    ? gt`Review sources`
+                    : action[current.kind]}
                   <ArrowUpRightIcon />
                 </Button>
                 {current.kind === "desktop" && <PinButton {...place} display={current.desktop} />}
@@ -732,16 +580,9 @@ export default function Atlas({ stateKey, model }: { stateKey: string; model: Mo
                 )}
               </div>
             </article>
-            <Branch
-              links={nearby.right}
-              render={tile}
-              side="right"
-              caption={branchLabels[current.kind][1]}
-              empty={gt`No outgoing links`}
-            />
-          </div>
+          </AtlasConnections>
         )}
-      </Magnifier>
+      </AtlasCanvas>
     </div>
   );
 }

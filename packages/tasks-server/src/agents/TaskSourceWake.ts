@@ -11,6 +11,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
+import { teamInputHolds } from "../bots/TeamInputs.ts";
 
 import {
   BackgroundNotices,
@@ -247,31 +248,9 @@ const WakeBatchRow = Schema.Struct({
   attempts: Schema.Number,
 });
 
-/**
- * Tells the chat a task came from when its runs finish. A batch wakes the chat the way
- * upstream's pull request watch wakes a thread: a queued, server-created notification
- * message that v2's durable queue delivers once the chat is idle. With the
- * `wakeChatOnTaskCompletion` setting off, runs that all completed are instead recorded as a
- * card in the chat without waking its model, which reads them with its next turn; a batch
- * with a blocked, failed or interrupted run still wakes it. Finished runs are swept from
- * storage, so runs that end together reach their chat as one report and a restart loses
- * none.
- *
- * A completed run waits until none of the chat's tasks has had a run in progress for
- * SOURCE_SETTLE_MS, so a chat that queued several tasks hears once at the end; the task
- * UI shows the progress in between. It waits at most SOURCE_MAX_WAIT_MS for other runs,
- * and while a successor in its chain runs or waits to be reported at most
- * SOURCE_CHAIN_MAX_WAIT_MS. A successor is a later run of the same task (a review, a
- * retry), a run it triggered or that continues it, or the same agent's next run
- * starting within SOURCE_HANDOFF_MS of its end (a queue hand-off). A blocked, failed or interrupted
- * run goes out at once, ahead of the completed runs waiting for the same chat, which
- * go with it.
- *
- * Runs are first grouped into batches that are stored before anything is sent. The
- * batch id is the report's command id, so a retry repeats the same report (v2 replays
- * a command it already ran) and acknowledges only that batch's runs. Failures a retry
- * cannot fix, and batches that keep failing, count as handled.
- */
+// Persist a batch before sending. Its id is the idempotent v2 command id.
+// Successful batches can stay as chat cards without waking the model.
+// A blocked, failed or interrupted run wakes it with any waiting results.
 export const makeTaskSourceWake = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const threads = yield* ThreadManagementService;
@@ -330,16 +309,9 @@ export const makeTaskSourceWake = Effect.gen(function* () {
     run.id ASC
   `;
 
-  /**
-   * Finished runs not yet told and not yet in a batch whose chat may hear now:
-   * its tasks have settled (no run in progress or recently ended), one of them
-   * ended in a way the chat may need to act on, or a completed one has waited
-   * SOURCE_MAX_WAIT_MS with no successor in progress, recently ended or itself
-   * waiting, or SOURCE_CHAIN_MAX_WAIT_MS. A waiting successor hands the wait down
-   * the chain, so its last run decides when the whole chain is reported.
-   * The rest wait here, so a chat that delegates a queue hears once when it
-   * settles, not on every run.
-   */
+  // Report once the queue settles. Each review, retry, continuation or
+  // handoff defers its predecessor up to the chain limit. A completed run
+  // with no waiting successor uses the shorter SOURCE_MAX_WAIT_MS.
   const dueRows = SqlSchema.findAll({
     Request: Schema.Struct({
       settledBefore: Schema.String,
@@ -532,9 +504,19 @@ export const makeTaskSourceWake = Effect.gen(function* () {
   const deliver = Effect.fn("TaskSourceWake.deliver")(function* (batch: typeof WakeBatchRow.Type) {
     // Read at delivery, so a task archived since the batch formed is left out,
     // and a batch with nothing left is handled without a report.
-    const runs = (yield* batchRuns(batch.id))
+    const candidates = (yield* batchRuns(batch.id))
       .filter(wakesSourceChat)
       .filter((row) => row.sourceThreadId === batch.sourceThreadId);
+    // A summary is also a delivery. Re-read transitive evidence here,
+    // including on durable retries after a restart. Superseded output stays
+    // in the native task as evidence, never sent as a fresh answer.
+    const holds = yield* teamInputHolds(
+      sql,
+      null,
+      candidates.map((r) => r.taskId),
+    );
+    const suppressed = new Set<string>(holds.keys());
+    const runs = holds.size ? candidates.filter((r) => !suppressed.has(r.taskId)) : candidates;
     const [first, ...rest] = runs;
     if (first === undefined) return yield* acknowledge(batch.id);
     const commandId = CommandId.make(`task-source-wake:${batch.id}`);

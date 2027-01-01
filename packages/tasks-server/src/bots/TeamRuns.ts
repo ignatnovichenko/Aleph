@@ -1,3 +1,4 @@
+import { encodeKeys, encodeRun } from "../persistence/AlephFields.ts";
 import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DirectionBrief,
@@ -25,6 +26,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import type { TaskRepositoryShape } from "../persistence/TaskRepository.ts";
 import type { TaskAgentServiceShape } from "../agents/TaskAgentService.ts";
+import { teamInputHolds } from "./TeamInputs.ts";
 import { makeTeamPermits } from "./TeamPermits.ts";
 import type { ThreadManagementService } from "../../../../apps/server/src/extensionApi.ts";
 import { agentRunModes } from "../agents/runModes.ts";
@@ -45,6 +47,7 @@ interface Work {
   readonly run: DirectionRun;
 }
 type Job = { readonly agent: TaskAgent; readonly task: Task };
+const isTaskError = Schema.is(TaskError);
 const decodeBrief = Schema.decodeUnknownEffect(Schema.fromJsonString(DirectionBrief));
 const decodeRun = Schema.decodeUnknownEffect(Schema.fromJsonString(DirectionRun));
 const changed = () =>
@@ -172,6 +175,16 @@ export function makeTeamRuns(
       { discard: true },
     );
 
+  // Deliver an owner-initiated assignment where it was requested. Manual or
+  // legacy runs without a verified origin keep the lead's permanent address.
+  const replyTo = sql`coalesce((SELECT dest.thread_id FROM aleph_shared_chats dest
+    JOIN orchestration_v2_projection_threads tab ON tab.thread_id=dest.thread_id
+      AND tab.project_id=dest.project_id AND tab.deleted_at IS NULL AND tab.archived_at IS NULL
+    WHERE dest.agent_id=b.agent_id AND dest.project_id=d.project_id AND dest.thread_id=coalesce(
+      (SELECT msg.thread_id FROM orchestration_v2_projection_messages msg
+        WHERE msg.message_id=json_extract(d.brief_json,'$.preparation.messageId')),
+      (SELECT json_extract(x.request_key,'$[1]') FROM aleph_team_dispatches x
+        WHERE x.direction_id=d.id AND json_valid(x.request_key) AND json_extract(x.request_key,'$[0]')='owner'))), b.thread_id)`;
   const prepare = Effect.fn("TeamRuns.prepare")(function* (input: StartDirection, keep?: Keep) {
     yield* guards.checkScope(input);
     // The operator can review and adopt a pending team proposal in the same
@@ -188,7 +201,7 @@ export function makeTeamRuns(
       input = { ...input, expectedVersion: 2 };
     }
     const [row] = yield* sql<{ brief: string; thread: string; receipt: string | null }>`
-      SELECT d.brief_json AS brief,b.thread_id AS thread,r.receipt_json AS receipt
+      SELECT d.brief_json AS brief,${replyTo} AS thread,r.receipt_json AS receipt
       FROM aleph_directions d JOIN bots b ON b.agent_id=${input.agentId} AND b.project_id=d.project_id
       LEFT JOIN aleph_team_runs r ON r.direction_id=d.id AND r.version=d.version
       WHERE d.id=${input.id} AND d.version=${input.expectedVersion} AND d.archived=0
@@ -271,7 +284,7 @@ export function makeTeamRuns(
       threadId: ThreadId.make(row.thread),
     };
     yield* sql`INSERT INTO aleph_team_runs(id,direction_id,version,phase,receipt_json)
-      VALUES (${id},${input.id},${input.expectedVersion},${run.phase},${JSON.stringify(run)})`;
+      VALUES (${id},${input.id},${input.expectedVersion},${run.phase},${yield* encodeRun(run)})`;
     const jobs: Job[] = [];
     for (const assignment of assignments) {
       if (assignment.taskId && !assignment.reused)
@@ -289,7 +302,7 @@ export function makeTeamRuns(
       ),
       Effect.map(({ run }) => run),
       Effect.mapError((cause) =>
-        Schema.is(TaskError)(cause)
+        isTaskError(cause)
           ? cause
           : invalid("Could not start this team. Refresh the direction to check its current state."),
       ),
@@ -300,12 +313,13 @@ export function makeTeamRuns(
     // Completeness follows the latest actual run, not the label of a task.
     // A manually checked box or a partial/failed output cannot release review.
     const [row] = yield* sql<{ brief: string; receipt: string; thread: string; project: string }>`
-      SELECT d.brief_json AS brief,r.receipt_json AS receipt,b.thread_id AS thread,d.project_id AS project
+      SELECT d.brief_json AS brief,r.receipt_json AS receipt,${replyTo} AS thread,d.project_id AS project
       FROM aleph_team_runs r
       JOIN aleph_directions d ON d.id=r.direction_id AND d.version=r.version AND d.archived=0
       JOIN aleph_lead l ON l.revision=d.lead_revision
       JOIN bots b ON b.agent_id=l.agent_id AND b.project_id=d.project_id
       WHERE r.id=${id} AND r.phase='specialists'`;
+    yield* sql`DELETE FROM aleph_team_waiters WHERE run_id=${id}`;
     if (!row) return null;
     const run = yield* decodeRun(row.receipt);
     if (run.queuePausedAt) return null;
@@ -350,23 +364,39 @@ export function makeTeamRuns(
     });
     if (lostCarry) {
       yield* sql`UPDATE aleph_team_runs SET phase='stale',
-        receipt_json=${JSON.stringify({ ...run, phase: "stale" })}
+        receipt_json=${yield* encodeRun({ ...run, phase: "stale" })}
         WHERE id=${id} AND receipt_json=${row.receipt} AND phase='specialists'`;
       return { jobs: [] as Job[] };
     }
-    const recipients = waiting.filter((a) =>
+    const eligible = waiting.filter((a) =>
       a.agentId === team.leadId
         ? ready.length === run.assignments.length - 1
         : !!a.after?.length && a.after.every((dep) => output.has(dep)),
     );
-    if (!recipients.length) return null;
+    if (!eligible.length) return null;
+    const holds = yield* teamInputHolds(sql, projectId, [
+      ...brief.tasks.map((t) => t.id),
+      ...ready.map((r) => r.taskId),
+    ]);
+    // Keep an unrelated branch moving when a workspace source is on hold.
+    // The coordinator always checks all source grants before synthesizing.
+    const allRefs = brief.tasks.map((t) => t.id);
+    const recipients = holds.size
+      ? eligible.filter((a) => {
+          if (a.agentId === team.leadId) return false;
+          if ((a.sourceIds ?? allRefs).some((t) => holds.has(t))) return false;
+          return !a.after?.some((agent) => holds.has(output.get(agent)!.taskId));
+        })
+      : eligible;
+    const suspended = recipients.length !== eligible.length;
+    const temporary = [...holds.values()].some((causes) => causes.some((c) => !c.permanent));
+    if (suspended && temporary) yield* sql`INSERT OR IGNORE INTO aleph_team_waiters VALUES(${id})`;
+    if (!recipients.length && temporary) return null;
     // A stage checkpoint, not a token reservation. In-flight tools are never
     // cancelled or charged twice. Missing counters require an owner decision.
     if (run.budgetHold) return null;
     if (run.tokenBudget) {
-      const usage = yield* readTeamUsage(sql, id, projectId).pipe(
-        Effect.catch(() => Effect.succeed(null)),
-      );
+      const usage = yield* readTeamUsage(sql, id, projectId).pipe(Effect.orElseSucceed(() => null));
       if (
         !usage ||
         usage.incomplete ||
@@ -376,7 +406,7 @@ export function makeTeamRuns(
           ...run,
           budgetHold: usage && !usage.incomplete ? "spent" : "incomplete",
         };
-        yield* sql`UPDATE aleph_team_runs SET receipt_json=${JSON.stringify(held)}
+        yield* sql`UPDATE aleph_team_runs SET receipt_json=${yield* encodeRun(held)}
           WHERE id=${id} AND receipt_json=${row.receipt} AND phase='specialists'`;
         return { jobs: [] as Job[] };
       }
@@ -387,10 +417,18 @@ export function makeTeamRuns(
         return !latest || latest.runId !== ref.runId || latest.version !== ref.version;
       }),
     );
-    const sourcesOk = yield* guards.checkTasks(projectId, brief).pipe(
-      Effect.as(true),
-      Effect.catch(() => Effect.succeed(false)),
+    const selected = new Set(
+      recipients.flatMap((a) => (a.agentId === team.leadId ? allRefs : (a.sourceIds ?? allRefs))),
     );
+    const sourcesOk = yield* guards
+      .checkTasks(
+        projectId,
+        holds.size ? { ...brief, tasks: brief.tasks.filter((t) => selected.has(t.id)) } : brief,
+      )
+      .pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
     const active = new Map<TaskAgentId, TaskAgent>();
     if (sourcesOk && !previousInputsChanged) {
       for (const r of recipients) {
@@ -401,7 +439,7 @@ export function makeTeamRuns(
         if (available.length) active.set(r.agentId, agent);
       }
     }
-    const valid = active.size === recipients.length;
+    const valid = recipients.length > 0 && active.size === recipients.length;
     const next = run.assignments.map((entry, i) => {
       if (!valid || !active.has(entry.agentId)) return entry;
       const final = entry.agentId === team.leadId;
@@ -416,7 +454,7 @@ export function makeTeamRuns(
       phase: !valid ? "stale" : active.has(team.leadId) ? "coordinator" : "specialists",
     };
     const claimed =
-      yield* sql`UPDATE aleph_team_runs SET phase=${updated.phase},receipt_json=${JSON.stringify(updated)}
+      yield* sql`UPDATE aleph_team_runs SET phase=${updated.phase},receipt_json=${yield* encodeRun(updated)}
       WHERE id=${id} AND phase='specialists' AND receipt_json=${row.receipt} RETURNING id`;
     if (!claimed.length) return null;
     const jobs: Job[] = [];
@@ -447,6 +485,48 @@ export function makeTeamRuns(
       ),
       Effect.uninterruptible,
     );
+  const resumeDeferred = Effect.fn("TeamRuns.resumeDeferred")(function* () {
+    const queued = yield* sql<{
+      id: TaskId;
+      stamp: string;
+      agent: TaskAgentId;
+      version: string;
+      eligible: number;
+      paused: number;
+    }>`
+      SELECT p.task_id AS id,p.stamp,w.agent_id AS agent,w.agent_updated_at AS version,
+        (t.updated_at=p.stamp AND t.created_at=p.stamp AND t.assignee_worker_id IS NULL
+          AND t.archived_at IS NULL AND lower(trim(t.status))='to do' AND r.phase!='stale'
+          AND d.archived=0 AND d.version=r.version AND d.lead_revision=l.revision
+          AND NOT EXISTS(SELECT 1 FROM task_agent_runs x WHERE x.task_id=p.task_id)) AS eligible,
+        json_extract(r.receipt_json,'$.queuePausedAt') IS NOT NULL AS paused
+      FROM aleph_team_deferred p JOIN aleph_team_work w ON w.task_id=p.task_id
+      JOIN aleph_team_runs r ON r.id=w.run_id JOIN aleph_directions d ON d.id=r.direction_id
+      LEFT JOIN tasks t ON t.id=p.task_id AND t.project_id=d.project_id LEFT JOIN aleph_lead l ON l.singleton=1`;
+    if (!queued.length) return;
+    const holds = yield* teamInputHolds(
+      sql,
+      null,
+      queued.map((p) => p.id),
+    );
+    for (const entry of queued) {
+      const causes = holds.get(entry.id);
+      if (entry.eligible && (entry.paused || (causes && !causes.some((c) => c.permanent))))
+        continue;
+      if (entry.eligible && !causes) {
+        const agent = yield* repository.getAgentById({ id: entry.agent });
+        const task = yield* repository.getById({ id: entry.id });
+        if (
+          Option.isSome(agent) &&
+          Option.isSome(task) &&
+          task.value.updatedAt === entry.stamp &&
+          agent.value.updatedAt === entry.version
+        )
+          yield* schedule([{ task: task.value, agent: agent.value }]);
+      }
+      yield* sql`DELETE FROM aleph_team_deferred WHERE task_id=${entry.id} AND stamp=${entry.stamp}`;
+    }
+  });
   const follow = Effect.suspend(() => {
     let sequence: number | undefined;
     return repository.changes.pipe(
@@ -456,7 +536,8 @@ export function makeTeamRuns(
             event.kind === "sync" || sequence === undefined || event.sequence !== sequence + 1;
           sequence = event.sequence;
           const touched = event.taskIds.filter((task) => task.startsWith("aleph-work:"));
-          if (!recover && !touched.length) return;
+          if (recover || event.agentsChanged) yield* resumeDeferred();
+          if (!recover && !touched.length && !event.agentsChanged) return;
           const affected = recover
             ? yield* sql<{ id: string }>`SELECT r.id FROM aleph_team_runs r
             JOIN aleph_directions d ON d.id=r.direction_id AND d.version=r.version
@@ -464,8 +545,13 @@ export function makeTeamRuns(
             WHERE r.phase='specialists' AND d.archived=0`
             : yield* sql<{ id: string }>`SELECT DISTINCT w.run_id AS id FROM aleph_team_work w
             JOIN aleph_team_runs r ON r.id=w.run_id AND r.phase='specialists'
-            WHERE w.task_id IN (SELECT value FROM json_each(${JSON.stringify(touched)}))`;
-          for (const row of affected) yield* advance(row.id);
+            WHERE w.task_id IN (SELECT value FROM json_each(${yield* encodeKeys(touched)}))`;
+          const waiting =
+            event.agentsChanged && !recover
+              ? yield* sql<{ id: string }>`SELECT run_id AS id FROM aleph_team_waiters`
+              : [];
+          for (const runId of new Set([...affected, ...waiting].map((r) => r.id)))
+            yield* advance(runId);
         }),
       ),
     );
@@ -501,7 +587,7 @@ export function makeTeamRuns(
             budgetHold: undefined,
           };
           const saved =
-            yield* sql`UPDATE aleph_team_runs SET receipt_json=${JSON.stringify(updated)}
+            yield* sql`UPDATE aleph_team_runs SET receipt_json=${yield* encodeRun(updated)}
         WHERE id=${input.teamRun} AND receipt_json=${row.receipt} AND phase='specialists' RETURNING id`;
           if (!saved.length) return yield* changed();
         }),
@@ -543,7 +629,7 @@ export function makeTeamRuns(
         SELECT a.id FROM aleph_team_work w JOIN tasks t ON t.id=w.task_id
         JOIN task_agent_runs a ON w.task_id=a.task_id AND w.agent_id=a.agent_id
         WHERE w.run_id=${run.id} AND t.project_id=${input.projectId}
-          AND a.id IN (SELECT value FROM json_each(${JSON.stringify(input.stop)}))`;
+          AND a.id IN (SELECT value FROM json_each(${yield* encodeKeys(input.stop)}))`;
       if (selected.length !== input.stop.length) return yield* changed();
     }
     const jobs: Job[] = [];
@@ -579,7 +665,7 @@ export function makeTeamRuns(
       queueRevision: input.revision + 1,
       queuePausedAt: input.pause ? (run.queuePausedAt ?? (yield* now)) : undefined,
     };
-    const saved = yield* sql`UPDATE aleph_team_runs SET receipt_json=${JSON.stringify(updated)}
+    const saved = yield* sql`UPDATE aleph_team_runs SET receipt_json=${yield* encodeRun(updated)}
       WHERE id=${run.id} AND receipt_json=${row.receipt} AND phase!='stale' RETURNING id`;
     if (!saved.length) return yield* changed();
     return jobs;
@@ -592,13 +678,14 @@ export function makeTeamRuns(
           const outcomes = yield* Effect.forEach(
             input.stop,
             (id) =>
+              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Up exposes unknown for stopRun. Keep the exact worker id pending on transport failure.
               agents.stopRun({ id }).pipe(
                 Effect.map((current) =>
                   Option.isNone(current) || !current.value.completedAt || current.value.remoteStop
                     ? id
                     : null,
                 ),
-                Effect.catch(() => Effect.succeed(id)),
+                Effect.orElseSucceed(() => id),
               ),
             { concurrency: 4 },
           );

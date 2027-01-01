@@ -5,7 +5,7 @@ import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/ex
 import { useNowMinute } from "../../../../apps/web/src/hooks/useNowMinute.ts";
 import { readTasksWebClient } from "../environmentApi.ts";
 import { useDraftScope } from "../workspaces/drafts.ts";
-import { buildRows, overview, type Overview } from "./workCenterModel.ts";
+import { sourceNotice, buildRows, overview, type Overview } from "./workCenterModel.ts";
 import { requests, useUrgentRequests, visibleRequests, readSnooze } from "./RequestInbox.tsx";
 import type { Place } from "./Station.tsx";
 
@@ -22,8 +22,11 @@ function listenSnooze(wake: () => void) {
 // indexed without bodies, with one coalesced delta per burst from the scheduler.
 export function usePulseFeed(place: Place, bots: readonly Bot[], lead: Bot | undefined) {
   const { environmentId, projectId } = place;
-  const [data, set] = useState<Overview>();
+  const [snapshot, set] = useState<{ data: Overview; scopeKey: string }>();
+  const scopeKey = JSON.stringify([lead?.agent.id, lead?.lead?.revision]);
+  const data = snapshot?.scopeKey === scopeKey ? snapshot.data : undefined;
   const [offline, fail] = useState(false);
+  const staff = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.staff);
   const methods = useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.workspaces);
   const agentId = lead?.agent.id,
     leadRevision = lead?.lead?.revision;
@@ -64,9 +67,10 @@ export function usePulseFeed(place: Place, bots: readonly Bot[], lead: Bot | und
           false,
           () => closed,
           delta,
+          staff,
         );
         if (!closed) {
-          set(before);
+          set({ scopeKey, data: before });
           fail(false);
         }
       } catch {
@@ -117,7 +121,7 @@ export function usePulseFeed(place: Place, bots: readonly Bot[], lead: Bot | und
       clearInterval(retry);
       window.removeEventListener("focus", reconcile);
     };
-  }, [environmentId, projectId, methods, agentId, leadRevision]);
+  }, [environmentId, projectId, methods, staff, agentId, leadRevision, scopeKey]);
   const rows = useMemo(() => (data ? buildRows(data, bots) : []), [data, bots]);
   const { urgent, talking } = useUrgentRequests(environmentId, projectId, bots);
   const minute = useNowMinute();
@@ -125,7 +129,7 @@ export function usePulseFeed(place: Place, bots: readonly Bot[], lead: Bot | und
   const snooze = useSyncExternalStore(listenSnooze, () => readSnooze("snooze-" + key));
   const queue = useMemo(() => {
     const now = Date.parse(minute + "Z");
-    return visibleRequests(requests(urgent, rows, now), snooze, now);
+    return visibleRequests(requests(urgent, rows, now), snooze, now, rows);
   }, [minute, urgent, rows, snooze]);
   const running = rows.filter((r) => r.lane === "running");
   // Preserve an explicit selection by identity when the scheduler reorders the
@@ -146,7 +150,7 @@ export function usePulseFeed(place: Place, bots: readonly Bot[], lead: Bot | und
   const move = (offset: -1 | 1) => {
     if (deck.length > 1) pick(deck[(position + offset + deck.length) % deck.length]?.key);
   };
-  const task = row?.task;
+  const task = sourceNotice(row) || row?.variants ? undefined : row?.task;
   const [output, show] = useState<{ key: string; text: string }>();
   const taskId = task?.id,
     updatedAt = task?.updatedAt;

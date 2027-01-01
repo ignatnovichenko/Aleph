@@ -14,7 +14,8 @@ import {
   type StaffAction,
   type WorkControl,
   type VariantSet,
-  type StaffDesign,
+  StaffDesign,
+  Roster,
   type StaffSnapshot,
   type StaffItem,
   TaskError,
@@ -38,6 +39,8 @@ import {
   type DutyRow,
 } from "../agents/Duty.ts";
 
+const decodeRoster = Schema.decodeEffect(Schema.fromJsonString(Roster));
+const decodeDesign = Schema.decodeEffect(Schema.fromJsonString(StaffDesign));
 const decodeInputIds = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(TaskId)));
 const isTaskError = Schema.is(TaskError);
 const error = (cause: unknown) =>
@@ -120,6 +123,7 @@ export function makeStaff(
     projectId,
     before,
     summary,
+    includeDirectory,
     focus,
     comparison,
   }: typeof StaffQuery.Type) {
@@ -152,6 +156,37 @@ export function makeStaff(
       index.set(g.id, row);
     }
     const comparisons = Array.from(index.values());
+    const include = !comparison && (!summary || includeDirectory === true);
+    const teams = !include
+      ? []
+      : yield* sql<{
+          roster: string;
+          revision: number;
+          archived: number;
+        }>`SELECT roster,revision,archived FROM aleph_rosters WHERE project_id=${projectId} ORDER BY archived,updated DESC`;
+    const plans = !include
+      ? []
+      : yield* sql<{
+          id: string;
+          request: string;
+          design: string;
+        }>`SELECT s.id,s.request,s.design FROM aleph_staff_proposals s
+      JOIN aleph_lead l ON l.revision=s.lead_revision WHERE s.project_id=${projectId} AND s.pending=1 ORDER BY s.rowid DESC LIMIT 25`;
+
+    const crews = yield* Effect.forEach(teams, (row) =>
+      Effect.map(decodeRoster(row.roster), (roster) => ({
+        roster,
+        revision: row.revision,
+        archived: !!row.archived,
+      })),
+    );
+    const proposals = yield* Effect.forEach(plans, (row) =>
+      Effect.map(decodeDesign(row.design), (design) => ({
+        id: row.id,
+        source: row.request,
+        design,
+      })),
+    );
     if (summary) {
       // The board only needs the routing state. No notes, task texts,
       // chat data, screenshots or histories travel on this path.
@@ -159,12 +194,15 @@ export function makeStaff(
         Pick<
           DutyRow,
           "task_id" | "phase" | "priority" | "thread" | "previous_thread" | "previous" | "worker"
-        > & { app: string }
-      >`SELECT task_id,phase,priority,thread,previous_thread,previous,worker,json_extract(assignment,'$.app') AS app FROM aleph_duty
-          WHERE project_id=${projectId} AND phase IN ('active','queued','held','stopping')`;
+        > & { app: string; roster_id: string | null; roster_version: number | null }
+      >`SELECT d.task_id,d.phase,d.priority,d.thread,d.previous_thread,d.previous,d.worker,json_extract(d.assignment,'$.app') AS app,
+          r.roster_id,r.revision AS roster_version FROM aleph_duty d
+          LEFT JOIN aleph_roster_receipts r ON r.project_id=d.project_id AND r.request_key=d.request_key
+          WHERE d.project_id=${projectId} AND d.phase IN ('active','queued','held','stopping')`;
       return {
-        crews: [],
-        proposals: [],
+        crews,
+        proposals,
+        ...(include ? { directoryIncluded: true } : {}),
         items: [],
         more: false,
         comparisons,
@@ -172,6 +210,9 @@ export function makeStaff(
           const owner = d.thread ?? d.previous_thread;
           return {
             taskId: d.task_id,
+            ...(d.roster_id && d.roster_version !== null
+              ? { fromRoster: { id: d.roster_id, revision: d.roster_version } }
+              : {}),
             status: d.phase,
             priority: !!d.priority,
             worker: d.worker,
@@ -182,21 +223,6 @@ export function makeStaff(
         }),
       } satisfies StaffSnapshot;
     }
-    const teams = comparison
-      ? []
-      : yield* sql<{
-          roster: string;
-          revision: number;
-          archived: number;
-        }>`SELECT roster,revision,archived FROM aleph_rosters WHERE project_id=${projectId} ORDER BY archived,updated DESC`;
-    const plans = comparison
-      ? []
-      : yield* sql<{
-          id: string;
-          request: string;
-          design: string;
-        }>`SELECT s.id,s.request,s.design FROM aleph_staff_proposals s
-      JOIN aleph_lead l ON l.revision=s.lead_revision WHERE s.project_id=${projectId} AND s.pending=1 ORDER BY s.rowid DESC LIMIT 25`;
     const rows = yield* sql<
       DutyRow & { title: string }
     >`SELECT d.*,coalesce(t.title,d.goal) AS title FROM aleph_duty d
@@ -237,16 +263,8 @@ export function makeStaff(
       };
     });
     return {
-      crews: teams.map((row) => ({
-        roster: JSON.parse(row.roster),
-        revision: row.revision,
-        archived: !!row.archived,
-      })),
-      proposals: plans.map((row) => ({
-        id: row.id,
-        source: row.request,
-        design: JSON.parse(row.design),
-      })),
+      crews,
+      proposals,
       items,
       comparisons,
       more: !comparison && rows.length > 50,
@@ -395,7 +413,20 @@ export function makeStaff(
           const [duplicate] =
             yield* sql`SELECT 1 FROM aleph_duty WHERE project_id=${projectId} AND request_key=${c.key} LIMIT 1`;
           if (duplicate) return;
-          for (const a of c.tasks) yield* store.enqueue(projectId, c.key, c.goal, a, c.priority);
+          if (c.fromRoster) {
+            // Same transaction as enqueue. A successful retry above is still
+            // idempotent after the operator has edited the saved team.
+            const pinned =
+              yield* sql`INSERT INTO aleph_roster_receipts(project_id,request_key,roster_id,revision)
+              SELECT project_id,${c.key},id,revision FROM aleph_rosters WHERE project_id=${projectId}
+              AND id=${c.fromRoster.id} AND revision=${c.fromRoster.revision} AND archived=0 RETURNING roster_id`;
+            if (!pinned.length)
+              return yield* invalidDuty(
+                "The saved team changed. Review the current roles before assigning work.",
+              );
+          }
+          for (const a of c.tasks)
+            yield* store.enqueue(projectId, c.key, c.goal, a, c.priority, undefined, c.fromRoster);
           return;
         }
         const row = yield* load(projectId, c);

@@ -38,7 +38,12 @@ export function makeWorkspaceDesktop(
     record: WorkspaceCase,
     { projectId, command }: WorkspaceCheckRequest,
   ): Effect.fn.Return<Result, unknown> {
-    if (command.kind === "compare" || command.kind === "removeComparison") return yield* changed();
+    if (
+      command.kind === "inspectInput" ||
+      command.kind === "compare" ||
+      command.kind === "removeComparison"
+    )
+      return yield* changed();
     const current = record.check;
     if (command.kind === "detach") {
       if (!current || command.requestId !== current.requestId) return yield* changed();

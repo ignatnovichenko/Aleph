@@ -42,23 +42,33 @@ export function ArtifactListNote(props: { readonly browser: ArtifactBrowser }) {
   }
 }
 
-/** The Artifacts entry of the right panel: pictures or rows, no header, its buttons floating. */
+/** The Artifacts entry of the right panel, sharing its filters with the full gallery. */
 export default function ArtifactsPanel(props: ExperimentalWebRightPanelSurfaceProps) {
   const panelRef = useMemo(
     () => scopeThreadRef(props.environmentId, props.threadId),
     [props.environmentId, props.threadId],
   );
   const browser = useArtifactBrowser(panelRef);
+  const inlineTools = import.meta.env.VITE_ALEPH_DISTRIBUTION === "1";
   const open = ({ environmentId, id }: ScopedArtifact) =>
     openArtifactTab(panelRef, { environmentId, id, version: null });
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col text-foreground">
-      <FloatingActions>
-        <ArtifactListControls floating browser={browser} />
-      </FloatingActions>
+      {inlineTools ? (
+        <div
+          data-aleph-gallery-toolbar=""
+          className="flex min-w-0 shrink-0 items-center gap-1 px-3 pt-1"
+        >
+          <ArtifactListControls browser={browser} />
+        </div>
+      ) : (
+        <FloatingActions>
+          <ArtifactListControls floating browser={browser} />
+        </FloatingActions>
+      )}
       <div className={LIST_SCROLL_CLASS}>
         <div
-          className={`flex min-h-full flex-col ${LIST_CLASS} ${FLOATING_ACTIONS_CLEARANCE_CLASS}`}
+          className={`flex min-h-full flex-col ${LIST_CLASS} ${inlineTools ? "" : FLOATING_ACTIONS_CLEARANCE_CLASS}`}
         >
           {browser.status !== "ready" ? (
             <ArtifactListNote browser={browser} />

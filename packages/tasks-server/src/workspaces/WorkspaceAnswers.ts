@@ -1,3 +1,4 @@
+import { encodeKeys } from "../persistence/AlephFields.ts";
 import type { IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import {
   sameTaskStatus,
@@ -74,17 +75,18 @@ export const questionAnswers = Effect.fn("WorkspaceAnswers.list")(function* (
   const rows = yield* sql<Row>`SELECT w.task_id AS "taskId",w.question_id AS question,
       w.agent_id AS "agentId",w.agent_name AS name,w.final,w.sent,q.phase,
       a.task_id IS NOT NULL AS permitted,
-      coalesce(t.id IS NOT NULL AND t.archived_at IS NULL AND t.description=w.description
+      coalesce(NOT EXISTS(SELECT 1 FROM aleph_stale_questions s WHERE s.id=w.question_id)
+        AND t.id IS NOT NULL AND t.archived_at IS NULL AND t.description=w.description
         AND t.audience='agent' AND t.kind='task' AND (r.id IS NULL OR r.agent_id=w.agent_id),0) AS intact,
       t.status,t.updated_at AS version,t.assignee_worker_id AS held,t.output AS result,
       r.id AS "runId",r.completed_at AS ended,r.status AS "runStatus"
     FROM aleph_respondents w JOIN aleph_questions q ON q.id=w.question_id
-    LEFT JOIN aleph_live_respondents a ON a.task_id=w.task_id
+    LEFT JOIN aleph_current_respondents a ON a.task_id=w.task_id
     LEFT JOIN tasks t ON t.id=w.task_id AND t.project_id=q.project_id
     LEFT JOIN task_agent_runs r ON r.id=(
       SELECT id FROM task_agent_runs WHERE task_id=w.task_id ORDER BY started_at DESC,id ASC LIMIT 1
     )
-    WHERE w.question_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+    WHERE w.question_id IN (SELECT value FROM json_each(${yield* encodeKeys(ids)}))
     ORDER BY w.final DESC,w.rowid`;
   const answers = new Map<string, WorkspaceAnswer[]>();
   for (const row of rows) {

@@ -1,7 +1,27 @@
+import { useUnwritten } from "./useWorkspaceLeave.ts";
 import { useState, type ReactNode } from "react";
 import { useGT } from "gt-react";
-import { ArrowUpRightIcon, ChevronRightIcon, MessageCircleIcon } from "lucide-react";
 import {
+  Menu,
+  MenuTrigger,
+  MenuPopup,
+  MenuItem,
+} from "../../../../apps/web/src/components/ui/menu.tsx";
+import type { TasksWebProject } from "../ui/shared.ts";
+import { InputHistory, WorkspaceInputReview } from "./WorkspaceInputReview.tsx";
+import { CaseRoute } from "./CaseRoute.tsx";
+import { CaseProgress } from "./CaseProgress.tsx";
+import { BotAvatar } from "../bots/botData.tsx";
+import {
+  ArrowUpRightIcon,
+  ChevronRightIcon,
+  MessageCircleIcon,
+  EllipsisIcon,
+  ArrowLeftIcon,
+} from "lucide-react";
+import {
+  nextWorkspaceBoundary,
+  type WorkspaceInputDecision,
   evidenceLabel,
   workspaceEvidence,
   workspaceResult,
@@ -22,6 +42,7 @@ import {
   FileButton,
   FileLine,
   type FilePick,
+  type Roster,
   validPick,
 } from "./Fields.tsx";
 
@@ -116,8 +137,14 @@ function PartialReview({
     </>
   );
 }
-type Action = WorkspaceDecision["action"];
+type Action = Exclude<WorkspaceDecision["action"], "revise">;
 export function WorkspaceCaseView({
+  caseReview,
+  project,
+  roster,
+  returnTo,
+  openCase,
+  canInspect,
   extra,
   record,
   canWrite,
@@ -132,6 +159,12 @@ export function WorkspaceCaseView({
   desktop,
   comparisons,
 }: {
+  readonly caseReview: boolean;
+  readonly project: TasksWebProject;
+  readonly roster: Roster;
+  readonly returnTo?: string | undefined;
+  readonly openCase: (id: string) => void;
+  readonly canInspect: boolean;
   readonly extra?: ReactNode;
   readonly desktop: ReactNode;
   readonly comparisons: ReactNode;
@@ -141,11 +174,12 @@ export function WorkspaceCaseView({
   readonly back: () => void;
   readonly open: (id: string) => void;
   readonly decide: (
-    action: Action,
+    action: WorkspaceDecision["action"],
     note: string,
     files: readonly FilePick[],
     partial: WorkspacePartial | undefined,
     shareQuote: boolean,
+    inputs?: WorkspaceInputDecision,
   ) => void;
   readonly repeat: (() => void) | null;
   readonly setup: (() => void) | null;
@@ -160,6 +194,7 @@ export function WorkspaceCaseView({
   const [files, setFiles] = useState<readonly FilePick[]>([]);
   const [part, setPart] = useState(emptyPartial);
   const [shareQuote, setShareQuote] = useState(false);
+  useUnwritten(!!selection && (!!note || !!files.length || part !== emptyPartial));
   const partial = selection?.action === "partial";
   const invalidPart =
     partial &&
@@ -167,7 +202,13 @@ export function WorkspaceCaseView({
       !part.remaining.trim() ||
       !part.sources.length ||
       part.sources.some((s) => !s.location.trim()));
-  const changed = selection !== null && selection.revision !== record.revision;
+  const conflict = record.inputNotice?.from ?? Infinity;
+  const stale = conflict <= record.current;
+  const blocked = conflict <= nextWorkspaceBoundary(record);
+  const changed =
+    selection !== null &&
+    (selection.revision !== record.revision ||
+      (selection.action !== "cancel" && (selection.action === "approve" ? blocked : stale)));
   const current = record.stages[record.current]!;
   const last = record.history.at(-1);
   const next = record.stages[record.current + 1];
@@ -206,13 +247,28 @@ export function WorkspaceCaseView({
         : gt`A new task goes to the same bot with its last result and your instructions. The previous attempt stays in the history.`;
   return (
     <>
-      <DialogPanel className="space-y-4 text-sm" key={selection?.action ?? "progress"}>
-        <div className="space-y-1">
+      <DialogPanel
+        className="aleph-surface space-y-4 text-sm"
+        key={selection?.action ?? "progress"}
+      >
+        {returnTo && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={back}
+            className="flex items-center gap-1.5 text-start text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeftIcon className="size-3.5 shrink-0" />
+            <bdi className="line-clamp-2 wrap-anywhere">{returnTo}</bdi>
+          </button>
+        )}
+        <div data-case-heading="" className="space-y-1.5">
           <h3 className="text-xl font-semibold tracking-tight wrap-anywhere" dir="auto">
             {record.name}
           </h3>
           <p className="text-xs text-muted-foreground">
-            <bdi>{record.method.name}</bdi> · v{record.method.version} · {label(record.phase)}
+            <bdi>{record.method.name}</bdi> · v{record.method.version} ·{" "}
+            {stale ? gt`Review updated inputs` : label(record.phase)}
           </p>
           {record.corrections?.length ? (
             <div className="space-y-1 rounded-lg bg-muted/50 p-2 text-xs">
@@ -230,36 +286,63 @@ export function WorkspaceCaseView({
               <Output text={record.instructions} />
             </details>
           ) : null}
-          <div className="flex flex-wrap items-center gap-2 pt-2">
-            {!selection && extra}
-            {!selection && chat ? (
-              <Button size="sm" variant="outline" disabled={busy} onClick={chat}>
-                <MessageCircleIcon />
-                {gt`Case discussion`}
-              </Button>
-            ) : null}
-            {!selection && intake && record.intake ? (
-              <Button size="sm" variant="outline" disabled={busy} onClick={intake}>
-                {gt`Ongoing process`} · <bdi>{record.intake.label}</bdi>
-              </Button>
-            ) : null}
-            {!selection && setup ? (
-              <Button
-                size="sm"
-                disabled={busy}
-                onClick={setup}
-              >{gt`Keep this process running`}</Button>
-            ) : null}
-            {!selection && repeat ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={repeat}
-              >{gt`New case with this method`}</Button>
-            ) : null}
-          </div>
+          {!selection && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
+              {chat && (
+                <Button size="sm" variant="outline" disabled={busy} onClick={chat}>
+                  <MessageCircleIcon />
+                  {gt`Case discussion`}
+                </Button>
+              )}
+              {extra}
+              {(setup || intake || repeat) && (
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="icon-sm"
+                        variant="ghost-muted"
+                        disabled={busy}
+                        aria-label={gt`Case actions`}
+                      />
+                    }
+                  >
+                    <EllipsisIcon />
+                  </MenuTrigger>
+                  <MenuPopup align="start">
+                    {intake && record.intake && (
+                      <MenuItem onClick={intake}>
+                        {gt`Ongoing process`} · <bdi>{record.intake.label}</bdi>
+                      </MenuItem>
+                    )}
+                    {setup && <MenuItem onClick={setup}>{gt`Keep this process running`}</MenuItem>}
+                    {repeat && (
+                      <MenuItem onClick={repeat}>{gt`New case with this method`}</MenuItem>
+                    )}
+                  </MenuPopup>
+                </Menu>
+              )}
+            </div>
+          )}
         </div>
+        {!selection && (
+          <>
+            {!record.inputNotice && <CaseRoute record={record} roster={roster} compact />}
+            <WorkspaceInputReview
+              project={project}
+              record={record}
+              roster={roster}
+              busy={busy}
+              canWrite={canWrite}
+              canInspect={canInspect}
+              openCase={openCase}
+              openTask={open}
+              submit={(inputs, reason, uploads) =>
+                decide("revise", reason, uploads, undefined, false, inputs)
+              }
+            />
+          </>
+        )}
         {record.phase === "changed" ? (
           <p className="text-sm text-destructive">{gt`The task or bot changed. Handoffs are stopped. Check the last task and any external actions before closing this case.`}</p>
         ) : null}
@@ -267,9 +350,17 @@ export function WorkspaceCaseView({
           <p className="text-xs text-muted-foreground">{gt`Further handoffs are off. Check Tasks for any bot still working.`}</p>
         ) : null}
         {active || record.phase === "done" ? (
-          <div className="space-y-2 border-y py-3">
+          <div className="space-y-3 pb-3">
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
+              <span className="mt-1 flex size-7 shrink-0 items-center justify-center">
+                <BotAvatar
+                  id={current.agentId}
+                  appearance={roster.get(current.agentId)?.appearance}
+                  state={record.phase === "running" && !stale ? "working" : "idle"}
+                  size={21}
+                />
+              </span>
+              <div className="min-w-0 flex-1">
                 <h4 className="font-medium wrap-anywhere">
                   {record.current + 1}/{record.count} · <bdi>{current.name}</bdi>
                 </h4>
@@ -350,9 +441,11 @@ export function WorkspaceCaseView({
               </p>
             )}
             {output !== undefined ? (
-              selection ? (
+              selection || stale ? (
                 <details>
-                  <summary className="cursor-pointer">{gt`Review result`}</summary>
+                  <summary className="cursor-pointer">
+                    {stale ? gt`View the result based on earlier data` : gt`Review result`}
+                  </summary>
                   <Output text={output} />
                 </details>
               ) : (
@@ -379,7 +472,7 @@ export function WorkspaceCaseView({
               </p>
             ) : null}
             {record.check?.quote ? <CheckQuote check={record.check} /> : null}
-            {!selection && canWrite && record.phase === "review" ? desktop : null}
+            {!selection && !stale && canWrite && record.phase === "review" ? desktop : null}
           </div>
         ) : (
           <Button size="sm" variant="outline" onClick={() => open(record.taskId)}>
@@ -387,7 +480,8 @@ export function WorkspaceCaseView({
             <ArrowUpRightIcon />
           </Button>
         )}
-        {!selection ? comparisons : null}
+        {!selection && !stale ? comparisons : null}
+        {!selection && <InputHistory record={record} open={open} />}
         {selection ? (
           <div className="space-y-2">
             {changed ? (
@@ -543,7 +637,7 @@ export function WorkspaceCaseView({
           </div>
         ) : null}
         {active && next ? (
-          <details className="text-sm">
+          <details className="text-sm" data-case-upcoming="">
             <summary className="cursor-pointer">
               {gt`Upcoming stages`} · {record.count - record.current - 1}
             </summary>
@@ -564,6 +658,13 @@ export function WorkspaceCaseView({
           </details>
         ) : null}
       </DialogPanel>
+      {caseReview ? (
+        <CaseProgress
+          record={record}
+          roster={roster}
+          status={stale ? gt`Review updated inputs` : label(record.phase)}
+        />
+      ) : null}
       <DialogFooter className="sm:flex-wrap">
         {selection ? (
           <>
@@ -606,7 +707,7 @@ export function WorkspaceCaseView({
                 {interrupted ? gt`Close case` : gt`Stop handoffs`}
               </Button>
             ) : null}
-            {record.phase === "review" && canWrite ? (
+            {record.phase === "review" && canWrite && !stale ? (
               <>
                 <Button
                   variant="outline"
@@ -620,7 +721,7 @@ export function WorkspaceCaseView({
                     onClick={() => choose("partial")}
                   >{gt`Accept part`}</Button>
                 ) : null}
-                {record.pending?.canApprove ? (
+                {record.pending?.canApprove && !blocked ? (
                   <Button size="sm" onClick={() => choose("approve")}>
                     {gt`Review decision`}
                     <ChevronRightIcon />
@@ -628,7 +729,7 @@ export function WorkspaceCaseView({
                 ) : null}
               </>
             ) : (
-              <Button variant="outline" size="sm" onClick={back}>{gt`Back to workspaces`}</Button>
+              <Button variant="outline" size="sm" onClick={back}>{gt`Back`}</Button>
             )}
           </>
         )}

@@ -254,7 +254,7 @@ export default function TransferDialog({ request }: { request: Transfer }) {
   const close = () => requests.close(request.key);
   const exit = () => {
     close();
-    void navigate(workPage(environmentId, "screens"));
+    void navigate(workPage(environmentId, "screens", projectId));
   };
   const send: Change = async (action) => {
     if (lock.current || !fresh() || !canWrite || blocked) throw Error();
@@ -293,8 +293,8 @@ export default function TransferDialog({ request }: { request: Transfer }) {
       const path = resolveWorkspace(index.methods, live.id);
       if (!path.ok) throw Error();
       const files = [...(dropped?.files ?? [])];
-      if (doc) {
-        await verifyDocument(doc);
+      if (doc) await verifyDocument(doc);
+      if (doc && !index.linkedInputs) {
         const { id, currentVersion, kind, title } = doc.artifact;
         const version = await client.artifacts.getVersion({ id, version: currentVersion });
         const stem = title.replace(/[^\p{L}\p{N}_. -]/gu, "_").slice(0, 100);
@@ -306,12 +306,27 @@ export default function TransferDialog({ request }: { request: Transfer }) {
           ),
         );
       }
-      if (!fresh() || !files.length || files.length > 32) throw Error();
+      if (!fresh() || (!doc && !files.length) || files.length > 32) throw Error();
       change({
         kind: "start",
         method: live,
+        linkedInputs: index.linkedInputs,
         stages: path.stages,
         seed: {
+          ...(doc && index.linkedInputs
+            ? {
+                links: [
+                  {
+                    title: doc.artifact.title,
+                    link: {
+                      kind: "artifact",
+                      id: doc.artifact.id,
+                      version: doc.artifact.currentVersion,
+                    },
+                  },
+                ],
+              }
+            : {}),
           name: (doc?.artifact.title ?? files[0]!.name).slice(0, 110),
           instructions: text,
           files,
@@ -450,7 +465,9 @@ export default function TransferDialog({ request }: { request: Transfer }) {
                               : p.kind === "team"
                                 ? gt`Team`
                                 : p.kind === "method"
-                                  ? gt`Workspace`
+                                  ? gt({
+                                      context: "An Aleph business process with stages and agents",
+                                    })`Workspace`
                                   : gt`Document`}
                         </span>
                       </button>

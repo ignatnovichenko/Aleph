@@ -1,13 +1,10 @@
-import { useState } from "react";
+import { useWorkChoice } from "./WorkPosition.tsx";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { Columns3Icon, ListIcon, ListFilterIcon, PlusIcon } from "lucide-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
-import {
-  ToggleGroup,
-  ToggleGroupItem,
-} from "../../../../apps/web/src/components/ui/toggle-group.tsx";
+import { WorkSwitch } from "./WorkSwitch.tsx";
 import {
   Menu,
   MenuTrigger,
@@ -17,13 +14,15 @@ import {
 } from "../../../../apps/web/src/components/ui/menu.tsx";
 import { useLocalStorage } from "../../../../apps/web/src/hooks/useLocalStorage.ts";
 import { windowStoreFor } from "../planner/windows/windowStore.ts";
+import type { BoardSlice } from "./BoardSlice.tsx";
 import type { Row } from "./workCenterModel.ts";
 
-type Filter = "all" | "me" | "attention" | "open";
+type Filter = "all" | "me" | "attention" | "open" | "changed";
 export function useBoardView(environmentId: EnvironmentId, projectId: ProjectId) {
   const [list, setList] = useLocalStorage("aleph.board.list", false, Schema.Boolean);
   const [empty, setEmpty] = useLocalStorage("aleph.board.empty", false, Schema.Boolean);
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useWorkChoice<Filter>("board:filter", "all");
+  const [slice, focus] = useWorkChoice<BoardSlice | null>("board:slice", null);
   const windows = windowStoreFor(environmentId, `board:${projectId}`);
   return {
     list,
@@ -32,16 +31,24 @@ export function useBoardView(environmentId: EnvironmentId, projectId: ProjectId)
     setEmpty,
     filter,
     setFilter,
+    slice,
+    focus,
     windows,
     matches: (r: Row) =>
       filter === "all" ||
-      (filter === "me"
-        ? r.task?.audience === "person"
-        : filter === "attention"
-          ? r.lane === "blocked" || r.lane === "review"
-          : r.lane !== "done"),
+      (filter === "changed"
+        ? !!r.team?.inputHold ||
+          !!r.process?.inputNotice ||
+          r.team?.run?.phase === "stale" ||
+          r.process?.phase === "changed"
+        : filter === "me"
+          ? r.task?.audience === "person"
+          : filter === "attention"
+            ? r.lane === "blocked" || r.lane === "review"
+            : r.lane !== "done"),
     create: (agentId?: string) => {
       setFilter("all");
+      focus(null);
       windows.openCreate({ projectId, ...(agentId ? { agentId } : {}) });
     },
   };
@@ -50,23 +57,14 @@ export type BoardView = ReturnType<typeof useBoardView>;
 export function BoardSwitch({ view }: { view: BoardView }) {
   const gt = useGT();
   return (
-    <ToggleGroup
-      aria-label={gt`Layout`}
-      variant="segmented-outline"
-      value={[view.list ? "list" : "board"]}
-      onValueChange={([v]) => {
-        if (v) view.setList(v === "list");
-      }}
-    >
-      <ToggleGroupItem value="board" aria-label={gt`Board`} title={gt`Board`}>
-        <Columns3Icon className="size-3.5" />
-        {gt`Board`}
-      </ToggleGroupItem>
-      <ToggleGroupItem value="list" aria-label={gt`List`} title={gt`List`}>
-        <ListIcon className="size-3.5" />
-        {gt`List`}
-      </ToggleGroupItem>
-    </ToggleGroup>
+    <WorkSwitch
+      parts={[
+        ["board", gt`Board`, Columns3Icon],
+        ["list", gt`List`, ListIcon],
+      ]}
+      value={view.list ? "list" : "board"}
+      change={(v) => view.setList(v === "list")}
+    />
   );
 }
 export function BoardTools({ view, canCreate }: { view: BoardView; canCreate: boolean }) {
@@ -76,6 +74,7 @@ export function BoardTools({ view, canCreate }: { view: BoardView; canCreate: bo
     me: gt`My tasks`,
     attention: gt`Needs my attention`,
     open: gt`Hide completed`,
+    changed: gt`Sources changed`,
   };
   return (
     <>
@@ -83,7 +82,7 @@ export function BoardTools({ view, canCreate }: { view: BoardView; canCreate: bo
         <MenuTrigger
           render={
             <Button
-              variant={view.filter === "all" ? "outline" : "secondary"}
+              variant={view.filter === "all" && !view.slice ? "ghost" : "secondary"}
               size="icon-sm"
               className={view.filter !== "all" ? "text-primary" : ""}
               title={gt`Filter`}
@@ -94,6 +93,15 @@ export function BoardTools({ view, canCreate }: { view: BoardView; canCreate: bo
           <ListFilterIcon />
         </MenuTrigger>
         <MenuPopup align="end">
+          {view.slice && (
+            <>
+              <MenuCheckboxItem
+                checked
+                onCheckedChange={() => view.focus(null)}
+              >{gt`Back to board`}</MenuCheckboxItem>
+              <MenuSeparator />
+            </>
+          )}
           {(Object.keys(labels) as Filter[]).map((key) => (
             <MenuCheckboxItem
               key={key}
@@ -115,7 +123,7 @@ export function BoardTools({ view, canCreate }: { view: BoardView; canCreate: bo
       </Menu>
       {canCreate && (
         <Button
-          variant="outline"
+          variant="default"
           aria-label={gt`New task`}
           title={gt`New task`}
           size="icon-sm"

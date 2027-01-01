@@ -45,6 +45,7 @@ import {
 } from "./settingsSearch";
 import { isProductFeatureShown } from "../../product/productFlags";
 
+const isAleph = import.meta.env.VITE_ALEPH_DISTRIBUTION === "1";
 let fontDefaultFamilies: { readonly sans: string | null; readonly code: string | null } | undefined;
 
 function resolveFontDefaultFamilies() {
@@ -79,7 +80,11 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
     <FontFamilySettingsRow
       {...searchableSetting("interface-font")}
       resetLabel={gt`Reset interface font to default`}
-      description={gt`Everything outside code blocks and the terminal.`}
+      description={
+        isAleph
+          ? gt`Menus, tabs, buttons, and other controls.`
+          : gt`Everything outside code blocks and the terminal.`
+      }
       defaultFamily={defaults.sans}
       defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilySans}
       value={settings.fontFamilySans}
@@ -114,7 +119,7 @@ function PromptFontRow() {
       {...searchableSetting("prompt-font")}
       resetLabel={gt`Reset prompt font to default`}
       description={gt`Only the box you write prompts in. Mono works well here.`}
-      defaultFamily={defaults.interfaceFamily}
+      defaultFamily={isAleph ? gt`System default` : defaults.interfaceFamily}
       defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer}
       value={settings.fontFamilyComposer}
       onValueChange={(fontFamilyComposer) => updateSettings({ fontFamilyComposer })}
@@ -326,7 +331,7 @@ function SimpleFontRows() {
   const settings = useScopedSettings();
   return (
     <>
-      <InterfaceFontRow preview={<PromptFontPreview />} />
+      <InterfaceFontRow preview={isAleph ? undefined : <PromptFontPreview />} />
       <CodeFontRow
         title={gt`Monospace font`}
         resetLabel={gt`Reset monospace font to default`}

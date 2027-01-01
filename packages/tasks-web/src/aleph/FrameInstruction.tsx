@@ -67,7 +67,10 @@ export function FrameInstruction({
       const live = await createComputerUseWebRpcClient(environmentId).screen({ kind: "list" });
       if (!root.current) return;
       const desk = live.items.find((d) => holds(d, display));
-      if (!desk || (moment.correction && !desk.manual)) {
+      if (
+        !desk ||
+        (moment.correction && (!desk.manual || desk.controlVersion !== display.controlVersion))
+      ) {
         warn(gt`Desktop ownership changed. Check the current screen before sharing.`);
         return;
       }

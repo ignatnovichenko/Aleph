@@ -11,6 +11,12 @@ import {
 
 import { openCommandPalette } from "../commandPaletteBus";
 import {
+  ALEPH_MAX_PANEL_GAP,
+  MIN_CHAT_COLUMN_WIDTH,
+  MIN_PREVIEW_PANEL_WIDTH,
+  RIGHT_PANEL_SHEET_MAX_WIDTH,
+} from "../rightPanelLayout";
+import {
   THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
   resolveThreadSidebarMaximumWidth,
 } from "../components/threadSidebarWidth";
@@ -121,12 +127,11 @@ function writeFullSidebarWidth(width: number) {
 
 function readInitialFullSidebarWidth() {
   try {
-    return resolveInitialFullSidebarWidth(
-      getLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, Schema.Finite),
-    );
+    const saved = getLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, Schema.Finite);
+    return saved === null ? null : resolveInitialFullSidebarWidth(saved);
   } catch (error) {
     logStorageError(error);
-    return resolveInitialFullSidebarWidth(null);
+    return null;
   }
 }
 
@@ -174,8 +179,23 @@ export function useAdaptiveSidebar(viewportWidth: number) {
   const compact = useSidebarCompact();
   const [fullWidth, setFullWidth] = useState(readInitialFullSidebarWidth);
   if (!isAdaptive()) return null;
-  const maxWidth = resolveThreadSidebarMaximumWidth(viewportWidth, SIDEBAR_COMPACT_THRESHOLD);
-  const shownFullWidth = Math.min(maxWidth, Math.max(SIDEBAR_COMPACT_THRESHOLD, fullWidth));
+  const aleph = import.meta.env.VITE_ALEPH_DISTRIBUTION === "1";
+  // A saved wide sidebar should not squeeze the composer when a tiled
+  // window returns from sheet mode to three separate columns.
+  const maxWidth =
+    aleph && viewportWidth > RIGHT_PANEL_SHEET_MAX_WIDTH
+      ? Math.max(
+          SIDEBAR_COMPACT_THRESHOLD,
+          viewportWidth - MIN_PREVIEW_PANEL_WIDTH - MIN_CHAT_COLUMN_WIDTH - 2 * ALEPH_MAX_PANEL_GAP,
+        )
+      : resolveThreadSidebarMaximumWidth(viewportWidth, SIDEBAR_COMPACT_THRESHOLD);
+  const defaultWidth = aleph
+    ? Math.min(284, Math.max(232, Math.round(viewportWidth * 0.195)))
+    : resolveInitialFullSidebarWidth(null);
+  const shownFullWidth = Math.min(
+    maxWidth,
+    Math.max(SIDEBAR_COMPACT_THRESHOLD, fullWidth ?? defaultWidth),
+  );
   return {
     compact,
     cssWidth: `${compact ? SIDEBAR_COMPACT_WIDTH : shownFullWidth}px`,
@@ -221,7 +241,7 @@ export function useAdaptiveSidebar(viewportWidth: number) {
       } catch (error) {
         logStorageError(error);
       }
-      setFullWidth(resolveInitialFullSidebarWidth(null));
+      setFullWidth(null);
       compactStore.set(false);
     },
   };

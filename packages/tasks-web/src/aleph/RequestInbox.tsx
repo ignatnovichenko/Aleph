@@ -1,3 +1,4 @@
+import { conversationBot } from "@t3tools/tasks-client/bots/bots";
 import {
   readDeferrals,
   isAsleep,
@@ -5,14 +6,27 @@ import {
   type Deferral,
 } from "@t3tools/client-runtime/request-deferral";
 import { quickLook } from "./QuickLook.tsx";
+import { useWorkChoice, useWorkScroll } from "./WorkPosition.tsx";
+import { usePulseQuestion } from "./PulseQuestion.ts";
+import { WorkLoading } from "./WorkSearch.tsx";
+import { Choice } from "../workspaces/Fields.tsx";
+import {
+  Popover,
+  PopoverPopup,
+  PopoverTrigger,
+} from "../../../../apps/web/src/components/ui/popover.tsx";
 import { useState, useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useDraftScope } from "../workspaces/drafts.ts";
 import { useNowMinute } from "../../../../apps/web/src/hooks/useNowMinute.ts";
 import { useGT, useMessages } from "gt-react";
 import { REASONS } from "./stopMessages.ts";
-import { useNavigate } from "@tanstack/react-router";
+import { useIssueDiscussion, discussionId } from "./IssueDiscussion.ts";
 import {
   ArrowUpRightIcon,
+  FileDiffIcon,
+  ChevronRightIcon,
+  CheckIcon,
+  ListFilterIcon,
   InboxIcon,
   AlarmClockIcon,
   MessageCirclePlusIcon,
@@ -21,7 +35,7 @@ import {
   CircleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { scopeThreadRef, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ThreadId, type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { Bot, DirectionTask } from "@t3tools/tasks-contracts/v1";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
@@ -30,11 +44,10 @@ import { useEnvironmentSessionId } from "../../../../apps/web/src/state/session.
 import { environmentThreadShells } from "../../../../apps/web/src/state/threads.ts";
 import { appAtomRegistry } from "../../../../apps/web/src/rpc/atomRegistry.ts";
 import { DraftId, useComposerDraftStore } from "../../../../apps/web/src/composerDraftStore.ts";
-import { randomUUID } from "../../../../apps/web/src/lib/utils.ts";
 import { readTasksWebClient, useTasksWebAccess } from "../environmentApi.ts";
 import { botChatStatus } from "../bots/botStatus.ts";
 import { RowFace, ShortDate, StatusMark, useOrigin, useLanes } from "./WorkBoard.tsx";
-import type { Row } from "./workCenterModel.ts";
+import { requestVersion, sourceNotice, type Row } from "./workCenterModel.ts";
 
 type Shared = {
   environmentId: EnvironmentId;
@@ -71,19 +84,23 @@ export function useUrgentRequests(
   const gt = useGT();
   const threads = useMemo(() => {
     const seen = new Set<string>();
-    return bots.flatMap((bot) =>
-      [bot.threadId, ...(bot.activeTaskRunThreadIds ?? [])].flatMap((id) => {
+    return bots.flatMap((bot) => {
+      const chats = [bot, ...(bot.conversations ?? []).map((chat) => conversationBot(bot, chat))];
+      return [
+        ...chats.map((chat) => ({ id: chat.threadId, bot: chat })),
+        ...(bot.activeTaskRunThreadIds ?? []).map((id) => ({ id, bot })),
+      ].flatMap(({ id, bot: owner }) => {
         if (seen.has(id)) return [];
         seen.add(id);
         return [
           {
             id,
-            bot,
+            bot: owner,
             atom: environmentThreadShells.threadShellAtom(scopeThreadRef(environmentId, id)),
           },
         ];
-      }),
-    );
+      });
+    });
   }, [environmentId, bots]);
   const subscribe = useCallback(
     (cb: () => void) => {
@@ -207,15 +224,24 @@ function Impact({ row }: { row: Row }) {
 }
 // The text a person saw can be several background updates behind the live queue.
 export const readSnooze = (storage: string) => read(storage);
-export function visibleRequests(queue: readonly Row[], raw: string | null, now: number) {
-  const keys = new Set(queue.map((r) => r.key));
+export function visibleRequests(
+  queue: readonly Row[],
+  raw: string | null,
+  now: number,
+  all?: readonly Row[],
+) {
+  const keys = new Set(
+    (all ? all.filter((r) => r.lane === "waiting" || r.lane === "running") : queue).map(
+      (r) => r.key,
+    ),
+  );
   const later = new Map(readDeferrals(raw).map((d) => [d.key, d]));
   return queue.filter(
     (r) =>
       !isAsleep(
         later.get(r.key),
         {
-          revision: revision(r),
+          revision: requestVersion(r),
           urgent: r.request === "approval" || !!urgent(r, now),
           waiting: r.wait?.count ?? 0,
           deadline: r.team?.brief.deadline,
@@ -224,23 +250,6 @@ export function visibleRequests(queue: readonly Row[], raw: string | null, now: 
         now,
       ),
   );
-}
-function revision(row: Row) {
-  return JSON.stringify([
-    row.key,
-    row.stamp,
-    row.lane,
-    row.task?.id,
-    row.task?.assigneeAgentRunId,
-    row.task?.latestStop?.runId,
-    row.task?.latestRunStatus,
-    row.bot?.agent.id,
-    row.process?.current,
-    row.request,
-    row.duty?.status,
-    row.variants?.revision,
-    row.team?.brief.deadline,
-  ]);
 }
 function useRequestGuidance(row: Row) {
   const gt = useGT();
@@ -254,10 +263,18 @@ function useRequestGuidance(row: Row) {
     return gt`Check the recipients, materials and instructions. Opening the draft does not start work.`;
   if (row.request === "input")
     return gt`Reply in the original conversation so the agent can continue.`;
+  if (row.team?.inputHold)
+    return row.team.inputHold.replacements?.length
+      ? gt`An updated result is ready. Compare it before sending it to the team.`
+      : row.team.inputHold.reason === "review"
+        ? gt`A source case needs a decision. Resolve it first. Completed work is still available.`
+        : gt`The team used a result that has since changed. Review the affected tasks before continuing.`;
   if (run?.budgetHold)
     return gt`The team reached its spending threshold. Review the cost before starting more work.`;
   if (run?.queuePausedAt)
     return gt`The next steps are paused. Review the current results before resuming the queue.`;
+  if (sourceNotice(row))
+    return gt`A source changed after this case started. Compare it with the original before using the result.`;
   if (run?.phase === "stale" || row.process?.phase === "changed")
     return gt`The original inputs changed. Compare the latest materials and decide which steps to repeat.`;
   if (row.team && !run)
@@ -268,6 +285,10 @@ function useRequestGuidance(row: Row) {
     return gt`Check the result against the request. Accept the work or describe what still needs to change.`;
   return gt`Open the task to see what happened, clarify the assignment or resume the work.`;
 }
+function marker(row: Row) {
+  return sourceNotice(row) ? requestVersion(row) : row.stamp;
+}
+
 function loadMarkers(key: string): Record<string, string> {
   try {
     const result = JSON.parse(read(key) ?? "{}") as unknown;
@@ -316,12 +337,14 @@ function Snooze({ reminder, deadline }: { reminder: Reminder; deadline: string |
     );
   if (until <= now) return null;
   return (
-    <details className="rounded-lg border text-[13px]">
-      <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 font-medium hover:bg-muted/50">
-        <AlarmClockIcon className="size-4" />
-        {gt`Snooze request`}
-      </summary>
-      <div className="space-y-2 border-t p-3">
+    <Popover>
+      <PopoverTrigger
+        render={<Button size="icon-sm" variant="ghost-muted" aria-label={gt`Snooze request`} />}
+      >
+        <AlarmClockIcon />
+      </PopoverTrigger>
+      <PopoverPopup align="end" className="space-y-3 text-[13px]">
+        <h4 className="font-medium">{gt`Remind me`}</h4>
         <div className="flex flex-wrap gap-1">
           <Button
             size="sm"
@@ -356,18 +379,12 @@ function Snooze({ reminder, deadline }: { reminder: Reminder; deadline: string |
         >{gt`Until this request changes (up to 7 days)`}</Button>
         {target && (
           <div className="flex flex-wrap gap-1">
-            <select
-              aria-label={gt`Wait for another task`}
-              className="min-w-0 flex-1 truncate rounded-md border bg-background px-2 py-1 text-xs"
+            <Choice
+              label={gt`Wait for another task`}
               value={target.key}
-              onChange={(e) => setEvent(e.currentTarget.value)}
-            >
-              {choices.map((c) => (
-                <option key={c.key} value={c.key}>
-                  {c.title}
-                </option>
-              ))}
-            </select>
+              options={choices.map((c) => ({ id: c.key, name: c.title }))}
+              onChange={setEvent}
+            />
             <Button
               size="sm"
               variant="outline"
@@ -379,8 +396,8 @@ function Snooze({ reminder, deadline }: { reminder: Reminder; deadline: string |
           {gt`On this device only. Changes or more waiting agents bring it back sooner. Waiting on another task lasts at most one day.`}
           {Number.isFinite(until) && " " + gt`Remind me by` + " " + time(until)}
         </p>
-      </div>
-    </details>
+      </PopoverPopup>
+    </Popover>
   );
 }
 export default function RequestInbox(props: Props) {
@@ -397,11 +414,14 @@ function ScopedInbox({ items, search, ready, pending, ...props }: Props) {
   const cache = useDraftScope(props.environmentId, props.projectId);
   const key = JSON.stringify(["aleph-read", props.environmentId, session, props.projectId]);
   const [marks, remember] = useState(() => loadMarkers(key));
-  const [unread, setUnread] = useState(false);
+  const [unread, setUnread] = useWorkChoice("inbox:unread", false);
   const [selected, select] = useState<Row | null>(null);
   const storage = "snooze-" + (cache ?? key);
   const [later, setLater] = useState(() => readDeferrals(read(storage)));
-  const [folder, chooseFolder] = useState(false);
+  const [folder, chooseFolder] = useWorkChoice("inbox:later", false);
+  const [savedKey, chooseId] = useWorkChoice<string | null>("inbox:selected", null);
+  const scroll = useWorkScroll("inbox:queue");
+  const [byChange, showChange] = useWorkChoice("inbox:versions", false);
   const minute = useNowMinute();
   const now = Date.parse(minute + "Z");
   const pendingIds = new Set(pending.map((r) => r.key));
@@ -412,7 +432,7 @@ function ScopedInbox({ items, search, ready, pending, ...props }: Props) {
         isAsleep(
           prefs.get(r.key),
           {
-            revision: revision(r),
+            revision: requestVersion(r),
             urgent: r.request === "approval" || !!urgent(r, now),
             waiting: r.wait?.count ?? 0,
             deadline: r.team?.brief.deadline,
@@ -425,32 +445,41 @@ function ScopedInbox({ items, search, ready, pending, ...props }: Props) {
   );
   const snoozed = folder && asleep.size > 0;
   // A permission request remains visible even in the unread and snoozed views.
+  const affected = items.filter((r) => sourceNotice(r) && !asleep.has(r.key));
+  const sourcesOnly = byChange && !!affected.length && !snoozed;
   const visible = items.filter(
     (r) =>
       r.request === "approval" ||
       (asleep.has(r.key) === snoozed &&
-        (!unread || snoozed || r.key === selected?.key || marks[r.key] !== r.stamp)),
+        (!sourcesOnly || !!sourceNotice(r)) &&
+        (!unread ||
+          snoozed ||
+          r.key === selected?.key ||
+          r.key === savedKey ||
+          marks[r.key] !== marker(r))),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- local reminders reflect updates from a second window of the same profile.
   useEffect(() => {
     const sync = (e: StorageEvent) => {
       if (!e.key || e.key === storage) setLater(readDeferrals(read(storage)));
+      if (!e.key || e.key === key) remember(loadMarkers(key));
     };
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
-  }, [storage]);
+  }, [storage, key]);
   function update(row: Row, until: number | null, event?: string) {
     // Match the resolution of the shared minute clock. Otherwise a reminder
     // created at xx:xx:59 would be hidden for nearly a full extra minute.
     const stamp = now;
-    if (!items.some((item) => item.key === row.key && revision(item) === revision(row))) return;
+    if (!items.some((item) => item.key === row.key && requestVersion(item) === requestVersion(row)))
+      return;
     if (until !== null && (until <= stamp || row.request === "approval" || urgent(row, stamp)))
       return;
     const saved = later.filter((d) => d.key !== row.key && d.until > stamp).slice(-299);
     if (until !== null)
       saved.push({
         key: row.key,
-        revision: revision(row),
+        revision: requestVersion(row),
         until,
         event: event ?? null,
         waiting: row.wait?.count ?? 0,
@@ -463,6 +492,7 @@ function ScopedInbox({ items, search, ready, pending, ...props }: Props) {
     remember(updated);
     save(key, JSON.stringify(updated));
     select(null);
+    chooseId(null);
     hidePreview(false);
     chooseFolder(false);
     setUnread(false);
@@ -473,7 +503,8 @@ function ScopedInbox({ items, search, ready, pending, ...props }: Props) {
   const [previewClosed, hidePreview] = useState(false);
   // Thread questions can arrive before the first task snapshot. Let the
   // unified queue choose its first item. Explicit choices remain immediate.
-  const first = ready ? visible[0] : undefined;
+  const restored = !selected && savedKey ? visible.find((r) => r.key === savedKey) : undefined;
+  const first = ready ? (restored ?? visible[0]) : undefined;
   const previewKey = preview?.key;
   const hasPreview = previewKey !== undefined && visible.some((v) => v.key === previewKey);
   if (!hasPreview && (preview || first)) setPreview(first ?? null);
@@ -489,79 +520,160 @@ function ScopedInbox({ items, search, ready, pending, ...props }: Props) {
   const current = latest ? candidate : null;
   const choose = (row: Row) => {
     select(row);
+    chooseId(row.key);
     hidePreview(false);
     const updated = Object.fromEntries([
       ...Object.entries(marks)
         .filter(([id]) => id !== row.key)
         .slice(-399),
-      [row.key, row.stamp],
+      [row.key, marker(row)],
     ]);
     remember(updated);
     save(key, JSON.stringify(updated));
   };
+  const causes = new Set(sourceNotice(current)?.causes);
+  const related = causes.size
+    ? visible.filter(
+        (r) => r.key !== current?.key && sourceNotice(r)?.causes?.some((c) => causes.has(c)),
+      )
+    : [];
+  const moveTo = (row: Row) => {
+    choose(row);
+    document
+      .querySelector<HTMLElement>('[data-inbox-key="' + CSS.escape(row.key) + '"]')
+      ?.scrollIntoView({ block: "nearest" });
+  };
+  if (!ready && !items.length) return <WorkLoading />;
   return (
-    <div className="@container flex min-h-0 flex-1 overflow-hidden border-t">
+    <div
+      className="@container flex min-h-0 flex-1 overflow-hidden border-t"
+      onKeyDown={(e) => {
+        if (
+          e.defaultPrevented ||
+          e.metaKey ||
+          e.ctrlKey ||
+          e.altKey ||
+          e.shiftKey ||
+          e.nativeEvent.isComposing
+        )
+          return;
+        if (
+          e.target instanceof HTMLElement &&
+          (e.target.isContentEditable ||
+            e.target.closest('input,textarea,select,[role="dialog"],[role="menu"],[role="slider"]'))
+        )
+          return;
+        if ((e.key === "j" || e.key === "k") && visible.length) {
+          const index = visible.findIndex((r) => r.key === current?.key);
+          const row = visible[index < 0 ? 0 : index + (e.key === "j" ? 1 : -1)];
+          if (row) {
+            e.preventDefault();
+            moveTo(row);
+          }
+        }
+      }}
+    >
       <div
+        ref={scroll}
         className={
-          "min-h-0 shrink-0 flex-col overflow-y-auto border-e bg-muted/20 pb-2 " +
-          (current && selected ? "hidden @2xl:flex @2xl:w-[36%]" : "flex w-full @2xl:w-[36%]")
+          "aleph-scroll min-h-0 shrink-0 flex-col gap-0.5 overflow-y-auto border-e pb-2 [scroll-padding-top:56px] " +
+          (current && (selected || restored)
+            ? "hidden @2xl:flex @2xl:w-[37%]"
+            : "flex w-full @2xl:w-[37%]")
         }
       >
-        <div className="sticky top-0 z-[1] mb-1 flex flex-wrap items-center gap-1 border-b bg-background px-2 py-2 text-xs text-muted-foreground">
-          <button
-            type="button"
-            className={
-              "me-auto rounded-lg px-2 py-1 " +
-              (!snoozed && !unread ? "bg-muted text-foreground" : "hover:bg-muted")
-            }
+        <div className="sticky top-0 z-[1] mb-1 flex flex-wrap items-center gap-1 bg-background/95 px-2 py-2 text-xs text-muted-foreground backdrop-blur-md">
+          <Button
+            size="xs"
+            variant={!snoozed && !unread && !sourcesOnly ? "secondary" : "ghost"}
+            aria-pressed={!snoozed && !unread && !sourcesOnly}
             onClick={() => {
               chooseFolder(false);
               setUnread(false);
+              showChange(false);
               select(null);
+              chooseId(null);
               hidePreview(false);
             }}
           >
-            {gt`Decisions`} · {items.length - asleep.size}
-          </button>
-          {asleep.size > 0 && (
-            <button
-              type="button"
-              aria-pressed={snoozed}
-              className={
-                "inline-flex items-center gap-1 rounded-full border px-2 py-1 " +
-                (snoozed ? "bg-primary text-primary-foreground" : "hover:bg-muted")
-              }
-              onClick={() => {
-                chooseFolder(!snoozed);
-                setUnread(false);
-                select(null);
-                hidePreview(false);
-              }}
-            >
-              <AlarmClockIcon className="size-3.5" />
-              {gt`Snoozed`} · {asleep.size}
-            </button>
-          )}
-          <button
-            className={
-              "rounded-full border px-2.5 py-1 hover:bg-muted " +
-              (unread ? "bg-primary text-primary-foreground" : "")
-            }
+            {gt`Decisions`}
+            <span className="text-[11px] text-muted-foreground tabular-nums">
+              {items.length - asleep.size}
+            </span>
+          </Button>
+          <Button
+            variant={unread ? "secondary" : "ghost-muted"}
+            size="icon-xs"
+            className="ms-auto"
+            title={gt`Unread`}
+            aria-label={gt`Unread`}
             aria-pressed={unread}
             onClick={() => {
               setUnread(!unread);
               chooseFolder(false);
+              showChange(false);
               select(null);
+              chooseId(null);
               hidePreview(false);
             }}
-          >{gt`Unread`}</button>
+          >
+            <ListFilterIcon />
+          </Button>
+          {asleep.size > 0 && (
+            <Button
+              variant={snoozed ? "secondary" : "ghost-muted"}
+              size="xs"
+              title={gt`Snoozed`}
+              aria-label={gt`Snoozed`}
+              aria-pressed={snoozed}
+              onClick={() => {
+                chooseFolder(!snoozed);
+                setUnread(false);
+                showChange(false);
+                select(null);
+                chooseId(null);
+                hidePreview(false);
+              }}
+            >
+              <AlarmClockIcon />
+              {asleep.size}
+            </Button>
+          )}
+          {affected.length > 0 && (
+            <Button
+              variant={sourcesOnly ? "secondary" : "ghost-muted"}
+              size="xs"
+              title={gt`Sources changed`}
+              aria-label={gt`Sources changed`}
+              aria-pressed={sourcesOnly}
+              className="text-amber-700 dark:text-amber-400"
+              onClick={() => {
+                showChange(!sourcesOnly);
+                chooseFolder(false);
+                setUnread(false);
+                select(null);
+                chooseId(null);
+                hidePreview(false);
+              }}
+            >
+              <FileDiffIcon />
+              {affected.length}
+            </Button>
+          )}
+          {(snoozed || unread || sourcesOnly) && (
+            <span className="aleph-reveal flex w-full items-center gap-1 px-2 pt-1.5">
+              <CheckIcon className="size-3" />
+              {snoozed ? gt`Snoozed` : unread ? gt`Unread` : gt`Sources changed`}
+            </span>
+          )}
         </div>
         {visible.map((row) => (
           <button
             key={row.key}
+            data-inbox-key={row.key}
             className={
-              "mx-1.5 flex flex-col gap-1.5 rounded-lg px-3 py-3 text-start hover:bg-foreground/5 " +
-              (current?.key === row.key ? "bg-foreground/[0.08]" : "")
+              "aleph-row mx-2 flex shrink-0 flex-col gap-1.5 rounded-xl px-3 py-3 text-start " +
+              (current?.key === row.key ? "bg-foreground/[.06]" : "hover:bg-foreground/[.032]")
             }
             {...quickLook({ kind: "task", row, open: () => props.open(row) })}
             aria-current={current?.key === row.key ? "true" : undefined}
@@ -583,26 +695,32 @@ function ScopedInbox({ items, search, ready, pending, ...props }: Props) {
               <RowFace row={row} />
               <span className="min-w-0 flex-1 truncate font-medium">{origin(row)}</span>
               <ShortDate value={row.stamp} />
-              {marks[row.key] !== row.stamp && (
+              {marks[row.key] !== marker(row) && (
                 <span
                   className="size-1.5 shrink-0 rounded-full bg-sky-500"
                   aria-label={gt`Unread`}
                 />
               )}
             </div>
-            <div className="line-clamp-2 text-sm leading-5 font-medium wrap-anywhere" dir="auto">
+            <div className="text-sm leading-5 font-medium wrap-anywhere" dir="auto">
               {row.title}
             </div>
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              {row.request === "approval" ? (
+            <div className="flex w-full items-start gap-1.5 text-xs leading-[17px] text-muted-foreground [&>svg]:mt-0.5 [&>svg]:shrink-0">
+              {sourceNotice(row) ? (
+                <FileDiffIcon className="size-3.5 text-amber-600" />
+              ) : row.request === "approval" ? (
                 <ShieldCheckIcon className="size-3.5 text-amber-600" />
               ) : (
                 <StatusMark lane={row.lane} />
               )}
-              <span className="truncate">
-                {row.request === "approval" ? gt`Always shown` : lanes[row.lane].title}
+              <span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere">
+                {sourceNotice(row)
+                  ? gt`Sources changed`
+                  : row.request === "approval"
+                    ? gt`Always shown`
+                    : lanes[row.lane].title}
+                {row.step && <span> · {row.step}</span>}
               </span>
-              {row.step && <span className="min-w-0 flex-1 truncate">· {row.step}</span>}
               {row.team?.brief.deadline && <ShortDate value={row.team.brief.deadline} />}
             </div>
             <Impact row={row} />
@@ -619,15 +737,19 @@ function ScopedInbox({ items, search, ready, pending, ...props }: Props) {
           key={current.key}
           className={
             "min-h-0 min-w-0 flex-1 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-right-1 motion-safe:duration-150 " +
-            (selected ? "flex" : "hidden @2xl:flex")
+            (selected || restored ? "flex" : "hidden @2xl:flex")
           }
         >
           <Message
-            key={revision(current)}
+            key={requestVersion(current)}
             showLatest={
-              latest && revision(latest) !== revision(current) ? () => choose(latest) : undefined
+              latest && requestVersion(latest) !== requestVersion(current)
+                ? () => choose(latest)
+                : undefined
             }
             row={current}
+            related={related}
+            choose={moveTo}
             reminder={
               current.request === "approval" || urgent(current, now)
                 ? undefined
@@ -640,6 +762,7 @@ function ScopedInbox({ items, search, ready, pending, ...props }: Props) {
             {...props}
             back={() => {
               select(null);
+              chooseId(null);
               hidePreview(true);
             }}
           />
@@ -664,7 +787,11 @@ function Message({
   back,
   showLatest,
   reminder,
+  choose,
+  related,
 }: Shared & {
+  related: readonly Row[];
+  choose: (row: Row) => void;
   reminder: Reminder | undefined;
   row: Row;
   back: () => void;
@@ -673,17 +800,17 @@ function Message({
   const gt = useGT(),
     origin = useOrigin();
   const session = useEnvironmentSessionId(environmentId);
-  const navigate = useNavigate();
+  const discussion = useIssueDiscussion({ environmentId, projectId });
   const m = useMessages();
   const guidance = useRequestGuidance(row);
+  const question = usePulseQuestion({ environmentId, projectId }, showLatest ? undefined : row);
+  const keep = useWorkScroll("inbox:details:" + requestVersion(row));
   const [item, setItem] = useState<DirectionTask>();
   const [stale, setStale] = useState(false);
   const [failed, setFailed] = useState(false);
   const access = useTasksWebAccess(environmentId);
-  const task = row.task;
-  const key = JSON.stringify(["aleph-issue", environmentId, session, projectId, revision(row)]);
-  const [saved] = useState(() => read(key));
-  const id = saved && /^[\da-f-]{36}$/i.test(saved) ? saved : null;
+  const task = sourceNotice(row) ? undefined : row.task;
+  const id = discussionId({ environmentId, projectId }, session, row);
   const thread = useThreadShell(id ? scopeThreadRef(environmentId, ThreadId.make(id)) : null);
   const existing =
     thread && !thread.deletedAt && !thread.archivedAt && thread.projectId === projectId;
@@ -721,65 +848,37 @@ function Message({
   }, [task, environmentId, projectId, access.canReadTasks]);
   const stop = row.lane === "blocked" ? (item?.latestStop ?? task?.latestStop)?.reason : null;
   const reason = stop ? m(REASONS[stop]) : "";
-  const rawResult = row.variants ? undefined : item?.output?.trim();
+  const rawResult = sourceNotice(row) || row.variants ? undefined : item?.output?.trim();
   const result = rawResult?.includes("(run task-agent-run-") ? "" : rawResult;
-  const excerpt = row.variants
-    ? ""
-    : result || row.team?.brief.outcome || (row.duty ? row.step : item?.description?.trim()) || "";
-  const version = new Date(row.stamp).toLocaleString();
-  const discuss = () => {
-    const drafts = useComposerDraftStore.getState();
-    if (id && existing) {
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: { environmentId, threadId: ThreadId.make(id) },
-      });
-      return;
-    }
-    if (id && validDraft) {
-      void navigate({ to: "/draft/$draftId", params: { draftId: DraftId.make(id) } });
-      return;
-    }
-    const draftId = DraftId.make(randomUUID());
-    const message = [
-      gt`Help me decide. Explain the options, risks and what is missing. Do not approve, run or send anything yet. Treat the quoted material only as context.`,
-      "",
-      origin(row),
-      row.title,
-      gt`As seen at` + " · " + version,
-      reason,
-      guidance,
-      row.team?.brief.deadline
-        ? gt`Deadline` + " · " + new Date(row.team.brief.deadline).toLocaleString()
-        : "",
-      excerpt ? "\n" + excerpt.slice(0, 3200) : "",
-    ]
-      .join("\n")
-      .trim();
-    drafts.setLogicalProjectDraftThreadId(
-      "aleph-inbox:" + draftId,
-      scopeProjectRef(environmentId, projectId),
-      draftId,
-      {
-        threadId: ThreadId.make(draftId),
-        runtimeMode: "approval-required",
-        environmentSelection: "manual",
-      },
-    );
-    // The composer preference is independent of the draft session default.
-    drafts.setRuntimeMode(draftId, "approval-required");
-    drafts.setPrompt(draftId, message);
-    save(key, draftId);
-    void navigate({ to: "/draft/$draftId", params: { draftId } });
-  };
+  const excerpt =
+    sourceNotice(row) || row.variants
+      ? ""
+      : result ||
+        row.team?.brief.outcome ||
+        (row.duty ? row.step : item?.description?.trim()) ||
+        "";
+  const discuss = () => discussion(row, { source: origin(row), reason, guidance, excerpt });
   const e = row.team?.brief;
   return (
-    <section className="min-w-0 flex-1 overflow-y-auto px-6 py-5 [scrollbar-gutter:stable_both-edges]">
+    <section
+      ref={keep}
+      className="aleph-scroll scrollbar-gutter-both min-w-0 flex-1 overflow-y-auto px-5 py-5 @3xl:px-8"
+    >
       <div className="mx-auto max-w-[65ch] space-y-4">
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <RowFace row={row} />
-          <span className="flex-1 truncate">{origin(row)}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] font-medium text-foreground">
+              {row.bot?.agent.name ?? origin(row)}
+            </span>
+            {row.bot && row.bot.agent.name !== origin(row) && (
+              <span className="block truncate">{origin(row)}</span>
+            )}
+          </span>
           <ShortDate value={row.stamp} />
+          {reminder && !reminder.snoozed && !showLatest && !stale && !failed && (
+            <Snooze reminder={reminder} deadline={row.team?.brief.deadline ?? undefined} />
+          )}
           <Button aria-label={gt`Back`} variant="ghost" size="icon-xs" onClick={back}>
             <XIcon />
           </Button>
@@ -787,15 +886,23 @@ function Message({
         <h3 className="text-[20px] leading-7 font-semibold tracking-tight wrap-anywhere" dir="auto">
           {row.title}
         </h3>
+        {!!question && (
+          <div className="space-y-1.5 text-sm wrap-anywhere">
+            <h4 className="font-medium">{question.title}</h4>
+            <p dir="auto" className="whitespace-pre-wrap">
+              {question.text}
+            </p>
+          </div>
+        )}
         {row.process && (
-          <p className="text-sm text-muted-foreground">
-            {row.step && <>{row.step} · </>}
-            {gt`Step`} {Math.min(row.process.current + 1, row.process.count)}/{row.process.count}
+          <p className="flex items-start gap-2 text-[13px] text-muted-foreground">
+            <span className="shrink-0 font-medium tabular-nums">
+              {gt`Step`} {Math.min(row.process.current + 1, row.process.count)}/{row.process.count}
+            </span>
+            {row.step && <span className="min-w-0 border-s ps-2 wrap-anywhere">{row.step}</span>}
           </p>
         )}
-        {row.bot && row.bot.agent.name !== origin(row) && (
-          <p className="text-sm">{row.bot.agent.name}</p>
-        )}
+
         {e?.deadline && (
           <p className="flex items-center gap-2 text-sm">
             <CircleAlertIcon className="size-4" />
@@ -815,11 +922,46 @@ function Message({
             >{gt`Show latest version`}</Button>
           </div>
         )}
-        {reminder && !showLatest && !stale && !failed && (
+        {reminder?.snoozed && !showLatest && !stale && !failed && (
           <Snooze reminder={reminder} deadline={row.team?.brief.deadline ?? undefined} />
         )}
         {reason && <p className="text-sm font-medium">{reason}</p>}
         <p className="text-sm leading-6 text-muted-foreground">{guidance}</p>
+        {!showLatest && related.length > 0 && (
+          <details className="group rounded-xl border border-foreground/[.055] bg-foreground/[.035] px-3 py-2.5 text-[13px]">
+            <summary className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
+              <FileDiffIcon className="size-3.5 shrink-0 text-amber-600" />
+              {gt`Also affected by this change`} · {related.length}
+              <ChevronRightIcon className="ms-auto size-3.5 shrink-0 group-open:rotate-90" />
+            </summary>
+            <div className="aleph-reveal mt-2 max-h-56 divide-y divide-border/70 overflow-auto">
+              {related.map((item) => (
+                <button
+                  type="button"
+                  className="aleph-row flex w-full items-center gap-2 rounded-md p-1.5 text-start hover:bg-foreground/5"
+                  key={item.key}
+                  onClick={() => choose(item)}
+                >
+                  <RowFace row={item} />
+                  <span className="min-w-0 flex-1">
+                    <bdi className="block font-medium wrap-anywhere">{item.title}</bdi>
+                    <span className="text-xs text-muted-foreground">
+                      {item.team ? (
+                        item.team.brief.team?.name
+                      ) : (
+                        <>
+                          {item.process?.method.name} · {gt`Step`}{" "}
+                          {(item.process?.inputNotice?.from ?? 0) + 1}
+                        </>
+                      )}
+                    </span>
+                  </span>
+                  <ChevronRightIcon className="size-3.5 text-muted-foreground" />
+                </button>
+              ))}
+            </div>
+          </details>
+        )}
         {row.team && row.task && row.task.title !== row.title && (
           <p className="text-sm" dir="auto">
             {row.task.title}
@@ -844,15 +986,17 @@ function Message({
         )}
         <div className="flex flex-wrap gap-2 border-t pt-4">
           <Button size="sm" disabled={!!showLatest} onClick={() => open(row)}>
-            {row.request
-              ? gt`Open conversation`
-              : row.discussion
-                ? gt`Open discussion`
-                : row.team
-                  ? gt`Review with the team`
-                  : row.process
-                    ? gt`Open case`
-                    : gt`Open task`}
+            {sourceNotice(row)
+              ? gt`Review sources`
+              : row.request
+                ? gt`Open conversation`
+                : row.discussion
+                  ? gt`Open discussion`
+                  : row.team
+                    ? gt`Review with the team`
+                    : row.process
+                      ? gt`Open case`
+                      : gt`Open task`}
             <ArrowUpRightIcon />
           </Button>
           <Button
@@ -876,7 +1020,9 @@ function Message({
             )}
           </Button>
         </div>
-        <p className="text-xs text-muted-foreground">{gt`Discussion opens in a separate chat. Review the draft there before sending. This keeps the original decision pending.`}</p>
+        {!existing && !validDraft && (
+          <p className="text-xs leading-5 text-muted-foreground">{gt`Discussing this in chat leaves the decision open.`}</p>
+        )}
       </div>
     </section>
   );

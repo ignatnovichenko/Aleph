@@ -1,3 +1,4 @@
+import { UPCOMPUTER_PRODUCT_NAME } from "@t3tools/shared/upcomputerIdentity";
 import { DesktopThemeSchema, type DesktopTheme } from "@t3tools/contracts/ipc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -46,6 +47,11 @@ export const makeWith = Effect.fn("ElectronTheme.make")(function* (
     Electron.nativeTheme.themeSource = source === "system" ? (systemScheme ?? source) : source;
   };
 
+  // Match Aleph's first paint before the renderer reads saved appearance.
+  if (UPCOMPUTER_PRODUCT_NAME === "Aleph") {
+    source = "dark";
+    apply();
+  }
   if (watchSystemColorScheme) {
     yield* Effect.acquireRelease(
       Effect.sync(() => {

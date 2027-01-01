@@ -1,5 +1,13 @@
 import { type ReactNode, useState } from "react";
-import { LayoutGridIcon, ListIcon, MoreHorizontalIcon, SearchIcon, XIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  LayoutGridIcon,
+  ListIcon,
+  MoreHorizontalIcon,
+  SearchIcon,
+  SlidersHorizontalIcon,
+  XIcon,
+} from "lucide-react";
 import { useGT } from "gt-react";
 
 import { Button } from "../../../../../apps/web/src/components/ui/button.tsx";
@@ -8,6 +16,13 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from "../../../../../apps/web/src/components/ui/input-group.tsx";
+import {
+  Menu,
+  MenuTrigger,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+} from "../../../../../apps/web/src/components/ui/menu.tsx";
 import { Label } from "../../../../../apps/web/src/components/ui/label.tsx";
 import {
   Popover,
@@ -30,15 +45,46 @@ interface ControlProps {
   readonly floating?: boolean;
 }
 
-const buttonLook = (floating: boolean | undefined) =>
-  floating
-    ? ({ variant: "floating", size: "icon-floating" } as const)
-    : ({ variant: "outline", size: "icon-sm" } as const);
+const buttonLook = (floating: boolean | undefined, inline: boolean) =>
+  inline
+    ? ({ variant: "ghost-muted", size: "icon-sm" } as const)
+    : floating
+      ? ({ variant: "floating", size: "icon-floating" } as const)
+      : ({ variant: "outline", size: "icon-sm" } as const);
 
-/** Everything a list of artifacts needs in its header: search, and the rest behind `•••`. */
+const toolbar = (browser: ArtifactBrowser, floating?: boolean) =>
+  import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" && browser.besideChat && !floating;
+
+function ChatScope({ browser }: ControlProps) {
+  const gt = useGT();
+  const recent = gt`Recent`;
+  const chat = gt`This chat`;
+  return (
+    <Menu>
+      <MenuTrigger render={<Button variant="ghost-muted" size="sm" className="mr-auto min-w-0" />}>
+        <span className="truncate">{browser.filters.thisChat ? chat : recent}</span>
+        <ChevronDownIcon aria-hidden className="size-3.5" />
+      </MenuTrigger>
+      <MenuPopup align="start">
+        <MenuRadioGroup
+          value={browser.filters.thisChat ? "chat" : "recent"}
+          onValueChange={(value) =>
+            browser.setFilters({ ...browser.filters, thisChat: value === "chat" })
+          }
+        >
+          <MenuRadioItem value="recent">{recent}</MenuRadioItem>
+          <MenuRadioItem value="chat">{chat}</MenuRadioItem>
+        </MenuRadioGroup>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+/** The side panel keeps search and scope off the thumbnail grid. */
 export function ArtifactListControls(props: ControlProps) {
   return (
     <>
+      {toolbar(props.browser, props.floating) ? <ChatScope {...props} /> : null}
       <Search {...props} />
       <ViewAndFilters {...props} />
     </>
@@ -56,7 +102,7 @@ function Search({ browser, floating }: ControlProps) {
   if (!opened && browser.query === "") {
     return (
       <Button
-        {...buttonLook(floating)}
+        {...buttonLook(floating, toolbar(browser, floating))}
         aria-label={gt`Search artifacts`}
         onClick={() => setOpened(true)}
       >
@@ -115,14 +161,14 @@ function ViewAndFilters({ browser, floating }: ControlProps) {
       <PopoverTrigger
         render={
           <Button
-            {...buttonLook(floating)}
+            {...buttonLook(floating, toolbar(browser, floating))}
             aria-label={
               count > 0 ? gt`View and filters, ${{ count }} applied` : gt`View and filters`
             }
           />
         }
       >
-        <MoreHorizontalIcon />
+        {toolbar(browser, floating) ? <SlidersHorizontalIcon /> : <MoreHorizontalIcon />}
         {count === 0 ? null : (
           <span
             aria-hidden
@@ -170,7 +216,7 @@ function ViewAndFilters({ browser, floating }: ControlProps) {
               className="w-full"
             />
           </Field>
-          {browser.besideChat ? (
+          {browser.besideChat && !toolbar(browser, floating) ? (
             <Label className="flex items-center justify-between gap-3">
               {gt`This chat`}
               <Switch

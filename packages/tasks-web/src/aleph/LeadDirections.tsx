@@ -26,6 +26,9 @@ import { toastManager } from "../../../../apps/web/src/components/ui/toast.tsx";
 import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/extensionApi.ts";
 import { useComposerDraftStore } from "../../../../apps/web/src/composerDraftStore.ts";
 import { randomUUID } from "../../../../apps/web/src/lib/utils.ts";
+import { useAlephDisplayName } from "../../../../apps/web/src/alephPrincipal.ts";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { useScratchProject } from "../../../../apps/web/src/hooks/useScratchProject.ts";
 import { useProjects } from "../../../../apps/web/src/state/entities.ts";
 import { useEnvironmentSessionId } from "../../../../apps/web/src/state/session.ts";
 import { readTasksWebClient, useTasksWebAccess } from "../environmentApi.ts";
@@ -35,7 +38,7 @@ import {
   reviewRun,
   type DirectionSnapshot,
 } from "./directionState.ts";
-import { DirectionForm } from "./DirectionForm.tsx";
+import { DirectionForm, type DirectionSeed } from "./DirectionForm.tsx";
 import { prepareTeam, TeamDetails, useSpecialists } from "./DirectionTeam.tsx";
 import { DirectionLaunch } from "./DirectionLaunch.tsx";
 import { RepeatChanged } from "./RepeatChanged.tsx";
@@ -46,10 +49,11 @@ import { DayOverview } from "./DayOverview.tsx";
 
 interface Props {
   readonly page?: boolean;
+  readonly openCase?: (id: string) => void;
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
   readonly initialId?: string | undefined;
-  readonly seed?: { goal: string; outcome: string; askBefore: string } | undefined;
+  readonly seed?: DirectionSeed | undefined;
   readonly onClose: () => void;
   readonly openChat: () => void;
 }
@@ -77,6 +81,7 @@ export function LeadDirections(props: Props) {
  * Neither opening this view nor saving a brief starts work. */
 function DirectionsForSession({
   page = false,
+  openCase,
   environmentId,
   bot,
   initialId,
@@ -101,6 +106,8 @@ function DirectionsForSession({
     projectId: bot.projectId,
   }));
   const specialists = useSpecialists(environmentId, scope);
+  const name = useAlephDisplayName(bot);
+  const { scratchWorkspaceRootFor } = useScratchProject();
   const project = useProjects().find(
     (item) => item.environmentId === environmentId && item.id === scope.projectId,
   );
@@ -116,7 +123,7 @@ function DirectionsForSession({
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState(false);
-  const [refresh, setRefresh] = useState(0);
+  const requestReload = useRef<() => void>(() => {});
   const stale =
     !bot.lead?.selected ||
     bot.lead.revision !== scope.leadRevision ||
@@ -129,6 +136,7 @@ function DirectionsForSession({
   // A handoff can open a fresh draft directly, before the index has loaded.
   // Read once, then freeze the sources for the duration of the edit.
   const loadSnapshot = mutable || snapshot === null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the native task stream subscribed only while this project and lead still own the view.
   useEffect(() => {
     if (stale || !loadSnapshot) return;
     let disposed = false;
@@ -161,6 +169,7 @@ function DirectionsForSession({
         }
       }
     };
+    requestReload.current = () => void reload();
     void reload();
     const stop = client.tasks.subscribe(
       (change) => {
@@ -184,10 +193,11 @@ function DirectionsForSession({
     );
     return () => {
       disposed = true;
+      requestReload.current = () => {};
       clearTimeout(timer);
       stop();
     };
-  }, [scope, environmentId, stale, loadSnapshot, refresh]);
+  }, [scope, environmentId, stale, loadSnapshot]);
 
   const save = async (input: ChangeDirection) => {
     if (pending.current || stale || !canWrite) return false;
@@ -198,7 +208,7 @@ function DirectionsForSession({
       setDraftSeed(undefined);
       setScreen(input.action === "archive" ? { kind: "index" } : { kind: "show", id: input.id });
       setSnapshot(null);
-      setRefresh((n) => n + 1);
+      requestReload.current();
       return true;
     } catch {
       toastManager.add({
@@ -227,6 +237,7 @@ function DirectionsForSession({
       current.run ||
       current.id !== input.id ||
       current.version !== input.expectedVersion ||
+      current.inputHold ||
       review?.changed ||
       !prepareTeam(current.brief.team, specialists) ||
       input.assignments.some(
@@ -246,7 +257,7 @@ function DirectionsForSession({
       // The response can be lost after the server commits. Never retry a write.
       return false;
     } finally {
-      setRefresh((n) => n + 1);
+      requestReload.current();
       pending.current = false;
       setBusy(false);
     }
@@ -322,7 +333,7 @@ function DirectionsForSession({
                 variant="outline"
                 onClick={() => {
                   setError(false);
-                  setRefresh((n) => n + 1);
+                  requestReload.current();
                 }}
               >{gt`Retry`}</Button>
             </div>
@@ -421,6 +432,30 @@ function DirectionsForSession({
                 {current.brief.goal}
               </h3>
             </div>
+            {current.inputHold && (
+              <div
+                role="status"
+                className="aleph-reveal flex flex-wrap items-start gap-2 border-s-2 border-amber-500/60 ps-3 text-[13px] leading-relaxed"
+              >
+                <div className="min-w-0 flex-1 basis-52">
+                  <p className="font-medium">{gt`Sources changed`}</p>
+                  <p className="text-muted-foreground">
+                    {current.inputHold.reason === "review"
+                      ? gt`A source case needs a decision. Resolve it first. Completed work is still available.`
+                      : current.inputHold.replacements?.length
+                        ? gt`An updated result is ready. Compare it before sending it to the team.`
+                        : gt`The team used a result that has since changed. Review the affected tasks before continuing.`}
+                  </p>
+                </div>
+                {openCase &&
+                  current.inputHold.cases.map((id, i) => (
+                    <Button key={id} size="sm" variant="outline" onClick={() => openCase(id)}>
+                      {gt`Open source case`}
+                      {current.inputHold!.cases.length > 1 ? " " + (i + 1) : ""}
+                    </Button>
+                  ))}
+              </div>
+            )}
             {progress ? (
               <RepeatChanged
                 key={progress.run.id + "-refresh"}
@@ -430,15 +465,16 @@ function DirectionsForSession({
                 scope={scope}
                 specialists={specialists}
                 environmentId={environmentId}
-                reload={() => setRefresh((n) => n + 1)}
+                reload={() => requestReload.current()}
                 onClose={onClose}
               />
             ) : null}
             {progress ? (
               <DirectionProgress
-                reloadDirection={() => setRefresh((n) => n + 1)}
+                reloadDirection={() => requestReload.current()}
                 key={progress.run.id}
                 review={progress}
+                sourcesOnHold={!!current.inputHold}
                 specialists={specialists}
                 environmentId={environmentId}
                 scope={scope}
@@ -457,6 +493,7 @@ function DirectionsForSession({
                 <Button
                   disabled={
                     (!!current.proposed && !!current.brief.preparation?.conflicts.length) ||
+                    !!current.inputHold ||
                     !!review.changed ||
                     !prepareTeam(current.brief.team, specialists)
                   }
@@ -533,7 +570,7 @@ function DirectionsForSession({
               size="icon-sm"
               variant="ghost"
               aria-label={gt`Refresh`}
-              onClick={() => setRefresh((n) => n + 1)}
+              onClick={() => requestReload.current()}
             >
               <RefreshCwIcon />
             </Button>
@@ -568,7 +605,7 @@ function DirectionsForSession({
         onNavigateBack={leave}
         toolbar={
           <div className="no-drag flex flex-1 items-center justify-end gap-1 text-[13px] text-muted-foreground">
-            <span className="truncate">{bot.agent.name}</span>
+            <span className="truncate">{name}</span>
           </div>
         }
       >
@@ -601,11 +638,16 @@ function DirectionsForSession({
             {title}
           </DialogTitle>
           <DialogDescription className="truncate">
-            <bdi>{bot.agent.name}</bdi>
+            <bdi>{name}</bdi>
             {project ? (
               <>
                 {" "}
-                · <bdi>{project.title}</bdi>
+                ·{" "}
+                <bdi>
+                  {isScratchProject(project, scratchWorkspaceRootFor(environmentId))
+                    ? gt`No project`
+                    : project.title}
+                </bdi>
               </>
             ) : null}
           </DialogDescription>

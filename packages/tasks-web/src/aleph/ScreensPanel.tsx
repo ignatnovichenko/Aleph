@@ -1,5 +1,6 @@
+import { DeskCanvas } from "./DeskCanvas.tsx";
 import { ActivityPointer, PointerSwitch, useCursor } from "./ActivityPointer.tsx";
-import { useState, useEffect, useRef, useMemo, type KeyboardEvent, type MouseEvent } from "react";
+import { useState, useEffect, useRef, useMemo, type KeyboardEvent } from "react";
 import { useDesktopEntrance } from "./WorkMotion.tsx";
 import { Routines } from "./Routines.tsx";
 import { TimeShift } from "./TimeShift.tsx";
@@ -105,10 +106,13 @@ export default function ScreensPanel({
   const [problem, warn] = useState("");
   const [busy, wait] = useState(false);
   const [draft, type] = useState("");
+  const [pasting, inserting] = useState(false);
   const [preview, setPreview] = useState<{
     id: string;
     thread: string;
     mask?: number | undefined;
+    version?: number | undefined;
+    task?: string | undefined;
     image: string;
   }>();
   const [confirm, check] = useState("");
@@ -161,13 +165,25 @@ export default function ScreensPanel({
     preview &&
     preview.id === id &&
     preview.thread === holder &&
-    preview.mask === current?.privacy?.revision
+    preview.mask === current?.privacy?.revision &&
+    preview.task === current?.worker?.taskId &&
+    preview.version === current?.controlVersion
       ? preview.image
       : "";
   function guarded(action: ScreenAction): ScreenAction {
     if (!("id" in action)) return action;
-    const expectedThread = live.find((s) => s.id === action.id)?.thread;
-    return expectedThread ? { ...action, expectedThread } : action;
+    const desk = live.find((s) => s.id === action.id);
+    // Keep an explicit address from older open panels, so a transfer cannot
+    // silently retarget a pending operation.
+    return desk
+      ? {
+          ...action,
+          expectedThread: action.expectedThread ?? desk.thread,
+          ...(desk.controlVersion !== undefined
+            ? { expectedControl: action.expectedControl ?? desk.controlVersion }
+            : {}),
+        }
+      : action;
   }
   const message = gt`Cannot open the display. Check the Linux packages below and try again.`;
   const refreshFailure = gt`Could not refresh the display. Try reconnecting.`;
@@ -201,11 +217,14 @@ export default function ScreensPanel({
                 : { ...next, ...(prev?.capacity ? { capacity: prev.capacity } : {}) },
             );
             setOffline(false);
-            if (frame && holder)
+            const display = next.items.find((d) => d.id === id && d.thread === holder);
+            if (frame && holder && display)
               setPreview({
                 id,
                 thread: holder,
-                mask: next.items.find((d) => d.id === id)?.privacy?.revision,
+                mask: display.privacy?.revision,
+                version: display.controlVersion,
+                task: display.worker?.taskId,
                 image: "data:image/jpeg;base64," + frame,
               });
           }
@@ -234,24 +253,40 @@ export default function ScreensPanel({
       seq.current++;
       void load();
     };
+    const onVisible = () => {
+      if (!document.hidden) reload.current();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     void load();
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", onVisible);
       seq.current++;
       clearTimeout(timer);
     };
   }, [api, id, manual, holder, trace, reload, showCursor]);
   // The display server can hand the same id to another thread. Clear pending input and confirmation on either change.
-  const ownerKey = JSON.stringify([id, holder]);
+  const ownerKey = JSON.stringify([
+    id,
+    holder,
+    session,
+    projectId,
+    current?.controlVersion,
+    current?.worker?.taskId,
+    current?.privacy?.revision,
+  ]);
   const [inputOwner, setInputOwner] = useState(ownerKey);
   if (inputOwner !== ownerKey) {
     setInputOwner(ownerKey);
+    inserting(false);
     type("");
     check("");
     setPreview(undefined);
   }
+  const actionLock = useRef(false);
   const act = async (action: ScreenAction) => {
-    if (busy) return false;
+    if (actionLock.current || busy || pasting) return false;
+    actionLock.current = true;
     seq.current++;
     wait(true);
     warn("");
@@ -279,41 +314,36 @@ export default function ScreensPanel({
       );
       return false;
     } finally {
+      actionLock.current = false;
       wait(false);
       reload.current();
     }
   };
-  const send = (action: ScreenAction) => {
-    if (!id || !manual || busy || offline) return;
+  const send = (action: ScreenAction, after?: (ok: boolean) => void) => {
+    if (!id || !manual || busy || offline || actionLock.current) return;
     const epoch = seq.current;
+    const message = guarded(
+      action.kind === "click" && lesson.session?.phase === "live"
+        ? { ...action, describe: true }
+        : action,
+    );
     spool.current = spool.current.then(async () => {
-      if (epoch !== seq.current) return;
-      try {
-        const response = await api.screen(
-          guarded(
-            action.kind === "click" && lesson.session?.phase === "live"
-              ? { ...action, describe: true }
-              : action,
-          ),
-        );
-        lesson.capture(action, response);
-      } catch {
-        warn(refreshFailure);
+      if (epoch !== seq.current) {
+        after?.(false);
+        return;
       }
-    });
-  };
-  const mouse = (event: MouseEvent<HTMLImageElement>, button: 1 | 3 | 4 | 5) => {
-    if (!manual) return;
-    event.preventDefault();
-    const el = event.currentTarget,
-      r = el.getBoundingClientRect();
-    el.focus({ preventScroll: true });
-    send({
-      kind: "click",
-      id,
-      button,
-      x: Math.floor(((event.clientX - r.left) * 1280) / r.width),
-      y: Math.floor(((event.clientY - r.top) * 800) / r.height),
+      try {
+        const response = await api.screen(message);
+        if (epoch === seq.current) lesson.capture(action, response);
+        after?.(epoch === seq.current);
+      } catch {
+        after?.(false);
+        if (epoch === seq.current) {
+          // Never type the remainder of an input sequence after a failed click.
+          warn(gt`Input interrupted. Check the active field before continuing.`);
+          reload.current();
+        }
+      }
     });
   };
   function keydown(event: KeyboardEvent<HTMLImageElement>) {
@@ -386,7 +416,22 @@ export default function ScreensPanel({
         />
       )}
       {!gallery && !lesson.session && (
-        <div className="flex items-center gap-1.5 overflow-x-auto border-b pb-2 empty:hidden">
+        <div
+          className="aleph-scroll flex items-center gap-1.5 overflow-x-auto border-b pb-2 empty:hidden"
+          onKeyDown={(event) => {
+            if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            const buttons = Array.from(
+              event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+            );
+            const pos = buttons.findIndex((b) => b === event.target);
+            if (pos === -1) return;
+            event.preventDefault();
+            buttons[
+              (pos + (event.key === "ArrowLeft" ? -1 : 1) + buttons.length) % buttons.length
+            ]?.focus();
+          }}
+        >
           <Button size="sm" variant="ghost" onClick={back} disabled={busy}>
             <ArrowLeftIcon />
             {gt`Overview`}
@@ -398,6 +443,7 @@ export default function ScreensPanel({
               disabled={busy}
               className="shrink-0"
               key={s.id}
+              title={[s.name, s.manual ? gt`You have control` : gt`Agent has control`].join(" · ")}
               size="sm"
               onClick={() => {
                 creating(false);
@@ -488,8 +534,7 @@ export default function ScreensPanel({
             else creating(true);
           }}
           take={async (currentId) => {
-            await act({ kind: "take", id: currentId });
-            select(currentId);
+            if (await act({ kind: "take", id: currentId })) select(currentId);
           }}
         />
       ) : !current && lesson.session ? (
@@ -632,7 +677,12 @@ export default function ScreensPanel({
               <Button
                 size="sm"
                 disabled={
-                  busy || !!lesson.session || lesson.ready || !!current.privacy?.regions.length
+                  busy ||
+                  pasting ||
+                  offline ||
+                  !!lesson.session ||
+                  lesson.ready ||
+                  !!current.privacy?.regions.length
                 }
                 title={
                   current.privacy?.regions.length
@@ -658,15 +708,16 @@ export default function ScreensPanel({
                 size="icon-sm"
                 aria-label={gt`Close desktop`}
                 title={gt`Close desktop`}
-                disabled={busy || !!lesson.session}
+                disabled={busy || pasting || !!lesson.session}
                 onClick={() => check(confirm === id ? "" : id)}
               >
                 <PowerIcon />
               </Button>
             </div>
             {confirm === id && (
-              <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
-                <span>{gt`Closing stops the apps and discards this temporary profile. Save documents first.`}</span>
+              <div className="aleph-reveal flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+                <span className="min-w-40 flex-1 text-[13px] leading-5">{gt`Closing stops the apps and discards this temporary profile. Save documents first.`}</span>
+                <Button variant="ghost" size="sm" onClick={() => check("")}>{gt`Cancel`}</Button>
                 <Button
                   variant="outline"
                   size="sm"
@@ -749,11 +800,25 @@ export default function ScreensPanel({
                       )}
                     </div>
                   )}
-                  <div
-                    ref={entry.screen}
-                    className="relative mx-auto aspect-[8/5] w-full max-w-[max(460px,calc(160dvh-490px))] overflow-hidden rounded-[12px] border bg-muted shadow-sm"
-                  >
-                    {showCursor &&
+                  <DeskCanvas
+                    key={ownerKey}
+                    host={entry.screen}
+                    src={image}
+                    name={current.name}
+                    manual={manual}
+                    offline={offline}
+                    busy={busy}
+                    keydown={keydown}
+                    click={(hit) => send({ kind: "click", id, ...hit })}
+                    paste={(e) => {
+                      if (!manual || offline || busy) return;
+                      e.preventDefault();
+                      const text = e.clipboardData.getData("text/plain");
+                      if (text.length > 4000) warn(gt`Paste up to 4,000 characters at once.`);
+                      else if (text) send({ kind: "paste", id, text });
+                    }}
+                    overlay={
+                      showCursor &&
                       image &&
                       !offline &&
                       data?.cursor &&
@@ -766,40 +831,20 @@ export default function ScreensPanel({
                           identity={current.worker?.agentId ?? current.thread}
                           open={() => chat(currentBot)}
                         />
-                      )}
-                    {image ? (
-                      <img
-                        src={image}
-                        alt={current.name}
-                        tabIndex={manual ? 0 : -1}
-                        draggable={false}
-                        onKeyDown={keydown}
-                        onPaste={(e) => {
-                          if (!manual || offline || busy) return;
-                          e.preventDefault();
-                          const text = e.clipboardData.getData("text/plain");
-                          if (text.length > 4000) warn(gt`Paste up to 4,000 characters at once.`);
-                          else if (text) send({ kind: "paste", id, text });
-                        }}
-                        onClick={(e) => mouse(e, 1)}
-                        onContextMenu={(e) => mouse(e, 3)}
-                        onWheel={(e) => {
-                          if (manual && Math.abs(e.deltaY) > 3) mouse(e, e.deltaY < 0 ? 4 : 5);
-                        }}
-                        className="h-full w-full object-contain outline-none focus-visible:ring-2 focus-visible:ring-inset"
-                      />
-                    ) : (
-                      <div className="grid h-full place-items-center text-muted-foreground">{gt`Connecting…`}</div>
-                    )}
-                  </div>
+                      )
+                    }
+                  />
                   {manual ? (
                     <form
                       className="flex items-end gap-2"
                       onSubmit={(e) => {
                         e.preventDefault();
-                        if (!draft || busy || offline) return;
-                        send({ kind: "paste", id, text: draft });
-                        type("");
+                        if (!draft || busy || offline || pasting || actionLock.current) return;
+                        inserting(true);
+                        send({ kind: "paste", id, text: draft }, (ok) => {
+                          if (ok) type((value) => (value === draft ? "" : value));
+                          inserting(false);
+                        });
                       }}
                     >
                       <Textarea
@@ -827,10 +872,10 @@ export default function ScreensPanel({
                         type="submit"
                         size="sm"
                         variant="outline"
-                        disabled={!draft || busy || offline}
+                        disabled={!draft || busy || offline || pasting}
                       >
                         <SendIcon />
-                        {gt`Insert text`}
+                        {pasting ? gt`Inserting…` : gt`Insert text`}
                       </Button>
                     </form>
                   ) : (

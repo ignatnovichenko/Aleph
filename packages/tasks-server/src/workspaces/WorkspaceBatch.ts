@@ -125,7 +125,8 @@ export function makeWorkspaceBatch<R, E, E2>(
     const [summary] = yield* list(projectId, id);
     if (!summary) return yield* changed();
     const rows = yield* sql<Entry>`SELECT e.line,e.name,e.pilot,e.case_id AS caseId,c.revision,
-      coalesce(c.phase,e.status) AS status,
+      CASE WHEN c.phase!='cancelled' AND EXISTS(SELECT 1 FROM aleph_input_changes x WHERE x.case_id=c.id)
+        THEN 'inputs' ELSE coalesce(c.phase,e.status) END AS status,
       CASE WHEN c.phase='running' THEN (
         SELECT t.task_id FROM aleph_case_tasks t LEFT JOIN aleph_duty d ON d.task_id=t.task_id
           WHERE t.case_id=c.id AND
@@ -133,7 +134,8 @@ export function makeWorkspaceBatch<R, E, E2>(
           AND (d.phase='held' OR (SELECT r.status FROM task_agent_runs r WHERE r.task_id=t.task_id ORDER BY r.started_at DESC,r.id LIMIT 1)
             IN ('failed','stopped','interrupted')) ORDER BY t.task_id LIMIT 1
       ) END AS exceptionTask,
-      CASE WHEN e.pilot=1 AND c.phase IN ('done','review') THEN
+      CASE WHEN e.pilot=1 AND c.phase IN ('done','review')
+        AND NOT EXISTS(SELECT 1 FROM aleph_input_changes x WHERE x.case_id=c.id) THEN
         substr(coalesce(json_extract(c.snapshot_json,'$.ownerReview.text'),
           CASE WHEN c.phase='done' THEN json_extract(c.snapshot_json,'$.history[#-1].result')
           ELSE json_extract(c.snapshot_json,'$.pending.result') END),1,1500)
@@ -145,7 +147,12 @@ export function makeWorkspaceBatch<R, E, E2>(
       projectId,
       id,
       summary.revision,
-      rows.map((r) => [r.line, r.caseId, r.pilot ? r.revision : null]),
+      rows.map((r) => [
+        r.line,
+        r.caseId,
+        r.pilot ? r.revision : null,
+        r.pilot && r.status === "inputs",
+      ]),
     ]);
     return {
       summary,
@@ -281,7 +288,12 @@ export function makeWorkspaceBatch<R, E, E2>(
     if (command.kind === "stop") return yield* stop(id, "stopped");
     if (summary.state === "stale" || summary.state === "incomplete") return yield* changed();
     const approve = command.kind === "approve";
-    if (approve && command.proof !== before.proof) return yield* changed();
+    if (
+      approve &&
+      (command.proof !== before.proof ||
+        before.entries.some((e) => e.pilot && e.status === "inputs"))
+    )
+      return yield* changed();
     if (approve || command.kind === "resume") {
       if ((approve ? summary.state !== "confirm" : summary.state !== "paused") || workPaused(path))
         return yield* changed();

@@ -1,13 +1,16 @@
 import { beginTransfer, targetProps } from "./relay.ts";
-import { TransferButton } from "./TransferButton.tsx";
+import { relatedWork, SliceChoices, SliceHeading, type BoardSlice } from "./BoardSlice.tsx";
+import { BoardRail, ColumnItems } from "./BoardRail.tsx";
+import { useWorkChoice } from "./WorkPosition.tsx";
 import { useNowMinute } from "../../../../apps/web/src/hooks/useNowMinute.ts";
 import { WorkActions } from "./WorkActions.tsx";
 import { MovingBoard } from "./WorkMotion.tsx";
-import { quickLook } from "./QuickLook.tsx";
+import { quickLook, previewWork } from "./QuickLook.tsx";
 import { lazy, Suspense, useState, useRef } from "react";
 import { useGT } from "gt-react";
 import {
   CircleCheckIcon,
+  FileDiffIcon,
   ClipboardListIcon,
   UserIcon,
   LayersIcon,
@@ -50,9 +53,9 @@ export function useLanes() {
   const gt = useGT();
   return {
     waiting: { title: gt`Queue`, dot: "bg-zinc-400" },
-    running: { title: gt`In progress`, dot: "bg-amber-500" },
-    blocked: { title: gt`Needs you`, dot: "bg-orange-600" },
-    review: { title: gt`To verify`, dot: "bg-blue-500" },
+    running: { title: gt`In progress`, dot: "bg-teal-500 dark:bg-teal-300" },
+    blocked: { title: gt`Needs you`, dot: "bg-orange-600 dark:bg-orange-300" },
+    review: { title: gt`To verify`, dot: "bg-blue-500 dark:bg-blue-300" },
     done: { title: gt`Done`, dot: "bg-emerald-500" },
   } satisfies Record<Lane, { title: string; dot: string }>;
 }
@@ -113,10 +116,10 @@ export function ShortDate({ value }: { value: string }) {
 
 const marks = {
   waiting: [CircleDashedIcon, "text-muted-foreground"],
-  running: [Clock3Icon, "text-amber-500 dark:text-amber-400"],
-  blocked: [CirclePauseIcon, "text-orange-600 dark:text-orange-400"],
-  review: [CircleDotIcon, "text-blue-500 dark:text-blue-400"],
-  done: [CircleCheckIcon, "text-emerald-600 dark:text-emerald-400"],
+  running: [Clock3Icon, "text-teal-600 dark:text-teal-300"],
+  blocked: [CirclePauseIcon, "text-orange-600 dark:text-orange-300"],
+  review: [CircleDotIcon, "text-blue-600 dark:text-blue-300"],
+  done: [CircleCheckIcon, "text-emerald-600 dark:text-emerald-300"],
 } as const;
 export function StatusMark({ lane }: { lane: Lane }) {
   const [Icon, color] = marks[lane];
@@ -125,16 +128,16 @@ export function StatusMark({ lane }: { lane: Lane }) {
 
 function StepMarks({ detail, lane }: { detail: string; lane: Lane }) {
   const [a = 0, b = 0] = detail.split("/").map(Number);
-  if (!a || b < 2) return <span className="shrink-0 tabular-nums">{detail}</span>;
+  if (b < 2) return <span className="shrink-0 tabular-nums">{detail}</span>;
   const size = Math.min(b, 9);
   return (
     <span className="inline-flex shrink-0 items-center gap-1.5 tabular-nums">
-      <span className="flex items-center gap-0.5" aria-hidden>
+      <span className="flex max-w-16 items-center gap-0.5" aria-hidden>
         {Array.from({ length: size }, (_, i) => (
           <span
             key={i}
             className={
-              "h-[5px] w-[5px] rounded-full " +
+              "aleph-progress h-[3px] w-2 rounded-full " +
               (lane === "done"
                 ? "bg-emerald-500/80"
                 : i < Math.ceil((size * a) / b) - 1
@@ -179,26 +182,29 @@ function Summary({ row, list }: { row: Row; list: boolean }) {
       : row.discussion
         ? row.discussion.completed + "/" + row.discussion.participants.length
         : null;
-  const reason =
-    row.variants?.winner && row.lane === "done"
-      ? gt`Selected variant`
-      : row.duty?.status === "held"
-        ? gt`Review handover`
-        : row.duty?.status === "stopping"
-          ? gt`Stopping`
-          : step?.phase === "changed"
-            ? gt`Sources changed`
-            : run?.budgetHold
-              ? gt`Budget paused`
-              : run?.queuePausedAt
-                ? gt`Queue paused`
-                : run?.phase === "stale"
-                  ? gt`Sources changed`
-                  : run?.phase === "coordinator" && row.lane !== "done"
-                    ? gt`Final review`
-                    : task?.latestRunStatus === "failed" && row.lane === "blocked"
-                      ? gt`Run failed`
-                      : "";
+  const reason = step?.inputNotice
+    ? gt`Sources changed` + " · " + gt`Step` + " " + (step.inputNotice.from + 1)
+    : row.team?.inputHold
+      ? gt`Sources changed`
+      : row.variants?.winner && row.lane === "done"
+        ? gt`Selected variant`
+        : row.duty?.status === "held"
+          ? gt`Review handover`
+          : row.duty?.status === "stopping"
+            ? gt`Stopping`
+            : step?.phase === "changed"
+              ? gt`Sources changed`
+              : run?.budgetHold
+                ? gt`Budget paused`
+                : run?.queuePausedAt
+                  ? gt`Queue paused`
+                  : run?.phase === "stale"
+                    ? gt`Sources changed`
+                    : run?.phase === "coordinator" && row.lane !== "done"
+                      ? gt`Final review`
+                      : task?.latestRunStatus === "failed" && row.lane === "blocked"
+                        ? gt`Run failed`
+                        : "";
   const category = row.variants
     ? gt`Compare results`
     : step
@@ -207,95 +213,116 @@ function Summary({ row, list }: { row: Row; list: boolean }) {
         ? gt`Conversation`
         : (row.team?.brief.team?.name ?? (src !== owner ? src : ""));
   const sub =
-    reason ||
     row.step ||
     (row.duty?.status === "queued" && row.duty.needsScreen
       ? gt`Waiting for a desktop`
-      : category !== title
+      : category !== title && category !== owner
         ? category
         : "");
+  const people = row.people ?? [];
+  const label = people.length > 1 ? people.map((b) => b.agent.name).join(", ") : owner;
+  const notice = step?.inputNotice ?? row.team?.inputHold;
+  const note = reason && (
+    <span
+      className={
+        "inline-flex min-w-0 items-center gap-1.5 text-xs leading-[1.4] font-medium wrap-anywhere " +
+        (row.lane === "done"
+          ? "text-emerald-700 dark:text-emerald-400"
+          : row.lane === "blocked"
+            ? "text-orange-700 dark:text-orange-300"
+            : "text-muted-foreground")
+      }
+    >
+      {notice && <FileDiffIcon className="size-3.5 shrink-0" />}
+      {reason}
+    </span>
+  );
   return (
     <>
-      {!list && (row.duty?.priority || row.duty?.screen || row.duty?.resumed) && (
-        <span className="mb-2 flex flex-wrap items-center gap-2 text-[11px] leading-4 text-muted-foreground">
-          {row.duty.priority && (
-            <span className="inline-flex items-center gap-0.5 font-medium text-amber-700 dark:text-amber-300">
-              <ArrowUpIcon className="size-3" />
-              {gt`High priority`}
-            </span>
-          )}
-          {row.duty.resumed && (
-            <span className="inline-flex items-center gap-1">
-              <ArrowRightLeftIcon className="size-3" />
-              {gt`Resumed`}
-            </span>
-          )}
-          {row.duty.screen && (
-            <span className="inline-flex items-center gap-1">
-              <MonitorIcon className="size-3" />
-              {gt`Desktop`}
-            </span>
-          )}
-        </span>
-      )}
       <span
         className={
           list
-            ? "min-w-0 flex-1 truncate text-sm"
-            : "block text-[14px] font-medium leading-[1.4] tracking-[-0.012em] text-foreground"
+            ? "flex min-w-0 flex-1 flex-col items-start gap-1"
+            : "flex min-w-0 flex-col items-start gap-1.5"
         }
       >
-        <span className={list ? "truncate" : "line-clamp-3 wrap-anywhere"} dir="auto">
+        {(row.duty?.priority || row.duty?.screen || row.duty?.resumed) && (
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-4 text-muted-foreground">
+            {row.duty.priority && (
+              <span className="inline-flex items-center gap-0.5 font-medium text-amber-700 dark:text-amber-300">
+                <ArrowUpIcon className="size-3" />
+                {gt`High priority`}
+              </span>
+            )}
+            {row.duty.resumed && (
+              <span className="inline-flex items-center gap-1">
+                <ArrowRightLeftIcon className="size-3" />
+                {gt`Resumed`}
+              </span>
+            )}
+            {row.duty.screen && (
+              <span className="inline-flex items-center gap-1">
+                <MonitorIcon className="size-3" />
+                {gt`Desktop`}
+              </span>
+            )}
+          </span>
+        )}
+        <span
+          className="w-full text-[14px] leading-[1.4] font-medium tracking-[-0.012em] text-balance wrap-anywhere text-foreground"
+          dir="auto"
+        >
           {title}
         </span>
-      </span>
-      {(sub || detail) && (!list || category) && (
-        <span
-          className={
-            list
-              ? "hidden min-w-0 w-[24%] items-center gap-1.5 truncate text-xs text-muted-foreground @xl:flex"
-              : "mt-1 flex min-w-0 items-center gap-1.5 text-[12px] leading-5 text-muted-foreground"
-          }
-        >
-          {detail &&
-            (list ? (
-              <span className="shrink-0 tabular-nums">{detail}</span>
-            ) : (
-              <StepMarks detail={detail} lane={row.lane} />
-            ))}
-          <span
-            className={
-              "truncate " +
-              (reason
-                ? row.lane === "done"
-                  ? "text-emerald-700 dark:text-emerald-400"
-                  : "font-medium text-orange-700 dark:text-orange-300"
-                : "")
-            }
-          >
-            {sub}
+        {((sub && sub !== title) || detail) && (
+          <span className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 text-xs leading-[1.5] text-muted-foreground">
+            {detail && <StepMarks detail={detail} lane={row.lane} />}
+            {sub && sub !== title && (
+              <span className="min-w-0 wrap-anywhere" dir="auto">
+                {sub}
+              </span>
+            )}
           </span>
-        </span>
-      )}
+        )}
+        {note}
+      </span>
       <span
         className={
-          list
-            ? "flex min-w-0 w-[31%] items-center gap-2 text-xs text-muted-foreground"
-            : "mt-3.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+          (list ? "mt-2 flex w-full @md:mt-0 @md:w-[35%] @3xl:w-[30%]" : "mt-3.5 flex") +
+          " min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
         }
       >
-        {row.members?.length ? (
+        {people.length > 1 ? (
+          <span className="flex shrink-0 -space-x-1.5">
+            {people.slice(0, 3).map((person) => (
+              <span
+                className="rounded-full bg-background ring-1 ring-background"
+                key={person.agent.id}
+              >
+                <BotAvatar
+                  appearance={person.appearance}
+                  id={person.agent.id}
+                  size={16}
+                  state="idle"
+                />
+              </span>
+            ))}
+          </span>
+        ) : row.members?.length && !row.bot ? (
           <UsersRoundIcon className="size-3.5 shrink-0" />
         ) : (
           <RowFace row={row} />
         )}
-        <span className="min-w-0 flex-1 truncate">{owner}</span>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
         <span
           className={
-            "ms-auto flex shrink-0 items-center gap-1 " +
-            (deadline && Date.parse(deadline) < Date.parse(minute + "Z")
-              ? "text-destructive [&_time]:text-destructive"
-              : "")
+            "ms-auto flex shrink-0 items-center gap-1 tabular-nums " +
+            (!deadline
+              ? "group-hover:invisible group-focus-within:invisible group-has-[[data-popup-open]]:invisible [@media(hover:none)]:invisible"
+              : "pe-6 " +
+                (Date.parse(deadline) < Date.parse(minute + "Z")
+                  ? "text-destructive [&_time]:text-destructive"
+                  : ""))
           }
         >
           {deadline && <CalendarClockIcon className="size-3.5" />}
@@ -312,17 +339,46 @@ export default function WorkBoard(props: Props) {
     lanes = useLanes(),
     access = useTasksWebAccess(environmentId);
   const windows = usePlannerWindows(board.windows);
-  const [folded, toggle] = useState<Partial<Record<Lane, boolean>>>({});
+  const [folded, toggle] = useWorkChoice<Partial<Record<Lane, boolean>>>("board:folded", {});
   const list = board.list;
-  const matches = rows.filter(board.matches);
-  const filtering = props.search.trim().length > 0 || board.filter !== "all";
+  const visibleRows = rows.filter(board.matches);
+  const slice = board.slice;
+  const matches = slice ? relatedWork(slice, visibleRows) : visibleRows;
+  const filtering = !!slice || props.search.trim().length > 0 || board.filter !== "all";
+  const place = slice
+    ? JSON.stringify([
+        slice.origin,
+        slice.kind,
+        slice.kind === "change" ? slice.versions[0] : slice.id,
+      ])
+    : "all";
+  const focus = (selection: BoardSlice | null) => {
+    board.focus(selection);
+    const origin = selection?.origin ?? slice?.origin;
+    if (!origin) return;
+    requestAnimationFrame(() => {
+      const now = document.querySelector<HTMLElement>(
+        '[data-work-card="' + CSS.escape(origin) + '"] [data-work-preview]',
+      );
+      if (now && !now.closest("[inert]")) {
+        now.focus({ preventScroll: true });
+        now.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+  };
   const columns = (["waiting", "running", "blocked", "review", "done"] as const).map((lane) => ({
     lane,
     col: matches.filter((row) => row.lane === lane),
   }));
-  const populated = columns.filter((column) => column.col.length).length;
+
   const [drag, setDrag] = useState<Row | null>(null);
   const [busy, setBusy] = useState(false);
+  const visible = columns.filter(
+    ({ lane, col }) =>
+      col.length ||
+      (!!drag && drag.lane !== lane && (lane === "waiting" || lane === "done")) ||
+      (!list && board.empty),
+  );
   const [failed, setFailed] = useState(false);
   const lock = useRef(false);
   const move = async (row: Row, lane: Lane) => {
@@ -394,13 +450,24 @@ export default function WorkBoard(props: Props) {
           )}
         </Suspense>
       )}
+      {slice && (
+        <SliceHeading
+          slice={slice}
+          rows={rows}
+          bots={props.bots}
+          count={matches.length}
+          clear={() => focus(null)}
+        />
+      )}
       {board.filter !== "all" && (
         <div className="flex items-center gap-2 border-b px-5 py-2 text-xs text-muted-foreground">
           {board.filter === "me"
             ? gt`My tasks`
             : board.filter === "attention"
               ? gt`Needs my attention`
-              : gt`Hide completed`}
+              : board.filter === "changed"
+                ? gt`Sources changed`
+                : gt`Hide completed`}
           <span className="tabular-nums">{matches.length}</span>
           <button
             className="ms-auto text-foreground hover:underline"
@@ -421,6 +488,7 @@ export default function WorkBoard(props: Props) {
               variant="outline"
               onClick={() => {
                 board.setFilter("all");
+                focus(null);
                 props.clearSearch();
               }}
             >{gt`Clear filters`}</Button>
@@ -434,26 +502,27 @@ export default function WorkBoard(props: Props) {
           )}
         </div>
       ) : (
-        <div
-          className={
-            list
-              ? "flex-1 overflow-y-auto px-4 pb-8 @3xl:px-6"
-              : "flex min-h-0 flex-1 snap-x gap-3 overflow-x-auto px-4 pt-2 pb-4 [scrollbar-width:thin] @4xl:px-5"
-          }
+        <BoardRail
+          key={place}
+          place={place}
+          list={list}
+          columns={visible.map(({ lane, col }) => ({
+            lane,
+            count: col.length,
+            dot: lanes[lane].dot,
+            label: lanes[lane].title,
+          }))}
         >
-          {columns.map(({ lane, col }) => {
+          {visible.map(({ lane, col }) => {
             const canDrop = !!drag && drag.lane !== lane && (lane === "waiting" || lane === "done");
-            if (
-              !col.length &&
-              !canDrop &&
-              (list || (!board.empty && (filtering || lane !== "waiting" || populated > 2)))
-            )
-              return null;
             const label = lanes[lane].title;
             const collapsed = list && folded[lane];
             return (
               <section
                 key={lane}
+                data-board-lane={lane}
+                data-work-presentation={list ? "list" : "lane"}
+                data-work-sole={!list && visible.length === 1 ? "true" : undefined}
                 aria-label={label}
                 onDragOver={(e) => {
                   if (canDrop) e.preventDefault();
@@ -468,10 +537,12 @@ export default function WorkBoard(props: Props) {
                 className={
                   (list
                     ? "mb-3"
-                    : (board.empty || populated === 5
-                        ? "min-w-[min(84cqw,clamp(188px,calc(20cqw-20px),244px))]"
-                        : "min-w-[min(84cqw,clamp(188px,calc(25cqw-20px),244px))]") +
-                      " flex min-h-0 max-w-[410px] flex-1 snap-start scroll-ms-4 flex-col rounded-2xl bg-linear-to-b from-foreground/[0.043] via-foreground/[0.022] to-transparent dark:from-white/[0.06] dark:via-white/[0.025]") +
+                    : "flex min-h-0 min-w-[min(84cqw,246px)] flex-1 snap-start flex-col rounded-2xl bg-foreground/[.031] dark:bg-black/[.095] " +
+                      (visible.length === 1
+                        ? "max-w-[1480px]"
+                        : visible.length === 2
+                          ? "max-w-[620px]"
+                          : "max-w-[454px]")) +
                   (canDrop ? " bg-primary/5 outline outline-dashed outline-primary/30" : "")
                 }
               >
@@ -518,20 +589,28 @@ export default function WorkBoard(props: Props) {
                   )}
                 </div>
                 {!collapsed && (
-                  <div
-                    className={
-                      list
-                        ? "divide-y divide-border/60"
-                        : "min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-2 pt-0.5 pb-3 [scrollbar-width:thin]"
-                    }
+                  <ColumnItems
+                    place={place}
+                    lane={lane}
+                    list={list}
+                    spread={!list && visible.length === 1}
                   >
                     {col.map((row) => {
-                      const canMove = manual(row) && access.canMutateTasks && !busy;
+                      const canMove = manual(row) && access.canMutateTasks;
+                      const item = { kind: "task" as const, row, open: () => open(row) };
                       const checked = row.lane === "done";
                       return (
                         <article
                           key={row.key}
                           data-work-card={row.key}
+                          data-lane={lane}
+                          onContextMenu={(e) => {
+                            if (window.getSelection()?.isCollapsed === false) return;
+                            e.preventDefault();
+                            e.currentTarget
+                              .querySelector<HTMLButtonElement>("[data-card-tools]")
+                              ?.click();
+                          }}
                           {...(row.task
                             ? targetProps({
                                 kind: "task",
@@ -540,7 +619,7 @@ export default function WorkBoard(props: Props) {
                                 projectId,
                               })
                             : {})}
-                          draggable={canMove || !!row.task}
+                          draggable={!busy && (canMove || !!row.task)}
                           onDragStart={(e) => {
                             if (row.task)
                               beginTransfer(e, {
@@ -556,16 +635,18 @@ export default function WorkBoard(props: Props) {
                           }}
                           onDragEnd={() => setDrag(null)}
                           className={
-                            "group relative flex min-w-0 items-start transition-colors " +
+                            "aleph-row group relative flex min-w-0 items-start " +
                             (list
                               ? "rounded-md hover:bg-muted/70"
-                              : "rounded-[11px] bg-background shadow-[0_1px_2px_#0000000c,0_3px_8px_#00000004] ring-1 ring-foreground/[0.075] transition-shadow hover:shadow-[0_3px_10px_#00000010] hover:ring-foreground/15 dark:bg-white/[0.04] dark:ring-white/[0.08] dark:hover:bg-white/[0.065]") +
+                              : "rounded-xl bg-background shadow-[0_1px_2px_#0000000a,0_3px_8px_#00000003] ring-1 ring-foreground/[0.07] hover:shadow-[0_3px_10px_#0000000d] hover:ring-foreground/15 dark:bg-card dark:shadow-[inset_0_1px_0_#ffffff0d,0_1px_2px_#0002] dark:ring-white/[.058] dark:hover:bg-secondary dark:hover:ring-white/15") +
                             (drag?.key === row.key ? " opacity-50" : "")
                           }
                         >
                           {canMove && (
                             <button
                               type="button"
+                              aria-disabled={busy}
+                              data-work-check=""
                               className={
                                 "absolute start-2 flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-primary " +
                                 (list ? "top-[9px]" : "top-[10px]")
@@ -586,25 +667,45 @@ export default function WorkBoard(props: Props) {
                             className={
                               "min-w-0 flex-1 text-start outline-offset-[-3px] " +
                               (list
-                                ? "flex min-h-11 items-center gap-3 px-2 py-2"
-                                : "block w-full px-3.5 py-3") +
+                                ? "block min-h-11 px-2 py-2.5 @md:flex @md:items-center @md:gap-4"
+                                : "block w-full self-stretch px-3.5 py-3") +
                               (canMove ? " ps-9" : "")
                             }
-                            aria-label={[row.title, row.process?.method.name, row.step]
+                            aria-label={[
+                              row.title,
+                              row.process?.method.name,
+                              row.step,
+                              (row.process?.inputNotice || row.team?.inputHold) &&
+                                gt`Sources changed`,
+                              row.bot?.agent.name,
+                            ]
                               .filter(Boolean)
                               .join(" · ")}
-                            {...quickLook({ kind: "task", row, open: () => open(row) })}
+                            {...quickLook(item)}
                             onClick={() => open(row)}
                           >
                             <Summary row={row} list={list} />
                           </button>
-                          <div className="absolute end-1.5 top-1.5 z-[1] hidden gap-0.5 rounded-lg border bg-popover p-0.5 shadow-sm group-hover:flex group-focus-within:flex [@media(hover:none)]:flex">
-                            {row.task && (
-                              <TransferButton
-                                parcel={{ kind: "task", task: row.task, environmentId, projectId }}
-                              />
-                            )}
-                            <WorkActions row={row} />
+                          <div
+                            className={
+                              "absolute end-2 flex opacity-0 focus-within:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:none)]:opacity-100 " +
+                              (list
+                                ? "bottom-1.5 @md:top-1/2 @md:bottom-auto @md:-translate-y-1/2"
+                                : "bottom-2")
+                            }
+                          >
+                            <WorkActions
+                              row={row}
+                              menu={{
+                                parcel: row.task
+                                  ? { kind: "task", task: row.task, environmentId, projectId }
+                                  : null,
+                                preview: () => previewWork(item),
+                                related: !slice && (
+                                  <SliceChoices row={row} rows={visibleRows} choose={focus} />
+                                ),
+                              }}
+                            />
                           </div>
                         </article>
                       );
@@ -621,12 +722,12 @@ export default function WorkBoard(props: Props) {
                       ) : (
                         <div className="h-px bg-border/80" />
                       ))}
-                  </div>
+                  </ColumnItems>
                 )}
               </section>
             );
           })}
-        </div>
+        </BoardRail>
       )}
     </MovingBoard>
   );

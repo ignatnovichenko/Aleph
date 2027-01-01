@@ -21,6 +21,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { ProjectStoreV2 } from "../../../../apps/server/src/extensionApi.ts";
 import { attachmentIsPendingUpload } from "../../../../apps/server/src/orchestration-v2/AttachmentClaims.ts";
 import type { TaskRepositoryShape } from "../persistence/TaskRepository.ts";
+import { saveMaterials } from "./WorkspaceMaterials.ts";
 import type { makeWorkspaceFiles } from "./WorkspaceFiles.ts";
 
 export const workspaceNow = Effect.map(DateTime.now, DateTime.formatIso);
@@ -94,7 +95,7 @@ export function makeWorkspaceLibrary(
     }
   });
   const persist = Effect.fn("WorkspaceLibrary.persist")(function* (
-    { projectId, method }: WorkspaceSave,
+    { projectId, method, replacements }: WorkspaceSave,
     claimed: readonly WorkspaceFile[],
   ) {
     const all = yield* methods(projectId);
@@ -117,6 +118,13 @@ export function makeWorkspaceLibrary(
             },
       ),
     };
+    const uploaded = templates(method).filter(attachmentIsPendingUpload);
+    if (
+      uploaded.length !== claimed.length ||
+      index !== claimed.length ||
+      new Set(uploaded.map((f) => f.id)).size !== uploaded.length
+    )
+      return yield* badFiles();
     const library = [saved, ...all.filter((m) => m.id !== saved.id)];
     // A changed leaf may also blow up an existing parent that includes it many times.
     const parents = new Map<string, string[]>();
@@ -154,6 +162,14 @@ export function makeWorkspaceLibrary(
        ON CONFLICT(project_id,id) DO UPDATE SET version=excluded.version,method_json=excluded.method_json,
          updated_at=excluded.updated_at WHERE aleph_workspaces.version=${method.version} RETURNING id`;
     if (!rows.length) return yield* changed();
+    yield* saveMaterials(
+      sql,
+      projectId,
+      previous,
+      saved,
+      replacements,
+      new Map(uploaded.map((f, i) => [f.id, claimed[i]!])),
+    );
   });
   const save = Effect.fn("WorkspaceLibrary.save")(
     function* (input: WorkspaceSave) {

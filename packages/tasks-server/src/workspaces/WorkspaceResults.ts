@@ -93,6 +93,7 @@ export function makeWorkspaceResults<ERead, EValidate, EStore>(
       SELECT c.id,c.updated_at,length(CAST(c.snapshot_json AS BLOB)) AS bytes FROM aleph_cases c
       WHERE c.project_id=${projectId} AND json_extract(c.header_json,'$.method.id')=${command.methodId}
         AND c.phase IN ('review','done')
+        AND NOT EXISTS(SELECT 1 FROM aleph_input_changes x WHERE x.case_id=c.id)
         AND (${batch} IS NULL OR c.id IN (SELECT case_id FROM aleph_batch_entries WHERE batch_id=${batch}))
       ORDER BY c.updated_at DESC,c.id LIMIT ${MAX_WORKSPACE_BATCH + 1}
     ), bounded AS (
@@ -230,11 +231,12 @@ export function makeWorkspaceResults<ERead, EValidate, EStore>(
     if (command.confirmed !== true) return yield* changed();
     // Only selected prose leaves the machine. Names, file identifiers, task
     // history, private bot instructions and even local offsets stay behind.
+    yield* load(projectId, command);
     const answer = yield* trials.review(projectId, command.ticket, proof, actor, {
       items: items.map((item, i) => ({ item: i + 1, text: item.text })),
       sources: command.sources.map((s, i) => ({ source: i + 1, text: s.text })),
     });
-    yield* sources(record, command);
+    yield* sources(yield* load(projectId, command), command);
     const verdicts = parseReviewAnswer(answer.answer, items.length);
     return {
       assessment: {

@@ -1,3 +1,5 @@
+import { SharedTooltipTrigger } from "../../../../apps/web/src/components/ui/shared-tooltip.tsx";
+import { useWorkChoice } from "./WorkPosition.tsx";
 import { DesktopGrid } from "./DesktopGrid.tsx";
 import { quickLook } from "./QuickLook.tsx";
 import { useState, useRef, useEffect } from "react";
@@ -15,6 +17,7 @@ import {
   Grid2x2Icon,
   UsersRoundIcon,
   RefreshCwIcon,
+  ShieldCheckIcon,
 } from "lucide-react";
 import type { Bot, StaffSnapshot, StaffItem } from "@t3tools/tasks-contracts/v1";
 import type { Screens } from "../../../computer-use-contracts/src/screens.ts";
@@ -25,6 +28,7 @@ import type { WorkDraft } from "../workspaces/drafts.ts";
 import type { Place } from "./Station.tsx";
 import { RosterEditor, type RosterOrigin, type Change } from "./RosterEditor.tsx";
 import { Dispatch, type DispatchOrigin } from "./Dispatch.tsx";
+import type { DirectionTarget } from "./DirectionForm.tsx";
 import { StaffDirectory } from "./StaffDirectory.tsx";
 import { WorkList } from "./Handover.tsx";
 type Display = Screens["items"][number];
@@ -118,7 +122,7 @@ export type HubProps = Place & {
   create: (lesson: boolean) => void;
   take: (id: string) => Promise<void>;
   openDraft: (draft: WorkDraft) => void;
-  openTeam: (id: string) => void;
+  openTeam: (target: DirectionTarget) => void;
   workspace: (id: string) => void;
   initial: Panel;
   focusTask?: StaffItem["taskId"] | undefined;
@@ -133,7 +137,7 @@ function Tile({ row, ctx }: { row: Display; ctx: HubProps }) {
   const job = ctx.staff.data.items.find((j) => j.taskId === row.worker?.taskId);
   const state = row.manual ? gt`You have control` : gt`Agent has control`;
   return (
-    <div className="group min-w-0">
+    <div className="aleph-reveal group min-w-0">
       <button
         className="relative block aspect-[8/5] w-full overflow-hidden rounded-xl border bg-muted shadow-xs transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring"
         type="button"
@@ -148,6 +152,18 @@ function Tile({ row, ctx }: { row: Display; ctx: HubProps }) {
         aria-label={gt`Open desktop` + " · " + row.name}
       >
         <DesktopFeed display={row} environmentId={ctx.environmentId} actor={bot?.agent.name} />
+        {row.manual && (
+          <span className="pointer-events-none absolute start-2.5 top-2.5 flex items-center gap-1 rounded-full bg-background/90 px-2 py-1 text-[11px] font-medium shadow-xs">
+            <HandIcon className="size-3" />
+            {gt`You have control`}
+          </span>
+        )}
+        {!!row.privacy?.regions.length && (
+          <span className="pointer-events-none absolute start-2.5 bottom-2.5 flex items-center gap-1 rounded-full bg-background/90 px-2 py-1 text-[11px] shadow-xs">
+            <ShieldCheckIcon className="size-3" />
+            {gt`Private areas`}
+          </span>
+        )}
         <span className="absolute end-2.5 top-2.5 flex size-7 items-center justify-center rounded-full bg-background/90 opacity-0 shadow-xs transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
           <Maximize2Icon className="size-3.5" />
         </span>
@@ -172,7 +188,18 @@ function Tile({ row, ctx }: { row: Display; ctx: HubProps }) {
           })}
           onClick={() => ctx.select(row.id)}
         >
-          <span className="block truncate text-[13px] font-medium">{job?.goal || row.name}</span>
+          <SharedTooltipTrigger
+            label={job?.goal || row.name}
+            render={
+              <span
+                className="line-clamp-2 text-[13px] leading-5 font-medium wrap-anywhere"
+
+                dir="auto"
+              >
+                {job?.goal || row.name}
+              </span>
+            }
+          />
           <span
             key={state}
             className="block truncate text-xs text-muted-foreground motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200"
@@ -271,6 +298,10 @@ export function DesktopHub(p: HubProps) {
   const place = { environmentId, projectId };
   const [page, go] = useState<Page>({ tab: p.initial });
   const [multiview, grid] = useState(false);
+  const [attention, setAttention] = useWorkChoice("gallery:attention", false);
+  const controlled = live.filter((item) => item.manual);
+  const onlyMine = attention && controlled.length > 0;
+  const desks = onlyMine ? controlled : live;
   const [last, select] = useState("");
   const [group, reveal] = useState("");
   const { data, send } = staff;
@@ -426,11 +457,32 @@ export function DesktopHub(p: HubProps) {
               <ArrowRightIcon className="size-4" />
             </button>
           )}
+          {live.length > 1 && !multiview && controlled.length > 0 && (
+            <div className="flex items-center gap-1">
+              <Button
+                size="xs"
+                variant={onlyMine ? "ghost" : "secondary"}
+                aria-pressed={!onlyMine}
+                onClick={() => setAttention(false)}
+              >
+                {gt`All desktops`} · {live.length}
+              </Button>
+              <Button
+                size="xs"
+                variant={onlyMine ? "secondary" : "ghost"}
+                aria-pressed={onlyMine}
+                onClick={() => setAttention(true)}
+              >
+                <HandIcon />
+                {gt`You have control`} · {controlled.length}
+              </Button>
+            </div>
+          )}
           {multiview ? (
             <DesktopGrid ctx={p} close={() => grid(false)} />
           ) : live.length > 0 ? (
             <div className="grid gap-x-4 gap-y-3 @xl:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4">
-              {live.map((item) => (
+              {desks.map((item) => (
                 <Tile
                   key={JSON.stringify([item.id, item.thread, item.worker?.taskId])}
                   row={item}

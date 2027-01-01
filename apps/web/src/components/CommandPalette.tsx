@@ -51,6 +51,7 @@ import {
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
 } from "@t3tools/contracts/auth";
+import { agentConversationTarget, openAgentConversation } from "@t3tools/tasks-web/feature";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
@@ -1633,6 +1634,32 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+  const agentTarget = agentConversationTarget(
+    activeThread?.environmentId ?? activeDraftThread?.environmentId ?? primaryEnvironmentId,
+    activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
+  );
+  if (agentTarget) {
+    const name = agentTarget.bot.lead?.selected ? gt`Aleph` : agentTarget.bot.agent.name;
+    for (const mode of ["shared", "isolated"] as const) {
+      actionItems.push({
+        kind: "action",
+        value: `action:new-agent-${mode}`,
+        searchTerms: ["new chat", "conversation", name, mode],
+        title:
+          mode === "shared"
+            ? gt`New conversation with ${{ name }}`
+            : gt`Separate conversation with ${{ name }}`,
+        icon:
+          mode === "shared" ? (
+            <SquarePenIcon className={ITEM_ICON_CLASS} />
+          ) : (
+            <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />
+          ),
+        ...(mode === agentTarget.mode ? { shortcutCommand: "chat.new" as const } : {}),
+        run: () => openAgentConversation(router, messages, { ...agentTarget, mode }),
+      });
+    }
+  }
 
   if (projects.length > 0) {
     const activeProjectTitle =

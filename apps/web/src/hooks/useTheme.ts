@@ -41,12 +41,13 @@ type DesktopThemeBridge = Pick<DesktopBridge, "setTheme">;
 
 const STORAGE_KEY = "t3code:theme";
 const MEDIA_QUERY = "(prefers-color-scheme: dark)";
+const graphiteDefault = import.meta.env.VITE_ALEPH_DISTRIBUTION === "1";
 const DEFAULT_THEME_SNAPSHOT: ThemeSnapshot = {
   theme: DEFAULT_THEME_PREFERENCE,
-  resolvedTheme: "light",
+  resolvedTheme: graphiteDefault ? "dark" : "light",
   systemDark: false,
-  followSystem: true,
-  appearanceMode: "system",
+  followSystem: !graphiteDefault,
+  appearanceMode: graphiteDefault ? "dark" : "system",
   themeHalves: null,
 };
 
@@ -143,7 +144,7 @@ function getSystemDark() {
   );
 }
 
-// A fresh install stores no mode, so its default theme follows the OS too.
+// Aleph defaults to a fixed graphite canvas, independent of OS changes.
 function followsSystemByDefault(theme: Theme): boolean {
   return theme === "system" || theme === DEFAULT_THEME_PREFERENCE;
 }
@@ -179,6 +180,7 @@ export function readAppearanceModePreference(
     }
   }
 
+  if (graphiteDefault && theme === DEFAULT_THEME_PREFERENCE) return "dark";
   if (readStoredFollowSystem(theme, onReadFailure)) return "system";
   return getThemePreferenceMode(theme) ?? "light";
 }

@@ -1,4 +1,5 @@
 import "./aleph-pulse-preload.ts";
+import { styleAlephPanel } from "./aleph-panel-theme.ts";
 import { ipcRenderer } from "electron";
 import { showInputReview } from "./aleph-bar-review.ts";
 import type { AlephBarSetup } from "@t3tools/contracts/ipc";
@@ -14,30 +15,31 @@ ipcRenderer.once(
   ) => {
     const ru = setup.language === "ru";
     document.documentElement.lang = setup.language;
-    const css = document.createElement("style");
-    css.textContent = `
-    *{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-    :root{color-scheme:light dark;--paper:#fbfbfb;--fg:#1f2021;--sub:#6e7175;--shell:#ededee;--border:#dadbdd}
-    @media(prefers-color-scheme:dark){:root{--paper:#222325;--fg:#f5f5f5;--sub:#b1b1b5;--shell:#323336;--border:#434347}}
-    body{background:var(--paper);color:var(--fg);margin:0;padding:15px 18px;font-size:13px;overflow:auto;user-select:none}
+    styleAlephPanel(`
+    :root{--fg:var(--text);--sub:var(--dim);--shell:var(--wash);--border:var(--edge)}
+    body{background:var(--panel);color:var(--fg);margin:0;padding:15px 18px;overflow:auto;user-select:none}
+    body:has(> textarea){display:flex;flex-direction:column;min-height:100vh}
     header,section,footer,aside{display:flex;align-items:center;gap:8px}header{-webkit-app-region:drag;margin-bottom:12px}
     header b{font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     header span{font-size:11px;color:var(--sub)}
     button,input,textarea,select{font:inherit;color:inherit;outline:none;border:0;border-radius:8px;-webkit-app-region:no-drag}
-    button,select{cursor:pointer;background:var(--shell);padding:7px 12px;font-weight:500;white-space:nowrap}
+    button,select{cursor:pointer;background:var(--paper);padding:7px 11px;font-weight:520;box-shadow:inset 0 0 0 1px var(--edge),var(--shadow);white-space:nowrap}
     button:disabled{opacity:.42;cursor:default}
-    button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{box-shadow:0 0 0 1px var(--fg)}
-    button:hover{opacity:.8}
-    #x{margin-left:auto;background:none;font-size:18px;padding:0 6px;color:var(--sub)}
+    button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--ring);outline-offset:1px}
+    button:hover,select:hover{background-color:var(--wash)}
+    input::placeholder,textarea::placeholder{color:var(--dim)}
+    @media(prefers-reduced-motion:no-preference){button{transition:background-color .14s,scale .15s}button:not(:disabled):active{scale:.975}}
+    #x{margin-left:auto;background:none;box-shadow:none;font-size:18px;padding:0 6px;color:var(--sub)}
     section input{min-width:0;background:var(--shell);padding:7px 10px;width:40%;text-overflow:ellipsis}
     section input+input{flex:1}
-    textarea{margin:10px 0 8px;padding:6px 5px;background:transparent;overflow:auto;width:100%;height:75px;font-size:15px;line-height:1.4;resize:none}
+    textarea{flex:1;margin:12px 0;padding:10px 12px;border:1px solid var(--edge);background:var(--paper);overflow:auto;width:100%;min-height:72px;font-size:15px;line-height:1.4;resize:none;border-radius:12px;box-shadow:var(--shadow)}
+    textarea:focus-visible{outline:none;border-color:color-mix(in srgb,var(--ring) 60%,var(--edge))}
     footer{border-top:1px solid var(--border);padding-top:10px}
-    #more{margin-left:auto;background:none}
-    #send{background:var(--fg);color:var(--paper)}
+    #more{margin-left:auto;background:none;box-shadow:none}
+    #send{background:var(--send);color:var(--on-send);border-radius:8px;box-shadow:var(--shadow)}
+    #send:hover:not(:disabled){filter:brightness(.94)}
     aside{margin-top:7px;color:var(--sub);font-size:11px;justify-content:space-between}
-  `;
-    document.head.append(css);
+  `);
     document.body.innerHTML =
       '<header><b></b><span>Aleph</span><button id="x">×</button></header><section><input id="app" maxlength="256"><input id="anchor" maxlength="256"></section><textarea maxlength="8000" spellcheck="true"></textarea><footer><select></select><button id="more"></button><button id="send"></button></footer><aside><span></span><span></span></aside>';
     const get = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;

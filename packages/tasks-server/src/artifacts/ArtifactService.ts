@@ -30,6 +30,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { TaskRepository } from "../persistence/TaskRepository.ts";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
@@ -149,12 +151,27 @@ const make = Effect.gen(function* () {
   const directory = (id: ArtifactId) => path.join(stateDir, "artifacts", id);
   const assetPath = (id: ArtifactId, hash: string) => path.join(directory(id), "assets", hash);
 
+  const repository = yield* Effect.serviceOption(TaskRepository);
   const events = yield* PubSub.sliding<ArtifactChange>(256);
   yield* Effect.addFinalizer(() => PubSub.shutdown(events));
   let sequence = 0;
   const publish = (change: Pick<ArtifactChange, "artifactIds" | "created">) =>
     Effect.suspend(() =>
-      PubSub.publish(events, { ...change, kind: "changed" as const, sequence: ++sequence }),
+      PubSub.publish(events, { ...change, kind: "changed" as const, sequence: ++sequence }).pipe(
+        // Wake existing work views only for linked documents. Admission checks
+        // read SQLite directly and are independent of this best-effort signal.
+        Effect.tap(() =>
+          Option.isSome(repository) && !change.created
+            ? sql`SELECT 1 FROM aleph_input_watch WHERE kind='artifact' AND source IN (
+              SELECT value FROM json_each(${JSON.stringify(change.artifactIds)})) LIMIT 1`.pipe(
+                Effect.flatMap((rows) =>
+                  rows.length ? repository.value.announceAgentsChanged : Effect.void,
+                ),
+                Effect.ignore,
+              )
+            : Effect.void,
+        ),
+      ),
     );
   const changes = Stream.unwrap(
     Effect.gen(function* () {

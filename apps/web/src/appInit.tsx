@@ -5,11 +5,13 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ClientSettings } from "@t3tools/contracts/settings";
+import { subscribeBotRecipients } from "@t3tools/tasks-web/feature";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import { getMessages, msg, onLocaleChange } from "gt-react";
 
+import { readAlephConversationTitle } from "./alephPrincipal";
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
@@ -193,7 +195,7 @@ function startDocumentTitle(router: AppRouter): void {
           appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
       }),
       projectTitle: project ? (scratchProjectDefaultLabel(project, m) ?? project.title) : null,
-      threadTitle: thread?.title ?? null,
+      threadTitle: thread ? readAlephConversationTitle(openThreadRef, thread.title, m) : null,
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
           threadStatus: thread === null ? null : resolveWindowTitleThreadStatus(thread, m),
@@ -208,13 +210,22 @@ function startDocumentTitle(router: AppRouter): void {
   let unsubscribeOpenThread = () => {};
   const watchOpenThread = () => {
     unsubscribeOpenThread();
-    unsubscribeOpenThread =
-      openThreadRef === null
-        ? () => {}
-        : appAtomRegistry.subscribe(
-            environmentThreadShells.quietThreadShellAtom(openThreadRef),
-            write,
-          );
+    if (openThreadRef === null) {
+      unsubscribeOpenThread = () => {};
+      return;
+    }
+    const stopShell = appAtomRegistry.subscribe(
+      environmentThreadShells.quietThreadShellAtom(openThreadRef),
+      write,
+    );
+    const stopBots =
+      import.meta.env.VITE_ALEPH_DISTRIBUTION === "1"
+        ? subscribeBotRecipients(openThreadRef.environmentId, write)
+        : undefined;
+    unsubscribeOpenThread = () => {
+      stopShell();
+      stopBots?.();
+    };
   };
   // The draft store changes on every keystroke; only a new open thread matters here.
   const updateOpenThread = () => {

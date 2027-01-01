@@ -59,6 +59,7 @@ function SelectTrigger({
     <SelectPrimitive.Trigger
       className={cn(selectTriggerVariants({ size, variant }), className)}
       data-slot="select-trigger"
+      data-select-surface={variant}
       {...props}
     >
       {children}

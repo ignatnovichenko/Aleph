@@ -1,6 +1,16 @@
+import { SharedTooltipTrigger } from "../../../../apps/web/src/components/ui/shared-tooltip.tsx";
 import { useId, useRef } from "react";
 import { useGT } from "gt-react";
-import { PaperclipIcon, XIcon } from "lucide-react";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxSearchInput,
+  ComboboxTrigger,
+} from "../../../../apps/web/src/components/ui/combobox.tsx";
+import { ChevronsUpDownIcon, FileIcon, PaperclipIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { DEFAULT_RUNTIME_MODE } from "@t3tools/contracts/providerPolicy";
@@ -29,6 +39,7 @@ export type Roster = ReadonlyMap<TaskAgentId, Bot>;
 export interface FilePick {
   readonly key: string;
   readonly file: File;
+  readonly replaces?: WorkspaceFile["id"];
 }
 
 // Do not allocate an upload or touch a host until the person confirms Save
@@ -74,6 +85,54 @@ export function Choice({
   readonly onChange: (id: string) => void;
 }) {
   const gt = useGT();
+  // Keep the familiar native menu for short sets. A long roster should
+  // be searchable without scrolling or learning a second keyboard layout.
+  if (options.length > 6) {
+    type Item = (typeof options)[number];
+    const current = options.find((o) => o.id === value);
+    return (
+      <Combobox<Item>
+        items={options}
+        itemToStringLabel={(o) => o.name}
+        itemToStringValue={(o) => o.id}
+        isItemEqualToValue={(a, b) => a.id === b.id}
+        value={current ?? null}
+        onValueChange={(o) => {
+          if (o) onChange(o.id);
+        }}
+      >
+        <ComboboxTrigger
+          aria-label={label}
+          render={
+            <Button
+              size="sm"
+              variant={quiet ? "ghost" : "outline"}
+              title={current?.name}
+              className={quiet ? "max-w-44 min-w-0 truncate text-muted-foreground" : "max-w-full"}
+            />
+          }
+        >
+          <span dir="auto" className="truncate">
+            {current?.name ?? (value ? gt`Unavailable` : label)}
+          </span>
+          <ChevronsUpDownIcon className="size-3.5 text-muted-foreground" />
+        </ComboboxTrigger>
+        <ComboboxPopup className="w-72">
+          <ComboboxSearchInput placeholder={label} aria-label={gt`Search`} />
+          <ComboboxEmpty>{gt`No matches`}</ComboboxEmpty>
+          <ComboboxList>
+            {(item: Item) => (
+              <ComboboxItem key={item.id} value={item}>
+                <span dir="auto" className="min-w-0 flex-1 wrap-anywhere">
+                  {item.name}
+                </span>
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </ComboboxPopup>
+      </Combobox>
+    );
+  }
   return (
     <Select<string>
       value={value}
@@ -85,6 +144,7 @@ export function Choice({
         size="sm"
         aria-label={label}
         variant={quiet ? "ghost" : "default"}
+        title={options.find((o) => o.id === value)?.name}
         className={quiet ? "max-w-44 min-w-0 truncate text-muted-foreground" : "max-w-full"}
       >
         <SelectValue placeholder={label}>
@@ -154,11 +214,13 @@ export function Check({
 
 export function FileButton({
   compact = false,
+  single = false,
   label,
   onPick,
 }: {
   readonly label: string;
   readonly compact?: boolean;
+  readonly single?: boolean;
   readonly onPick: (picks: readonly FilePick[]) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -168,7 +230,7 @@ export function FileButton({
         hidden
         ref={input}
         type="file"
-        multiple
+        multiple={!single}
         onChange={(event) => {
           const additions = Array.from(event.currentTarget.files ?? [], (file) => ({
             key: randomUUID(),
@@ -185,7 +247,7 @@ export function FileButton({
         variant={compact ? "ghost" : "outline"}
         onClick={() => input.current?.click()}
       >
-        <PaperclipIcon />
+        {single ? <RefreshCwIcon /> : <PaperclipIcon />}
         {compact ? null : label}
       </Button>
     </>
@@ -207,14 +269,21 @@ export function FileLine({
 }) {
   const gt = useGT();
   return (
-    <div className="flex items-center justify-between gap-2 text-xs">
-      <span className="wrap-anywhere">
+    <div className="flex min-w-0 items-center gap-2 py-0.5 text-[13px]">
+      <FileIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1 wrap-anywhere">
         <bdi>{name}</bdi>
         {invalid ? (
           <span className="text-destructive"> · {gt`Choose a nonempty file up to 50 MB.`}</span>
         ) : null}
       </span>
-      <Button size="icon-sm" variant="ghost" aria-label={gt`Remove file`} onClick={onRemove}>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={gt`Remove file` + " · " + name}
+        title={gt`Remove file`}
+        onClick={onRemove}
+      >
         <XIcon />
       </Button>
     </div>
@@ -234,7 +303,11 @@ export function AgentMode({ bot }: { readonly bot: Bot | undefined }) {
   return (
     <p className="text-xs text-muted-foreground wrap-anywhere">
       <bdi>{bot.agent.name}</bdi> ·{" "}
-      <bdi title={config.modelSelection.instanceId}>{config.modelSelection.model}</bdi> ·{" "}
+      <SharedTooltipTrigger
+        label={config.modelSelection.instanceId}
+        render={<bdi>{config.modelSelection.model}</bdi>}
+      />{" "}
+      ·{" "}
       <span className={mode === "full-access" ? "font-medium text-foreground" : undefined}>
         {settings[mode]}
       </span>
@@ -243,6 +316,16 @@ export function AgentMode({ bot }: { readonly bot: Bot | undefined }) {
   );
 }
 export function StageDetails({ stage }: { readonly stage: WorkspaceStage }) {
+  const gt = useGT();
+  return (
+    <details className="text-xs">
+      <summary className="cursor-pointer text-muted-foreground">{gt`Instructions and checks`}</summary>
+      <StageInstructions stage={stage} />
+    </details>
+  );
+}
+
+export function StageInstructions({ stage }: { readonly stage: WorkspaceStage }) {
   const gt = useGT();
   const rows = [
     [gt`Role`, stage.role],
@@ -256,20 +339,17 @@ export function StageDetails({ stage }: { readonly stage: WorkspaceStage }) {
     [gt`Shared templates`, stage.templates.map((f) => f.name).join(", ")],
   ] as const;
   return (
-    <details className="text-xs">
-      <summary className="cursor-pointer text-muted-foreground">{gt`Instructions and checks`}</summary>
-      <dl className="mt-2 border-s ps-3">
-        {rows.map(([name, value]) =>
-          value ? (
-            <div key={name} className="mb-2">
-              <dt className="font-medium text-muted-foreground">{name}</dt>
-              <dd className="whitespace-pre-wrap wrap-anywhere" dir="auto">
-                {value}
-              </dd>
-            </div>
-          ) : null,
-        )}
-      </dl>
-    </details>
+    <dl className="mt-2 border-s ps-3">
+      {rows.map(([name, value]) =>
+        value ? (
+          <div key={name} className="mb-2">
+            <dt className="font-medium text-muted-foreground">{name}</dt>
+            <dd className="whitespace-pre-wrap wrap-anywhere" dir="auto">
+              {value}
+            </dd>
+          </div>
+        ) : null,
+      )}
+    </dl>
   );
 }

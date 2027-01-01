@@ -91,7 +91,7 @@ const make = Effect.gen(function* () {
       at: string;
       revision: number;
     }>`SELECT b.agent_id AS id, w.updated_at AS at, l.revision
-      FROM bots b JOIN aleph_lead l ON l.agent_id=b.agent_id
+      FROM aleph_shared_chats b JOIN aleph_lead l ON l.agent_id=b.agent_id
       JOIN task_agents w ON w.id=b.agent_id
       JOIN task_automations t ON t.id=${a.id} AND t.status='enabled' AND t.updated_at=${a.updatedAt}
       WHERE b.project_id=${a.projectId} AND b.thread_id=${a.sourceThreadId}

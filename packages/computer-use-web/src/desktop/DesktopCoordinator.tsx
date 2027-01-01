@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useNowAfterDeadlines } from "../../../../apps/web/src/hooks/useDeadline.ts";
 import { useDesktopPanel } from "./DesktopPanel.tsx";
 import { Sheet, SheetTitle, SheetPopup } from "../../../../apps/web/src/components/ui/sheet.tsx";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { MonitorIcon, PauseIcon, XIcon } from "lucide-react";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -16,6 +17,7 @@ import {
   useEnvironmentScope,
 } from "../../../../apps/web/src/state/session.ts";
 import { usePrimaryEnvironmentId } from "../../../../apps/web/src/state/environments.ts";
+import { readAlephConversationTitle } from "../../../../apps/web/src/alephPrincipal.ts";
 import { readThreadShell } from "../../../../apps/web/src/state/entities.ts";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import {
@@ -40,48 +42,58 @@ export default function DesktopCoordinator() {
 function Desk({ env }: { env: EnvironmentId }) {
   const gt = useGT();
   const api = useComputerUseApi();
+  const m = useMessages();
   const { follow, notice } = useDesktopReturn(api, env);
   const [board, setBoard] = useState<DesktopBoard>();
-  const [host, setHost] = useState<ComputerUseRuntimeSnapshot>();
   const pane = useDesktopPanel();
-  type Target = DesktopOpen & { panel?: HTMLDivElement };
-  const [target, setTarget] = useState<Target>();
+  // A command from the sidebar owns the sheet only until it is dismissed.
+  // Read the live portal directly so a detached thread can't receive controls.
+  const [sheet, setSheet] = useState<DesktopOpen>();
+  const panel = !sheet && pane?.environmentId === env ? pane : undefined;
+  const target: DesktopOpen | undefined = sheet ?? panel;
+  const [connection, setConnection] = useState<{
+    target: DesktopOpen;
+    host?: ComputerUseRuntimeSnapshot;
+    error?: string;
+  }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [hidden, setHidden] = useState("");
-  const sequence = useRef(0);
   const mounted = useRef(true);
   const rev = useRef(0);
+  if (connection && connection.target !== target) {
+    setConnection(undefined);
+    setError("");
+  }
+  const host = connection?.host;
   const open = useCallback(
-    (t: Target) => {
+    (t: DesktopOpen) => {
       if (!api || t.environmentId !== env) return;
-      const id = ++sequence.current;
       setError("");
-      setHost(undefined);
-      setTarget(t);
-      void api.snapshot().then(
-        (state) => {
-          if (id === sequence.current) setHost(state.computerUse);
-        },
-        (cause: unknown) => {
-          if (id === sequence.current)
-            setError(cause instanceof Error ? cause.message : String(cause));
-        },
-      );
+      setSheet(t);
     },
     [api, env],
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the window-level command from the agent row and workspaces, removing it on disconnection
   useEffect(() => onDesktopControl(open), [open]);
-  const external = !!target && !target.panel;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetch the host's runtime permissions for the visible thread, ignoring late replies to a closed portal or sheet
   useEffect(() => {
-    if (external) return;
-    if (pane?.environmentId === env) {
-      open({ environmentId: env, threadId: pane.threadId, panel: pane.element });
-    } else {
-      sequence.current++;
-      setTarget(undefined);
-    }
-  }, [open, pane, external, env]);
+    if (!api || !target) return;
+    let live = true;
+    void api.snapshot().then(
+      (state) => {
+        if (live) setConnection({ target, host: state.computerUse });
+      },
+      (cause: unknown) => {
+        if (live)
+          setConnection({ target, error: cause instanceof Error ? cause.message : String(cause) });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, target]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hold one server board subscription with retry and cancellation on host changes
   useEffect(() => {
     if (!api) return;
     let cancelled = false;
@@ -135,7 +147,7 @@ function Desk({ env }: { env: EnvironmentId }) {
           target.onSent?.(decision.assignment.messageId);
         }
         if (decision.kind === "start" || decision.kind === "release") {
-          setTarget((last) => (last?.panel ? last : undefined));
+          setSheet((last) => (last === target ? undefined : last));
           setHidden("");
         }
         return true;
@@ -149,7 +161,12 @@ function Desk({ env }: { env: EnvironmentId }) {
     },
     [api, target, follow],
   );
-  const pending = board?.pending[0];
+  // Stop showing stale sessions and approvals even while the next board update is in flight.
+  const nowMs = useNowAfterDeadlines(
+    board ? [...board.sessions, ...board.pending].map((item) => item.until) : [],
+  );
+  const first = board?.pending[0];
+  const pending = first && first.until > nowMs ? first : undefined;
   const shortcut = useDesktopShortcut({
     env,
     open,
@@ -157,14 +174,17 @@ function Desk({ env }: { env: EnvironmentId }) {
     target,
     host,
     board,
+    nowMs,
   });
   const session = board?.sessions.find((item) => item.thread === target?.threadId);
-  const active = board?.sessions.filter((s) => !s.paused && s.until > Date.now()) ?? [];
+  const active = board?.sessions.filter((s) => !s.paused && s.until > nowMs) ?? [];
   const current = active.find((item) => board?.recent[0]?.thread === item.thread) ?? active[0];
   const lastChange = current ? current.thread + current.until : "";
-  const threadName = (thread: string) =>
-    readThreadShell({ environmentId: env, threadId: ThreadId.make(thread) })?.title ??
-    gt`Conversation`;
+  const threadName = (thread: string) => {
+    const ref = { environmentId: env, threadId: ThreadId.make(thread) };
+    const title = readThreadShell(ref)?.title;
+    return title ? readAlephConversationTitle(ref, title, m) : gt`Conversation`;
+  };
   const controls =
     target &&
     (host ? (
@@ -174,27 +194,27 @@ function Desk({ env }: { env: EnvironmentId }) {
         target={target}
         host={host}
         session={session}
+        nowMs={nowMs}
         recent={board?.recent.filter((item) => item.thread === target.threadId) ?? []}
         busy={busy}
         error={error}
         decide={(d) => void decide(d)}
       />
     ) : (
-      <p className="p-5 text-sm text-muted-foreground">{error || gt`Checking connection…`}</p>
+      <p className="p-5 text-sm text-muted-foreground">
+        {connection?.error || gt`Checking connection…`}
+      </p>
     ));
   return (
     <>
-      {target?.panel ? (
-        pane?.element === target.panel ? (
-          createPortal(controls, target.panel)
-        ) : null
-      ) : target ? (
+      {panel ? (
+        createPortal(controls, panel.element)
+      ) : sheet ? (
         <Sheet
           open
           onOpenChange={(v) => {
             if (!v && !busy) {
-              sequence.current++;
-              setTarget(undefined);
+              setSheet(undefined);
               setError("");
             }
           }}
@@ -264,7 +284,7 @@ function Desk({ env }: { env: EnvironmentId }) {
           </button>
         </div>
       ) : null}
-      {!pending && (!target || target.panel) ? notice : null}
+      {!pending && !sheet ? notice : null}
       {!pending && !target && error ? (
         <button
           className="fixed end-4 top-20 z-50 max-w-sm rounded-lg border bg-background p-3 text-xs text-destructive"

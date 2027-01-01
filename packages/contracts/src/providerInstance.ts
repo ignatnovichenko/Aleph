@@ -19,6 +19,9 @@ export type ProviderDriverKind = typeof ProviderDriverKind.Type;
 
 export const isProviderDriverKind = Schema.is(ProviderDriverKind);
 
+// A saved bot can use a named Codex Cloud instance, whose id is user-defined.
+export const CODEX_CLOUD_MANAGED_MODEL = "cloud-default";
+
 export const ProviderInstanceId = slugSchema.pipe(Schema.brand("ProviderInstanceId"));
 export type ProviderInstanceId = typeof ProviderInstanceId.Type;
 

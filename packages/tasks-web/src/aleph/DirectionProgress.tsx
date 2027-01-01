@@ -66,9 +66,16 @@ function ResultPreview(
 ) {
   const gt = useGT();
   const [text, setText] = useState<Awaited<ReturnType<typeof readResult>>>();
+  const [basis] = useState<ResultProps>(() => ({
+    environmentId: props.environmentId,
+    task: props.task,
+    agentId: props.agentId,
+    scope: props.scope,
+  }));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetch the full native result only for the selected, versioned task preview.
   useEffect(() => {
     let disposed = false;
-    void readResult(props)
+    void readResult(basis)
       .catch(() => null)
       .then((value) => {
         if (!disposed) setText(value);
@@ -76,7 +83,7 @@ function ResultPreview(
     return () => {
       disposed = true;
     };
-  }, []);
+  }, [basis]);
   return (
     <section className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-1">
@@ -107,6 +114,7 @@ function ResultPreview(
 
 export function DirectionProgress({
   review,
+  sourcesOnHold,
   specialists,
   environmentId,
   scope,
@@ -115,6 +123,7 @@ export function DirectionProgress({
   reloadDirection,
 }: {
   readonly review: RunReview;
+  readonly sourcesOnHold: boolean;
   readonly specialists: Specialists;
   readonly environmentId: EnvironmentId;
   readonly scope: LeadScope;
@@ -144,9 +153,14 @@ export function DirectionProgress({
         <p role="alert" className="text-destructive">
           {gt`Automatic handover stopped after a change. Check the tasks below before starting a revised direction.`}
         </p>
-      ) : run.phase === "coordinator" && result && mayHaveResult(result) ? (
+      ) : !sourcesOnHold && run.phase === "coordinator" && result && mayHaveResult(result) ? (
         <ResultPreview
           key={JSON.stringify([
+            environmentId,
+            scope.projectId,
+            scope.leadRevision,
+            team.leadId,
+            captureDirectionTask(result),
             result.id,
             result.updatedAt,
             result.status,
@@ -194,17 +208,19 @@ export function DirectionProgress({
         scope={scope}
         reload={reloadDirection}
       />
-      <TeamDecisions
-        reloadDirection={reloadDirection}
-        review={review}
-        specialists={specialists}
-        environmentId={environmentId}
-        scope={scope}
-        onOpen={(id) => {
-          onClose();
-          open(environmentId, id);
-        }}
-      />
+      {!sourcesOnHold && (
+        <TeamDecisions
+          reloadDirection={reloadDirection}
+          review={review}
+          specialists={specialists}
+          environmentId={environmentId}
+          scope={scope}
+          onOpen={(id) => {
+            onClose();
+            open(environmentId, id);
+          }}
+        />
+      )}
       <LiveTeamPlan run={run} specialists={specialists} review={review} />
       <ul className="max-h-80 divide-y divide-border/60 overflow-auto">
         {rows.map(({ entry, leader, task, role, status }) => {

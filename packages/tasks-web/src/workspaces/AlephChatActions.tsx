@@ -1,3 +1,4 @@
+import { botInConversation, ownsConversation } from "@t3tools/tasks-client/bots/bots";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { LeadMandates, type MandateReview } from "../aleph/LeadMandates.tsx";
 import { TeamProposalNotice } from "../aleph/TeamProposalNotice.tsx";
@@ -12,6 +13,7 @@ import {
   type Bot,
   type WorkspaceConsultation,
 } from "@t3tools/tasks-contracts/v1";
+import { SharedTooltipTrigger } from "../../../../apps/web/src/components/ui/shared-tooltip.tsx";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/extensionApi.ts";
 import { useThreadShell } from "../../../../apps/web/src/state/entities.ts";
@@ -32,8 +34,7 @@ const ConsultationReply = lazy(() =>
 type Chat = { environmentId: EnvironmentId; threadId: ThreadId };
 type Scope = Chat & { projectId: ProjectId };
 
-// Normal chats have a header. A bot chat deliberately hides it, so only
-// the appointed lead has a compact action above the composer instead.
+// Actions below the editor belong to the appointed lead and its current project.
 export function WorkspaceHeader(props: Chat) {
   const thread = useThreadShell(scopeThreadRef(props.environmentId, props.threadId));
   const session = useEnvironmentSessionId(props.environmentId);
@@ -59,10 +60,15 @@ export function WorkspaceHeader(props: Chat) {
 export default function AlephChatActions(props: Scope) {
   const list = useBots(props.environmentId);
   const session = useEnvironmentSessionId(props.environmentId);
-  const bot =
+  const owner =
     list.enabled && list.loaded && !list.failed
-      ? list.bots.find((b) => b.threadId === props.threadId && b.projectId === props.projectId)
+      ? list.bots.find(
+          (b) => ownsConversation(b, props.threadId) && b.projectId === props.projectId,
+        )
       : null;
+  const bot = owner ? botInConversation(owner, props.threadId) : undefined;
+  if (owner?.conversations?.some((c) => c.threadId === props.threadId && c.mode === "isolated"))
+    return null;
   if (!bot?.lead || !bot.agent.enabled || bot.agent.archivedAt) return null;
   if (!bot.lead.selected)
     return bot.lead.workspaceOfferId ? (
@@ -75,7 +81,10 @@ export default function AlephChatActions(props: Scope) {
       </div>
     ) : null;
   return (
-    <div className="mb-1 flex flex-wrap items-center gap-1">
+    <div
+      data-aleph-shortcuts=""
+      className="aleph-reveal mx-auto mt-1.5 flex w-fit max-w-full flex-wrap items-center justify-center gap-x-1 gap-y-0.5 empty:hidden"
+    >
       <TeamProposalNotice
         key={JSON.stringify(["teams", session, bot.lead.revision])}
         environmentId={props.environmentId}
@@ -92,18 +101,20 @@ export default function AlephChatActions(props: Scope) {
         {...props}
         bot={bot}
       />
-      <TelegramInbox
-        key={JSON.stringify([
-          "telegram",
-          session,
-          props.environmentId,
-          bot.projectId,
-          bot.threadId,
-          bot.lead.revision,
-        ])}
-        environmentId={props.environmentId}
-        bot={bot}
-      />
+      {owner?.threadId === props.threadId && (
+        <TelegramInbox
+          key={JSON.stringify([
+            "telegram",
+            session,
+            props.environmentId,
+            bot.projectId,
+            bot.threadId,
+            bot.lead.revision,
+          ])}
+          environmentId={props.environmentId}
+          bot={bot}
+        />
+      )}
     </div>
   );
 }
@@ -129,6 +140,7 @@ function Actions({ environmentId, threadId, projectId, bot }: Scope & { bot?: Bo
   const [error, setError] = useState("");
   const lock = useRef(false);
   const alive = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ignore replies after switching out of the chat that requested a workspace offer.
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -210,16 +222,20 @@ function Actions({ environmentId, threadId, projectId, bot }: Scope & { bot?: Bo
                 ? gt`Review the question`
                 : gt`Review workspace draft`}
           </Button>
-          <Button
-            disabled={busy}
-            size="icon-xs-pill"
-            variant="ghost-muted"
-            aria-label={gt`Dismiss draft`}
-            title={gt`Dismiss draft`}
-            onClick={() => void handle("dismiss")}
-          >
-            <XIcon />
-          </Button>
+          <SharedTooltipTrigger
+            label={gt`Dismiss draft`}
+            render={
+              <Button
+                disabled={busy}
+                size="icon-xs-pill"
+                variant="ghost-muted"
+                aria-label={gt`Dismiss draft`}
+                onClick={() => void handle("dismiss")}
+              >
+                <XIcon />
+              </Button>
+            }
+          />
         </div>
       ) : null}
       {consultation && offers && canWrite && bot?.lead?.selected ? (
@@ -262,11 +278,10 @@ function Actions({ environmentId, threadId, projectId, bot }: Scope & { bot?: Bo
         >{gt`Open case`}</Button>
       ) : null}
       <Button
-        title={title}
         aria-label={title}
         disabled={busy}
-        size={bot ? "xs-pill" : "icon-xs"}
-        variant={bot ? "outline" : "ghost-muted"}
+        size={bot ? "sm-pill" : "icon-xs"}
+        variant={bot ? "ghost" : "ghost-muted"}
         onClick={() => {
           setError("");
           setView({ kind: "library" });

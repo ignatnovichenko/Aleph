@@ -1,3 +1,4 @@
+import { useRoleReview } from "./RoleReview.tsx";
 import { useRef, useState } from "react";
 import { useGT } from "gt-react";
 import {
@@ -28,7 +29,7 @@ import { useDefaultBotModel } from "../bots/addReadyBots.ts";
 import { BotAvatar, botsChanged } from "../bots/botData.tsx";
 import { readTasksWebClient } from "../environmentApi.ts";
 import { Choice, Check, Field } from "../workspaces/Fields.tsx";
-import { StationChoice, workerRef, type Place } from "./Station.tsx";
+import { StationChoice, usesCloud, workerRef, type Place } from "./Station.tsx";
 export type Crew = StaffSnapshot["crews"][number];
 export type Proposal = StaffSnapshot["proposals"][number];
 export type Change = (value: StaffAction["change"]) => Promise<void>;
@@ -90,15 +91,20 @@ export function RosterEditor({
       ? crew.roster.members.map((m) => ({
           ...blank(find(m.worker.id)),
           pick: m.worker.id,
-          app: m.app,
+          app: usesCloud(find(m.worker.id)) ? "none" : m.app,
           responsibility: m.responsibility,
           deliverable: m.deliverable,
           backup: m.backup?.id ?? "none",
-          automatic: m.automatic,
+          automatic: !usesCloud(find(m.worker.id)) && m.automatic,
         }))
       : proposal
         ? proposal.design.roles.map((r) => ({ ...blank(), ...r, pick: r.reuse ?? "new" }))
         : (origin.pair?.map((b) => blank(b)) ?? [blank(origin.single)]),
+  );
+  const versions = useRoleReview(
+    bots,
+    crew,
+    roles.flatMap((r) => [r.pick, r.backup]),
   );
   const [focus, show] = useState(0),
     [saving, working] = useState(false),
@@ -134,7 +140,7 @@ export function RosterEditor({
     return "";
   };
   const save = async () => {
-    if (lock.current) return;
+    if (lock.current || versions.blocked) return;
     warn("");
     const i = roles.findIndex((r) => !!problem(r));
     if (i >= 0) {
@@ -262,6 +268,7 @@ export function RosterEditor({
           {proposal.source.replace(/^[^\n]*bot_staff_prepare[^\n]*\n+/u, "")}
         </blockquote>
       )}
+      {versions.notice}
       <fieldset disabled={saving} className="space-y-3">
         <Input
           value={name}
@@ -276,7 +283,7 @@ export function RosterEditor({
             const person = find(r.pick),
               selected = focus === i;
             const backups = bots
-              .filter((b) => b.agent.id !== r.pick)
+              .filter((b) => b.agent.id !== r.pick && (r.app === "none" || !usesCloud(b)))
               .map((b) => ({ id: b.agent.id, name: b.agent.name }));
             return (
               <div key={r.key} className="py-2">
@@ -360,8 +367,10 @@ export function RosterEditor({
                         ]}
                         onChange={(pick) => {
                           const b = find(pick);
+                          versions.select(pick);
                           revise(i, {
                             pick,
+                            ...(usesCloud(b) ? { app: "none" } : {}),
                             backup: "none",
                             automatic: false,
                             responsibility:
@@ -370,9 +379,17 @@ export function RosterEditor({
                         }}
                       />
                       <StationChoice
+                        cloud={usesCloud(person)}
                         label={gt`Desktop app`}
                         value={r.app}
-                        onChange={(app) => revise(i, { app })}
+                        onChange={(app) =>
+                          revise(i, {
+                            app,
+                            ...(app !== "none" && usesCloud(find(r.backup))
+                              ? { backup: "none", automatic: false }
+                              : {}),
+                          })
+                        }
                       />
                     </div>
                     {r.pick === "new" && (
@@ -415,11 +432,14 @@ export function RosterEditor({
                           label={gt`Backup`}
                           value={r.backup}
                           options={[{ id: "none", name: gt`Choose on failure` }, ...backups]}
-                          onChange={(backup) => revise(i, { backup, automatic: false })}
+                          onChange={(backup) => {
+                            versions.select(backup);
+                            revise(i, { backup, automatic: false });
+                          }}
                         />
                       </div>
                     )}
-                    {r.backup !== "none" && (
+                    {r.backup !== "none" && !usesCloud(person) && (
                       <Check
                         label={gt`Allow one automatic handover if no external action is possible`}
                         value={r.automatic}
@@ -468,7 +488,7 @@ export function RosterEditor({
         </p>
         <Button
           size="sm"
-          disabled={saving || !!(creating.length && !selection)}
+          disabled={saving || versions.blocked || !!(creating.length && !selection)}
           onClick={() => void save()}
         >
           <CheckIcon />

@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { canBecomeBotChat } from "@t3tools/tasks-client/bots/bots";
+import { canBecomeBotChat, ownsConversation } from "@t3tools/tasks-client/bots/bots";
 import { msg } from "gt-react";
 import { readThreadShell } from "../../../../apps/web/src/state/entities.ts";
 import type {
@@ -11,7 +11,7 @@ import { botPage, readShownBots } from "./botData.tsx";
 
 /** Whether the thread is a bot's own chat, by the bot list as last shown. */
 export function isBotChat({ environmentId, threadId }: ExperimentalWebThreadAccessoryProps) {
-  return readShownBots(environmentId)?.some((bot) => bot.threadId === threadId) ?? false;
+  return readShownBots(environmentId)?.some((bot) => ownsConversation(bot, threadId)) ?? false;
 }
 
 /** Uses the list the Bots sidebar section keeps, so the menu needs no request. */

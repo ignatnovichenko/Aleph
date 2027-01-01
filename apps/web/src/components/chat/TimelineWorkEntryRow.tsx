@@ -592,7 +592,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       >
         {!warning ? (
           <p className="ms-7.5 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
-            {item.failure.message}
+            {item.failure.code?.startsWith("cloud_")
+              ? (workEntry.detail ?? item.failure.message)
+              : item.failure.message}
           </p>
         ) : null}
         {item.failure.detail || item.failure.code ? (

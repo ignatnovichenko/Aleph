@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useLocale, useGT } from "gt-react";
+import { useLocale, useGT, useMessages } from "gt-react";
 import { KeyboardIcon } from "lucide-react";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/computer-use-contracts/rpc";
 import { newMessageId } from "../../../../apps/web/src/lib/utils.ts";
 import type { DesktopOpen } from "../../../../apps/web/src/lib/alephDesktop.ts";
+import { readAlephConversationTitle } from "../../../../apps/web/src/alephPrincipal.ts";
 import { readThreadShell } from "../../../../apps/web/src/state/entities.ts";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 
@@ -22,6 +23,7 @@ export function useDesktopShortcut({
   target,
   host,
   board,
+  nowMs,
 }: {
   env: EnvironmentId;
   open: (target: DesktopOpen) => void;
@@ -29,9 +31,11 @@ export function useDesktopShortcut({
   target: DesktopOpen | undefined;
   host: ComputerUseRuntimeSnapshot | undefined;
   board: DesktopBoard | undefined;
+  nowMs: number;
 }) {
   const navigate = useNavigate();
   const gt = useGT();
+  const m = useMessages();
   const language = useLocale().startsWith("ru") ? "ru" : "en";
   const bridge = window.desktopBridge;
   const [armed, setArmed] = useState<ThreadId>();
@@ -43,6 +47,7 @@ export function useDesktopShortcut({
   const offered = useRef<{ round: number; id: string; until: number } | null>(null);
   const actionName = useDesktopNames();
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to the native bar only for the conversation bound to the global shortcut
   useEffect(() => {
     if (!bridge?.onAlephBar || !armed) return;
     return bridge.onAlephBar(async (command) => {
@@ -100,14 +105,15 @@ export function useDesktopShortcut({
       if (!ok) edit();
     });
   }, [armed, bridge, env, open, decide, language, navigate]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- deliver or withdraw a matching pending review in the separate Electron overlay
   useEffect(() => {
     // The global control panel may see requests from other conversations, or
     // from another device using this conversation. The overlay never should.
     const launch = invocation.current;
-    const session = board?.sessions.find((s) => s.thread === armed && !s.paused);
+    const session = board?.sessions.find((s) => s.thread === armed && !s.paused && s.until > nowMs);
     const item =
       session && launch && session.assignmentId === launch.messageId
-        ? board?.pending.find((r) => r.thread === armed && r.until > Date.now())
+        ? board?.pending.find((r) => r.thread === armed && r.until > nowMs)
         : undefined;
     const prior = offered.current;
     if (prior && prior.id === item?.id && launch?.round === prior.round) return;
@@ -127,7 +133,8 @@ export function useDesktopShortcut({
       action: actionName(item.action),
       preview: item.preview,
     });
-  }, [board, bridge, armed, actionName]);
+  }, [board, bridge, armed, actionName, nowMs]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- unregister the native hotkey and invalidate an outstanding registration on teardown
   useEffect(
     () => () => {
       serial.current++;
@@ -146,13 +153,14 @@ export function useDesktopShortcut({
         setReason(gt`The shortcut works only on the computer running this conversation.`);
         return;
       }
-      const chat = readThreadShell({ environmentId: env, threadId: target.threadId });
+      const ref = { environmentId: env, threadId: target.threadId };
+      const chat = readThreadShell(ref);
       const ok = await bridge.setAlephBar(
         clearing
           ? null
           : {
               language,
-              label: chat?.title || "Aleph",
+              label: readAlephConversationTitle(ref, chat?.title ?? "", m) || "Aleph",
               canWrite: host.settings.mode === "control" && chat?.interactionMode !== "plan",
             },
       );
@@ -166,7 +174,7 @@ export function useDesktopShortcut({
     } finally {
       setPending(false);
     }
-  }, [armed, bridge, env, gt, host, language, target]);
+  }, [armed, bridge, env, gt, host, language, m, target]);
 
   if (!bridge?.setAlephBar || !target) return null;
   const here = armed === target.threadId;

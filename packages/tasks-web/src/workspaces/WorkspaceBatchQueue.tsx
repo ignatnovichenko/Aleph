@@ -38,7 +38,8 @@ type Decision = {
   proof: string;
   exclude: number[];
 };
-const failed = (row: Entry) => row.status === "changed" || row.status === "failed";
+const failed = (row: Entry) =>
+  row.status === "inputs" || row.status === "changed" || row.status === "failed";
 const active = (row: Entry) => row.status === "waiting" && !row.pilot;
 
 export function WorkspaceBatchQueue({
@@ -107,7 +108,8 @@ export function WorkspaceBatchQueue({
     : undefined;
   const plan = method && resolveWorkspace(index.methods, method.id);
   const actionable = !!state?.waiting && state.state !== "stopped";
-  const canApprove = state?.state === "confirm";
+  const canApprove =
+    state?.state === "confirm" && !entries.some((e) => e.pilot && e.status === "inputs");
   const paused = state?.state === "paused";
   const disabled = busy || pending || broken;
   const stale = !!decision && decision.proof !== data?.proof;
@@ -119,6 +121,7 @@ export function WorkspaceBatchQueue({
     running: gt`In progress`,
     review: gt`Your decision`,
     failed: gt`Attempt stopped`,
+    inputs: gt`Review updated inputs`,
     changed: gt`Assignment changed`,
     done: gt`Completed`,
     cancelled: gt`Stopped`,

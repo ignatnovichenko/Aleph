@@ -24,6 +24,7 @@ import { WEB_PRODUCT } from "./productEntry";
 import { useHiddenRightPanelSurfaces } from "./rightPanelSurfaceVisibility";
 import { PLANNER_NAVIGATION, usePlannerShownInSidebar } from "./sidebarPlannerVisibility";
 import type {
+  SidebarSectionSlots,
   ExperimentalWebArchiveSectionProps,
   ExperimentalWebRightPanelSurfaceContribution,
   ExperimentalWebRightPanelSurfaceProps,
@@ -213,9 +214,11 @@ export function ProductEmptyChat(props: {
   );
 }
 
-export function ProductSidebarSections() {
+export function ProductSidebarSections(slots: SidebarSectionSlots) {
   return WEB_PRODUCT.features.flatMap((feature) =>
-    feature.sidebarSection ? [createElement(feature.sidebarSection, { key: feature.id })] : [],
+    feature.sidebarSection
+      ? [createElement(feature.sidebarSection, { ...slots, key: feature.id })]
+      : [],
   );
 }
 

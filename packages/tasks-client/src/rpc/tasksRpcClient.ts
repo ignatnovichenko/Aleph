@@ -88,6 +88,8 @@ export interface TasksWebRpcClient {
     readonly workspaceResults: RpcUnaryMethod<typeof BOTS_RPC_METHODS.workspaceResults>;
     readonly standingWorkspace: RpcUnaryMethod<typeof BOTS_RPC_METHODS.standingWorkspace>;
     readonly setLead: RpcUnaryMethod<typeof BOTS_RPC_METHODS.setLead>;
+    readonly conversationOrigin: RpcUnaryMethod<typeof BOTS_RPC_METHODS.conversationOrigin>;
+    readonly openConversation: RpcUnaryMethod<typeof BOTS_RPC_METHODS.openConversation>;
     readonly setOrder: RpcUnaryMethod<typeof BOTS_RPC_METHODS.setOrder>;
     readonly memory: RpcUnaryMethod<typeof BOTS_RPC_METHODS.memory>;
     readonly remember: RpcUnaryMethod<typeof BOTS_RPC_METHODS.remember>;
@@ -384,6 +386,20 @@ export function createTasksWebRpcClient(
         ),
       setLead: (input) =>
         request("bots.setLead", "canMutateAgents", BOTS_RPC_METHODS.setLead, input),
+      conversationOrigin: (input) =>
+        request(
+          "bots.conversationOrigin",
+          "canReadAgents",
+          BOTS_RPC_METHODS.conversationOrigin,
+          input,
+        ),
+      openConversation: (input) =>
+        request(
+          "bots.openConversation",
+          "canMutateAgents",
+          BOTS_RPC_METHODS.openConversation,
+          input,
+        ),
       setOrder: (input) =>
         request("bots.setOrder", "canMutateAgents", BOTS_RPC_METHODS.setOrder, input),
       memory: (input) => request("bots.memory", "canReadAgents", BOTS_RPC_METHODS.memory, input),

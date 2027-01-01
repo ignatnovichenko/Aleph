@@ -6,7 +6,12 @@ import type {
   TaskEvent,
   TaskPromptSettings,
 } from "@t3tools/tasks-contracts/v1";
+import {
+  DEFAULT_TASK_PROMPT_SETTINGS,
+  LEGACY_TASK_PROMPT_SETTINGS,
+} from "@t3tools/tasks-contracts/v1";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CODEX_CLOUD_MANAGED_MODEL } from "@t3tools/contracts/providerInstance";
 
 import { BLOCKED_TASK_STATUS, RESUMED_TASK_STATUS } from "./runStatuses.ts";
 import { previousRunSection, recentEventsSection } from "./TaskAgentRunContext.ts";
@@ -75,6 +80,15 @@ export function prompt(input: {
   readonly previousRun: TaskAgentRun | null;
 }): string {
   const { agent, task, runId, threadId, settings, globalPosition, trigger } = input;
+  if (agent.config.modelSelection.model === CODEX_CLOUD_MANAGED_MODEL) {
+    return remotePrompt({
+      ...input,
+      computer: "Codex Cloud",
+      machineNote:
+        "Use only the attached data and tools available in your cloud environment. No Aleph desktop or board tools are connected. Put the complete result in the output field for the next specialist.",
+      cloud: true,
+    });
+  }
   return `${input.isBot ? "" : agent.config.instructions.trim()}
 
 Task execution guidance:
@@ -124,14 +138,28 @@ export function remotePrompt(input: {
   /** What the linked computer is called here. */
   readonly computer: string;
   readonly machineNote: string;
+  readonly cloud?: boolean;
   readonly trigger: RunTrigger | null;
   readonly events: ReadonlyArray<TaskEvent>;
   readonly previousRun: TaskAgentRun | null;
 }): string {
   const { agent, task, settings, computer, trigger } = input;
   const machineNote = input.machineNote.trim();
+  const guidance = settings.taskExecution.trim();
+  // Default local guidance requires board tools that a Cloud process cannot call.
+  // Keep the user's own instructions if they replaced that guidance.
+  const cloudDefault =
+    input.cloud &&
+    (!guidance ||
+      [DEFAULT_TASK_PROMPT_SETTINGS, LEGACY_TASK_PROMPT_SETTINGS].some(
+        (s) => s.taskExecution.trim() === guidance,
+      ));
   return `Task execution guidance:
-${settings.taskExecution.trim() || "(none)"}
+${
+  cloudDefault
+    ? 'Work only on this assignment. Wait for commands to finish. Report evidence, uncertainty and blockers. Use "Done" for finished work, "To Verify" if review is needed and "Blocked" if unable to continue. Follow the board protocol below.'
+    : guidance || "(none)"
+}
 
 Your instructions. Where they differ from the guidance above, follow them:
 ${agent.config.instructions.trim()}
@@ -161,8 +189,12 @@ Task system protocol. It replaces what the instructions and guidance above say a
   - "blocked": true only when you cannot continue. Then use status "${BLOCKED_TASK_STATUS}" and put the blocker and what you need in the output.
   - "events": history entries worth keeping, each with "kind" and "message", or [].
 - Skip steps about other tasks, such as starting the next queued one, and name each skipped step in the output.
-- Your files and commits stay on ${computer}. For every repository you committed to, add this line to the output so the work can be fetched: Code on ${computer}: <absolute repository path>, branch <branch>, commit <full hash>
-- To use the result of an agent you started with delegate_task, end your turn without a result block. You continue here when that agent finishes.
+${
+  input.cloud
+    ? "- Always return one result block in this chat. Name remote files and include any content needed for review. Do not assume a local checkout will be updated."
+    : `- Your files and commits stay on ${computer}. For every repository you committed to, add this line to the output so the work can be fetched: Code on ${computer}: <absolute repository path>, branch <branch>, commit <full hash>
+- To use the result of an agent you started with delegate_task, end your turn without a result block. You continue here when that agent finishes.`
+}
 
 ~~~task_agent_result
 {"status":"<the status Your instructions name, else the one from the guidance>","output":"<task output>","summary":"<outcome>","blocked":false,"events":[]}

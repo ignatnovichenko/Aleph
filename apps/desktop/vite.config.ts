@@ -38,6 +38,12 @@ const publicConfigDefine = {
 const rawAssets: Rolldown.Plugin = {
   name: "t3code:raw-assets",
   async load(id) {
+    if (id.endsWith("/lab-one-fold.woff2?inline")) {
+      const file = id.slice(0, -"?inline".length);
+      this.addWatchFile(file);
+      const encoded = Buffer.from(await this.fs.readFile(file)).toString("base64");
+      return { code: `data:font/woff2;base64,${encoded}`, moduleType: "text" };
+    }
     if (!id.endsWith("?raw")) return null;
     const file = id.slice(0, -4);
     this.addWatchFile(file);
@@ -216,6 +222,10 @@ export default defineConfig({
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/aleph-bar-preload.ts"],
+      plugins: [rawAssets],
+      deps: {
+        alwaysBundle: (id) => id === "@t3tools/shared/alephPalette",
+      },
     },
     {
       format: "cjs",

@@ -70,7 +70,9 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     stageLabel,
     environmentIdentificationMode,
   );
-  const showBrand = productSurface("sidebarHeader") === "upstream";
+  const showBrand =
+    import.meta.env.VITE_ALEPH_DISTRIBUTION !== "1" &&
+    productSurface("sidebarHeader") === "upstream";
   const pillLabel =
     showBrand && environmentIdentificationMode === "pill"
       ? resolveEnvironmentIdentificationPillLabel(stageLabel)

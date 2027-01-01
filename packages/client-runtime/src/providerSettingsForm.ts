@@ -90,6 +90,17 @@ function fieldAcceptsString(
 // Field text authored in contracts and the provider and source-control packages, which the server
 // also imports. Keyed by that English; text not listed here shows as authored.
 const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
+  ["Cloud environment ID", msg("Cloud environment ID")],
+  [
+    "Optional saved Codex Cloud environment for new chats. Existing chats keep their environment.",
+    msg(
+      "Optional saved Codex Cloud environment for new chats. Existing chats keep their environment.",
+    ),
+  ],
+  [
+    "Use the same Codex home as your ChatGPT sign-in.",
+    msg("Use the same Codex home as your ChatGPT sign-in."),
+  ],
   ["Binary path", msg("Binary path")],
   ["CODEX_HOME path", msg("CODEX_HOME path")],
   ["Shadow home path", msg("Shadow home path")],

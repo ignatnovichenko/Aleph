@@ -92,7 +92,7 @@ export function DirectionList({
             <Deadline
               urgent={direction.brief.priority === "urgent"}
               deadline={direction.brief.deadline}
-              closed={!!run && run.done === run.rows.length}
+              closed={!direction.inputHold && !!run && run.done === run.rows.length}
             />
             {direction.brief.team ? (
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -102,7 +102,9 @@ export function DirectionList({
                 <span>· {direction.brief.team.members.length}</span>
                 {run ? (
                   <>
-                    {run.stale ? (
+                    {direction.inputHold ? (
+                      <span className="text-amber-700 dark:text-amber-300">{gt`Sources changed`}</span>
+                    ) : run.stale ? (
                       <span className="text-destructive">{gt`Handover stopped`}</span>
                     ) : (
                       <span>

@@ -108,7 +108,7 @@ import {
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CODEX_CLOUD_MANAGED_MODEL, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -223,6 +223,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isElectron } from "../env";
+import { useAlephHome } from "../hooks/useAlephHome";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { formatAssistantCitationForComposer } from "../composer-logic";
 import {
@@ -428,6 +429,7 @@ import { useFirstRunAgentSettingUp } from "../onboardingSurface/FirstRunAgent";
 import { FirstRunAgentLineSlot } from "../onboardingSurface/FirstRunAgentLine";
 import { StarterPrompts } from "../onboardingSurface/StarterPrompts";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
+import { CloudConversationBar } from "./chat/CloudConversationBar";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
@@ -1262,9 +1264,15 @@ export default function ChatView(props: ChatViewProps) {
     localServerError === null && visibleThreadError === serverRuntime?.lastError;
   const defaultRuntimeMode = resolveProjectSettings(settings, activeThread?.projectId ?? null)
     .settings.defaultRuntimeMode;
+  // "full-access" on a managed cloud VM does not grant permission to edit this computer.
+  const leavingCloud =
+    activeThread?.modelSelection.model === CODEX_CLOUD_MANAGED_MODEL &&
+    composerModelSelectionExplicit &&
+    composerActiveProvider !== null &&
+    composerActiveProvider !== activeThread.modelSelection.instanceId;
   const runtimeMode =
     composerRuntimeMode ??
-    (isServerThread ? activeThread?.runtimeMode : undefined) ??
+    (leavingCloud ? "approval-required" : isServerThread ? activeThread?.runtimeMode : undefined) ??
     defaultRuntimeMode;
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
@@ -1715,6 +1723,11 @@ export default function ChatView(props: ChatViewProps) {
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
   const { selectedProviderEntry, requestedDriverKind } = resolveComposerProviderSelection({
     entries: providerInstanceEntries,
+    savedSelections: [
+      composerSelectedModelSelection,
+      activeThread?.modelSelection,
+      activeProjectDefaultModelSelection,
+    ],
     candidateInstanceIds: [
       selectedProviderByThreadId,
       activeRuntime?.providerInstanceId,
@@ -2120,6 +2133,10 @@ export default function ChatView(props: ChatViewProps) {
   const filesHead = gitStatusQuery.data?.headSha ?? gitStatusQuery.data?.refName ?? null;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
+  const principal = useAlephHome(
+    isServerThread ? activeThreadRef : null,
+    embedded || poppedOut || backgroundThread ? null : !prefersPlanSidebarSheet,
+  );
   const ownerDocument = view.document;
   const scriptKeybindings =
     environmentById.get(environmentId)?.serverConfig?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS;
@@ -4372,6 +4389,9 @@ export default function ChatView(props: ChatViewProps) {
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
+      data-aleph-chat-layout={
+        !embedded && import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" ? "" : undefined
+      }
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
       {embedded || backgroundThread || poppedOut ? null : (
@@ -4433,6 +4453,7 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
               activeThreadTitle={activeThread.title}
+              isPrincipal={principal}
               activeThreadLinkOrigin={
                 activeThreadShell?.linkOrigin == null
                   ? null
@@ -4707,16 +4728,6 @@ export default function ChatView(props: ChatViewProps) {
                         : undefined
                     }
                   >
-                    {isServerThread &&
-                    activeProject &&
-                    !activeThread.worktreePath &&
-                    !showProviderSubagentBar ? (
-                      <ChatAlephActions
-                        environmentId={environmentId}
-                        threadId={activeThread.id}
-                        projectId={activeProject.id}
-                      />
-                    ) : null}
                     {detailsTaskList ? (
                       <AgentPlan
                         key={environmentId + ":" + detailsTaskList.key}
@@ -4727,6 +4738,64 @@ export default function ChatView(props: ChatViewProps) {
                       threadRef={activeThreadRef}
                       onOpenThread={onOpenRelatedThreadStable}
                     />
+                    {selectedProvider === "codex-cloud" &&
+                      activeProviderInstanceId &&
+                      !showProviderSubagentBar &&
+                      canOperateThread && (
+                        <CloudConversationBar
+                          key={threadId + ":" + activeProviderInstanceId}
+                          nativeId={
+                            activeProviderThread?.providerInstanceId === activeProviderInstanceId &&
+                            activeProviderThread.driver === "codex-cloud"
+                              ? activeProviderThread.nativeThreadRef?.nativeId
+                              : null
+                          }
+                          config={settings.providerInstances?.[activeProviderInstanceId]?.config}
+                          working={isWorking}
+                          interrupted={
+                            activeProviderThread?.providerInstanceId === activeProviderInstanceId &&
+                            !isWorking &&
+                            (activeLatestRun?.status === "cancelled" ||
+                              serverRuntime?.lastErrorCode === "cloud_busy" ||
+                              serverRuntime?.lastErrorCode === "cloud_uncertain")
+                          }
+                          handoff={
+                            !!activeProviderThread &&
+                            activeProviderThread.providerInstanceId !== activeProviderInstanceId
+                          }
+                          onSettings={() =>
+                            void navigate({
+                              to: "/settings/providers",
+                              search: { environmentId, instanceId: activeProviderInstanceId },
+                            })
+                          }
+                          open={
+                            canOperateTerminal &&
+                            activeProject &&
+                            (isProductFeatureShown("terminalSurface") ||
+                              isProductFeatureShown("terminal")) &&
+                            !runsOutsideHostCheckout &&
+                            !parentPanel
+                              ? (command) =>
+                                  void runProjectScriptStable(
+                                    {
+                                      id: "aleph-codex-cloud",
+                                      name: "Codex Cloud",
+                                      command,
+                                      icon: "play",
+                                      runOnWorktreeCreate: false,
+                                    },
+                                    {
+                                      rememberAsLastInvoked: false,
+                                      preferNewTerminal: true,
+                                      inRightPanel: isProductFeatureShown("terminalSurface"),
+                                      shellHistory: "suppress",
+                                    },
+                                  )
+                              : undefined
+                          }
+                        />
+                      )}
                     <div className="relative">
                       <ComposerSurface.Shell
                         contextRow={showComposerContextStrip}
@@ -5087,6 +5156,16 @@ export default function ChatView(props: ChatViewProps) {
                         </FirstRunAgentLineSlot>
                       ) : null}
                     </div>
+                    {isServerThread &&
+                    activeProject &&
+                    !activeThread.worktreePath &&
+                    !showProviderSubagentBar ? (
+                      <ChatAlephActions
+                        environmentId={environmentId}
+                        threadId={activeThread.id}
+                        projectId={activeProject.id}
+                      />
+                    ) : null}
                     <div
                       aria-hidden
                       className={

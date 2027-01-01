@@ -2,7 +2,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, FolderIcon } from "lucide-react";
 import { memo, useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 
@@ -45,16 +45,11 @@ import { useRetargetDraftToProject } from "./useRetargetDraftToProject";
 const EMPTY_PROJECT_IDS: ReadonlyArray<string> = [];
 const MAX_HEADER_ICONS = 3;
 
-/**
- * The chat's projects at the start of the header, where upstream shows its
- * project: one project's icon and name, several projects' icons only, or the
- * no-project square. It opens a searchable list to link and unlink projects
- * (`linkedProjectIds`). An unsent chat without a project moves into the chosen
- * one instead; an unsent chat in a project links more after its first message.
- */
+/** Unsent drafts can move into a project. Sent chats link additional projects instead. */
 export const ThreadHeaderProjects = memo(function ThreadHeaderProjects(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly afterTitle?: boolean;
 }) {
   const { environmentId, threadId } = props;
   const gt = useGT();
@@ -152,6 +147,11 @@ export const ThreadHeaderProjects = memo(function ThreadHeaderProjects(props: {
 
   return (
     <>
+      {props.afterTitle ? (
+        <WorkspaceBreadcrumbSeparator>
+          <span aria-hidden className="h-3.5 w-px bg-border" />
+        </WorkspaceBreadcrumbSeparator>
+      ) : null}
       <WorkspaceBreadcrumbItem className="shrink">
         <Combobox
           multiple
@@ -179,7 +179,13 @@ export const ThreadHeaderProjects = memo(function ThreadHeaderProjects(props: {
                 />
               }
             >
-              {headerProjects.length === 0 ? <NoProjectIcon className="size-3.5" /> : null}
+              {headerProjects.length === 0 ? (
+                props.afterTitle ? (
+                  <FolderIcon aria-hidden className="size-4" />
+                ) : (
+                  <NoProjectIcon className="size-3.5" />
+                )
+              ) : null}
               {headerProjects.slice(0, MAX_HEADER_ICONS).map((project) => (
                 <ProjectFavicon key={project.id} project={project} className="size-3.5" />
               ))}
@@ -246,9 +252,11 @@ export const ThreadHeaderProjects = memo(function ThreadHeaderProjects(props: {
           </ComboboxPopup>
         </Combobox>
       </WorkspaceBreadcrumbItem>
-      <WorkspaceBreadcrumbSeparator>
-        <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-      </WorkspaceBreadcrumbSeparator>
+      {!props.afterTitle ? (
+        <WorkspaceBreadcrumbSeparator>
+          <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+        </WorkspaceBreadcrumbSeparator>
+      ) : null}
     </>
   );
 });

@@ -1,7 +1,13 @@
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -150,6 +156,7 @@ const harness = Effect.gen(function* () {
       Effect.andThen(runExperimentalFeatureMigrations([TASK_MIGRATION_CONTRIBUTION])),
     ),
   ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
+  let nonce = 0;
   const services = BotServiceLayer.pipe(
     Layer.provideMerge(BackgroundNoticesLayer),
     Layer.provideMerge(TaskRepositoryLive),
@@ -193,7 +200,7 @@ const harness = Effect.gen(function* () {
     Layer.provide(
       Layer.succeed(
         SecureRandom.SecureRandom,
-        SecureRandom.make((size) => new Uint8Array(size)),
+        SecureRandom.make((size) => new Uint8Array(size).fill(nonce++)),
       ),
     ),
   );
@@ -1902,6 +1909,126 @@ it.effect("saving a bot's settings keeps its start statuses; a new bot starts on
         assert.deepInclude(agent, { name: "Renamed", startStatuses });
         if (changes.config) assert.deepInclude(agent.config, changes.config);
       }
+    }),
+  ),
+);
+
+it.effect("agent conversations keep their branch point and receive later changes both ways", () =>
+  runRecorded(() =>
+    Effect.gen(function* () {
+      yield* seedBot;
+      const bots = yield* BotService;
+      const sql = yield* SqlClient.SqlClient;
+      const add = (id: ThreadId) => sql`INSERT INTO orchestration_v2_projection_threads
+      (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+      VALUES (${id},${project},${id},'codex','default','default',${timestamp},${timestamp},'{}')`;
+      let n = 0;
+      const write = Effect.fn("test.exchange")(function* (
+        id: ThreadId,
+        text: string,
+        reply: string,
+        guest = false,
+      ) {
+        const input = turn(id, text);
+        const ordinal = ++n;
+        const runId = RunId.make(`r${ordinal}`);
+        const messageId = MessageId.make(`a${ordinal}`);
+        const at = `2026-10-24T11:${String(ordinal).padStart(2, "0")}:00.000Z`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json) VALUES
+        (${runId},${id},${ordinal},'codex','completed',${at},json_object('userMessageId',${input.messageId}))`;
+        yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json) VALUES
+        (${input.messageId},${id},${runId},'user',0,${at},${at},json_object('text',${text},'createdBy','user',
+        'context',json(${guest ? '{"guest":{"text":"hidden"}}' : "{}"}))),
+        (${messageId},${id},${runId},'assistant',0,${at},${at},json_object('text',${reply},'createdBy','agent'))`;
+        return { input, branch: { threadId: id, runId, messageId } };
+      });
+      yield* add(botThread);
+      const start = yield* write(botThread, "План запуска", "Версия за 100");
+      const options = {
+        agentId: botId,
+        projectId: project,
+        requestId: "fork",
+        mode: "shared" as const,
+        branch: start.branch,
+      };
+      const branch = yield* bots.openConversation(options);
+      yield* add(branch);
+      assert.strictEqual(yield* bots.conversationOrigin(branch), "Версия за 100");
+      const first = yield* write(branch, "Расскажи подробнее", "Три этапа");
+      const before = yield* bots.context(first.input);
+      assert.include(before.text, "Версия за 100");
+      assert.include(before.text, "branchPoint");
+      assert.strictEqual(yield* bots.openConversation(options), branch);
+      yield* Effect.flip(bots.openConversation({ ...options, requestId: "bad", mode: "isolated" }));
+      yield* Effect.flip(
+        bots.openConversation({
+          ...options,
+          requestId: "stale",
+          branch: { ...start.branch, messageId: first.branch.messageId },
+        }),
+      );
+      const later = yield* write(botThread, "Сокращаем бюджет до 50", "Уточнено");
+      assert.include((yield* bots.context(later.input)).text, "Три этапа");
+      const separate = yield* bots.openConversation({
+        agentId: botId,
+        projectId: project,
+        mode: "isolated",
+        requestId: "separate",
+      });
+      yield* add(separate);
+      const hidden = yield* write(separate, "запомни: личная запись", "скрытый ответ");
+      assert.notInclude((yield* bots.context(hidden.input)).text, "Сокращаем");
+      assert.isNull(yield* bots.forThread(separate));
+      const guest = yield* write(botThread, "запомни: Гость", "Сведения гостя", true);
+      yield* bots.context(guest.input);
+      assert.isEmpty(yield* bots.memory(botId));
+      yield* write(botThread, "пароль: provisional-only", "Не надо отправлять ключи");
+      const back = yield* write(branch, "Что мы решили?", "Учту");
+      const refreshed = yield* bots.context({
+        ...back.input,
+        providerDriver: ProviderDriverKind.make("codex-cloud"),
+        ...(before.marker ? { deliveredMarker: before.marker } : {}),
+      });
+      assert.include(refreshed.text, "Сокращаем бюджет до 50");
+      assert.notInclude(refreshed.text, "личная запись");
+      assert.notInclude(refreshed.text, "скрытый ответ");
+      assert.notInclude(refreshed.text, "Сведения гостя");
+      assert.notInclude(refreshed.text, "provisional-only");
+      const unchanged = yield* bots.context({
+        ...back.input,
+        providerDriver: ProviderDriverKind.make("codex-cloud"),
+        ...(refreshed.marker ? { deliveredMarker: refreshed.marker } : {}),
+      });
+      assert.strictEqual(unchanged.update, "");
+      const owner = yield* bots.forThread(branch);
+      assert.isNotNull(owner);
+      assert.strictEqual(owner!.agent.id, botId);
+      yield* sql`UPDATE aleph_lead SET agent_id=${botId},revision=1 WHERE singleton=1`;
+      yield* sql`INSERT INTO aleph_directions (id, project_id, version, brief_json, updated_at)
+        VALUES ('proposed-branch',${project},1,json_object('preparation',
+          json_object('messageId',${back.input.messageId},'revision',1)),${timestamp})`;
+      const [listed] = yield* bots.list;
+      assert.strictEqual(listed?.conversations?.length, 2);
+      assert.isUndefined(listed?.lead?.teamProposalId);
+      assert.strictEqual(
+        listed?.conversations?.find((c) => c.threadId === branch)?.teamProposalId,
+        "proposed-branch",
+      );
+      assert.isUndefined(
+        listed?.conversations?.find((c) => c.threadId === separate)?.teamProposalId,
+      );
+      const history = yield* bots.conversationHistory(owner!, branch, "бюджет", 0);
+      assert.isTrue(history.some((r) => r.owner.includes("Сокращаем")));
+      yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at=${timestamp} WHERE thread_id=${botThread}`;
+      const retired = yield* bots.context({
+        ...back.input,
+        ...(refreshed.marker ? { deliveredMarker: refreshed.marker } : {}),
+      });
+      assert.isNull(yield* bots.conversationOrigin(branch));
+      assert.notInclude(retired.text, "Версия за 100");
+      assert.notInclude(retired.text, "Сокращаем");
     }),
   ),
 );

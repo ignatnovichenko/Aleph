@@ -82,10 +82,12 @@ export const WorkState = Schema.Struct({
   stopping: Schema.Boolean,
 });
 export type WorkState = typeof WorkState.Type;
+const RosterReceipt = Schema.Struct({ id: key, revision: Schema.Int });
 export const StaffQuery = Schema.Struct({
   ...order,
   before: Schema.optional(Schema.Int),
   summary: Schema.optional(Schema.Boolean),
+  includeDirectory: Schema.optional(Schema.Boolean),
   focus: Schema.optional(TaskId),
   comparison: Schema.optional(key),
 });
@@ -102,6 +104,7 @@ export const StaffAction = Schema.Struct({
     Schema.Struct({ kind: Schema.Literal("retire"), id: key, expected: Schema.Int }),
     Schema.Struct({
       kind: Schema.Literal("dispatch"),
+      fromRoster: Schema.optional(RosterReceipt),
       key,
       goal: detail,
       priority: Schema.Boolean,
@@ -183,6 +186,7 @@ export const StaffItem = Schema.Struct({
 });
 export type StaffItem = typeof StaffItem.Type;
 export const DutyActivity = Schema.Struct({
+  fromRoster: Schema.optional(RosterReceipt),
   taskId: TaskId,
   status: DutyState,
   screen: Schema.Boolean,
@@ -202,6 +206,7 @@ export const VariantSet = Schema.Struct({
 });
 export type VariantSet = typeof VariantSet.Type;
 export const StaffSnapshot = Schema.Struct({
+  directoryIncluded: Schema.optional(Schema.Boolean),
   comparisons: Schema.optional(Schema.Array(VariantSet)),
   activity: Schema.optional(Schema.Array(DutyActivity)),
   crews: Schema.Array(

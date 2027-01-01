@@ -49,6 +49,7 @@ const readEvidence = Effect.fn("WorkspaceLab.readEvidence")(function* (
     SELECT id,updated_at,length(CAST(snapshot_json AS BLOB)) AS bytes
     FROM aleph_cases WHERE project_id=${projectId} AND json_extract(header_json,'$.method.id')=${methodId}
     AND phase IN ('done','cancelled','changed')
+    AND NOT EXISTS(SELECT 1 FROM aleph_input_changes x WHERE x.case_id=aleph_cases.id)
     ORDER BY updated_at DESC,id LIMIT 48
   ), sized AS (
     SELECT id,SUM(bytes) OVER (ORDER BY updated_at DESC,id) AS budget FROM candidates

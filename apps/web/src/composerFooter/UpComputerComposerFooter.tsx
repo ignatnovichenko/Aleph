@@ -1,6 +1,6 @@
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { LockIcon, LockOpenIcon, PaperclipIcon } from "lucide-react";
-import { type ReactNode, useEffect, useLayoutEffect, useState } from "react";
+import { LockIcon, LockOpenIcon, PaperclipIcon, PlusIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import { T, useGT } from "gt-react";
 
 import { CompactComposerControlsMenu } from "../components/chat/CompactComposerControlsMenu";
@@ -33,6 +33,7 @@ export interface UpComputerComposerFooterProps {
   modelPicker: ReactNode;
   /** Upstream's "Open provider settings" control, shown instead of the controls when set. */
   providerUnavailableControl: ReactNode;
+  providerManagesAccess?: boolean;
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
@@ -55,6 +56,7 @@ const ICON_ONLY_BLOCK_CLASS =
   "[&_[data-composer-control-label]]:pointer-events-none [&_[data-composer-control-label]]:invisible [&_[data-composer-control-label]]:absolute [&_[data-composer-control-label]]:w-max [&_[data-composer-control-label]]:max-w-none [&_[data-composer-control-compact-icon]]:[visibility:inherit] [&_[data-composer-control-compact-icon]]:relative";
 
 function FooterSeparator() {
+  if (import.meta.env.VITE_ALEPH_DISTRIBUTION === "1") return null;
   return (
     <span
       aria-hidden="true"
@@ -82,7 +84,11 @@ function AttachControl(props: { open: () => void }) {
           />
         }
       >
-        <PaperclipIcon aria-hidden="true" className="size-4" />
+        {import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" ? (
+          <PlusIcon aria-hidden="true" className="size-5" strokeWidth={1.6} />
+        ) : (
+          <PaperclipIcon aria-hidden="true" className="size-4" />
+        )}
       </TooltipTrigger>
       <TooltipPopup side="top">
         <T>Attach files</T>
@@ -121,18 +127,15 @@ function measureFooterRow(
 }
 
 function useComposerFooterControlsLayout() {
-  const [row, setRow] = useState<HTMLDivElement | null>(null);
   const [layout, setLayout] = useState<ComposerFooterControlsLayout>({
     hiddenCount: 0,
     iconOnlyCount: 0,
   });
 
-  // The fit is measured from the DOM before paint and only changes when the row's widths do.
-  useLayoutEffect(() => {
-    if (row) measureFooterRow(row, setLayout);
-  }, [row]);
-  useEffect(() => {
+  // Measure on attachment before the first paint, including in pop-out windows.
+  const [attachRow] = useState(() => (row: HTMLDivElement | null) => {
     if (!row) return;
+    const fonts = row.ownerDocument.fonts;
     const measure = () => measureFooterRow(row, setLayout);
     let stopObserving = () => {};
     const observeControls = () => {
@@ -151,15 +154,15 @@ function useComposerFooterControlsLayout() {
     observeControls();
     const mutations = new MutationObserver(observeControls);
     mutations.observe(row, { childList: true, subtree: true, characterData: true });
-    document.fonts?.addEventListener("loadingdone", measure);
+    fonts?.addEventListener("loadingdone", measure);
     return () => {
       stopObserving();
       mutations.disconnect();
-      document.fonts?.removeEventListener("loadingdone", measure);
+      fonts?.removeEventListener("loadingdone", measure);
     };
-  }, [row]);
+  });
 
-  return { attachRow: setRow, ...layout };
+  return { attachRow, ...layout };
 }
 
 /**
@@ -241,29 +244,20 @@ function AccessControl(props: {
 
 type FooterBlockId = "access";
 
-/**
- * The composer footer in V1's layout, built from upstream's controls: attach,
- * mode, provider and model (with effort and context), access, then the context
- * ring and send on the right. Trailing blocks fold into upstream's overflow menu.
- *
- * Separators: exactly one between neighbours that are shown. Each one belongs
- * to the item that can be missing, on the side facing the model picker (which
- * is always there): the paperclip and the mode carry one after them, access
- * and the overflow trigger one before them. An absent or folded item
- * takes its separator along, and the measured widths include it. V1 drew no
- * separator before the overflow trigger.
- */
+/** Keep separators with their controls so they disappear on overflow. */
 export function UpComputerComposerFooter(props: UpComputerComposerFooterProps) {
+  const aleph = import.meta.env.VITE_ALEPH_DISTRIBUTION === "1";
   const { attachRow, hiddenCount, iconOnlyCount } = useComposerFooterControlsLayout();
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   useCompactComposerActionsWidth(actions, props.compact === true);
   // V1's folding: access loses its label to a lock first, then folds away.
-  const blocks: FooterBlockId[] = ["access"];
+  const blocks: FooterBlockId[] = props.providerManagesAccess ? [] : ["access"];
   const hiddenBlocks = new Set(blocks.slice(Math.max(0, blocks.length - hiddenCount)));
   const renderBlock = (id: FooterBlockId, content: ReactNode) => {
     const index = blocks.indexOf(id);
     const hidden = hiddenBlocks.has(id);
-    const iconOnly = index >= blocks.length - iconOnlyCount;
+    const iconOnly =
+      index >= blocks.length - iconOnlyCount || (aleph && props.runtimeMode !== "full-access");
     return (
       <div
         data-composer-footer-block={id}
@@ -308,38 +302,42 @@ export function UpComputerComposerFooter(props: UpComputerComposerFooterProps) {
                 <FooterSeparator />
               </>
             ) : null}
-            {props.modelPicker}
-            {renderBlock(
-              "access",
-              <>
-                <FooterSeparator />
-                <AccessControl
-                  runtimeMode={props.runtimeMode}
-                  options={props.runtimeModeOptions}
-                  hidden={hiddenBlocks.has("access")}
-                  onChange={props.onRuntimeModeChange}
-                />
-              </>,
-            )}
-            <div
-              data-composer-footer-overflow
-              aria-hidden={hiddenBlocks.size === 0 || undefined}
-              inert={hiddenBlocks.size === 0 || undefined}
-              className={cn(
-                "flex shrink-0 items-center gap-0.5",
-                hiddenBlocks.size === 0 && "pointer-events-none invisible absolute",
+            {aleph ? null : props.modelPicker}
+            {!props.providerManagesAccess &&
+              renderBlock(
+                "access",
+                <>
+                  <FooterSeparator />
+                  <AccessControl
+                    runtimeMode={props.runtimeMode}
+                    options={props.runtimeModeOptions}
+                    hidden={hiddenBlocks.has("access")}
+                    onChange={props.onRuntimeModeChange}
+                  />
+                </>,
               )}
-            >
-              <FooterSeparator />
-              <CompactComposerControlsMenu
-                runtimeMode={props.runtimeMode}
-                runtimeModeOptions={props.runtimeModeOptions}
-                showPermissions
-                hidden={hiddenBlocks.size === 0}
-                triggerClassName={COMPOSER_CONTROL_ICON_TRIGGER_CLASS}
-                onRuntimeModeChange={props.onRuntimeModeChange}
-              />
-            </div>
+            {!props.providerManagesAccess && (
+              <div
+                data-composer-footer-overflow
+                aria-hidden={hiddenBlocks.size === 0 || undefined}
+                inert={hiddenBlocks.size === 0 || undefined}
+                className={cn(
+                  "flex shrink-0 items-center gap-0.5",
+                  hiddenBlocks.size === 0 && "pointer-events-none invisible absolute",
+                )}
+              >
+                <FooterSeparator />
+                <CompactComposerControlsMenu
+                  runtimeMode={props.runtimeMode}
+                  runtimeModeOptions={props.runtimeModeOptions}
+                  showPermissions
+                  hidden={hiddenBlocks.size === 0}
+                  triggerClassName={COMPOSER_CONTROL_ICON_TRIGGER_CLASS}
+                  onRuntimeModeChange={props.onRuntimeModeChange}
+                />
+              </div>
+            )}
+            {aleph ? props.modelPicker : null}
           </>
         )}
       </div>

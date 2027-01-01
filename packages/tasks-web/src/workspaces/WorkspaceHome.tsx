@@ -1,3 +1,4 @@
+import { useWorkspaceLeave, Unwritten } from "./useWorkspaceLeave.ts";
 import { WorkspaceViewLayout } from "../ui/WorkspaceViewLayout.tsx";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useGT } from "gt-react";
@@ -49,6 +50,7 @@ import { ImportTemplate, WorkspaceTemplate } from "./WorkspaceTemplate.tsx";
 import type { TemplateOrigin } from "./WorkspaceTransfer.ts";
 import { WorkspaceStarters, type WorkspaceStarter } from "./WorkspaceStarters.tsx";
 import { WorkspaceStart } from "./WorkspaceStart.tsx";
+import type { SourceChoice } from "./WorkspaceLinks.tsx";
 import { FollowCase } from "../aleph/DesktopWatch.tsx";
 import { WorkspaceCaseView, useCasePhase } from "./WorkspaceCaseView.tsx";
 import { WorkspaceDesktop } from "./WorkspaceDesktop.tsx";
@@ -83,7 +85,15 @@ export type View =
       stages: readonly ExpandedStage[];
       repeated?: "same" | "changed";
       offer?: WorkspaceOffer;
-      seed?: { name: string; instructions: string; files?: readonly File[] } | undefined;
+      seed?:
+        | {
+            name: string;
+            instructions: string;
+            files?: readonly File[];
+            links?: readonly SourceChoice[];
+          }
+        | undefined;
+      linkedInputs?: boolean | undefined;
     }
   | { kind: "case"; id: string };
 
@@ -193,6 +203,9 @@ export function WorkspaceHome({
   const canReview =
     useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.workspaceResults) &&
     canDecide;
+  const canInspect =
+    useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.workspaceCheck) &&
+    canDecide;
   const canChat =
     useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.workspaceChat) && canStart;
   const canGrant =
@@ -209,7 +222,11 @@ export function WorkspaceHome({
   const scope = useDraftScope(environmentId, projectId);
   const [view, setView] = useState<View>(initial);
   const [index, setIndex] = useState<WorkspaceIndex | null>(
-    initial.kind === "start" || initial.kind === "template" ? { methods: [], cases: [] } : null,
+    initial.kind === "start" && initial.linkedInputs !== undefined
+      ? { methods: [], cases: [], linkedInputs: initial.linkedInputs }
+      : initial.kind === "template"
+        ? { methods: [], cases: [] }
+        : null,
   );
   const [record, setRecord] = useState<WorkspaceCase | null>(null);
   const [report, setReport] = useState<StandingReport | null>(null);
@@ -217,6 +234,7 @@ export function WorkspaceHome({
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
+  const { guard, unwritten } = useWorkspaceLeave(busy);
   const [change, setChange] = useState(0);
   const pending = useRef(false);
   const live = useRef(false);
@@ -231,17 +249,17 @@ export function WorkspaceHome({
   const ruleId = view.kind === "process" ? view.id : null;
   const client = readTasksWebClient(environmentId);
 
-  const libraryLoaded = index !== null;
+  const needsIndex = !index && (view.kind === "edit" || view.kind === "start");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bind pending external file uploads to the session that chose them.
   useEffect(() => {
     live.current = true;
     return () => {
       live.current = false;
     };
-  }, []);
+  }, [live]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to Up’s task stream while keeping an open form on its reviewed snapshot.
   useEffect(() => {
-    if (!canRead || (editing && !(view.kind === "edit" && !libraryLoaded))) return;
+    if (!canRead || (editing && !needsIndex)) return;
     let disposed = false,
       loading = false,
       again = false;
@@ -291,9 +309,7 @@ export function WorkspaceHome({
           event.kind !== "sync" &&
           !event.agentsChanged &&
           !ruleId &&
-          !event.taskIds.some((id) =>
-            id.startsWith(caseId ? `aleph-case:${caseId}:` : "aleph-case:"),
-          )
+          !event.taskIds.some((id) => id.startsWith("aleph-case:"))
         )
           return;
         if (timer === undefined)
@@ -322,9 +338,10 @@ export function WorkspaceHome({
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A manual refresh invalidates the subscription snapshot even with the same project and view.
     refresh,
     view.kind,
-    libraryLoaded,
+    needsIndex,
   ]);
 
+  const [sources, follow] = useState<readonly { id: string; name: string }[]>([]);
   const [dashboardReturn, returnToDashboard] = useState<string | null>(null);
   const [queueReturn, returnToQueue] = useState<{ methodId: string; queue: string } | null>(null);
   const openFromBatch = (id: string, queue?: string) => {
@@ -338,7 +355,7 @@ export function WorkspaceHome({
     if (next.kind === "dashboard" || next.kind === "library") returnToDashboard(null);
     setError(null);
     if (next.kind === "library") {
-      setIndex(null);
+      follow([]);
       setRefresh((r) => r + 1);
     }
     if (next.kind === "case") setRecord(null);
@@ -346,13 +363,19 @@ export function WorkspaceHome({
     setView(next);
   };
   const back = () => {
-    if (queueReturn) {
+    const parent = sources.at(-1);
+    if (view.kind === "case" && parent) {
+      follow(sources.slice(0, -1));
+      go({ kind: "case", id: parent.id });
+    } else if (queueReturn) {
       returnToQueue(null);
       go({ kind: "method", id: queueReturn.methodId, queue: queueReturn.queue });
     } else if (dashboardReturn) go({ kind: "dashboard", id: dashboardReturn });
-    else if (view.kind === "dashboard" && initial.kind === "dashboard") close();
+    else if (view.kind === initial.kind && (view.kind === "case" || view.kind === "dashboard"))
+      close();
     else go({ kind: "library" });
   };
+  const leaveDetails = guard(back);
   const repeat = async (item: WorkspaceCase) => {
     if (!canStart || pending.current) return;
     pending.current = true;
@@ -401,15 +424,21 @@ export function WorkspaceHome({
       if (!active()) return;
       const code = typeof cause === "object" && cause && "code" in cause ? cause.code : null;
       setError(
-        code === "workspace_changed"
-          ? gt`The workspace, bot or case changed. Review the current version.`
-          : code === "workspace_files" || code === "workspace_file"
-            ? gt`Check file names, access and recipients. Reattach missing files.`
-            : code === "workspace_skill"
-              ? gt`A connected skill is unavailable. Reconnect it for the selected bot.`
-              : code === "workspace_graph"
-                ? gt`Check for a missing workspace, cycle or oversized path.`
-                : gt`Could not confirm the change. Check the library and case history before trying again.`,
+        code === "workspace_inputs_changed"
+          ? gt`A source or recipient changed. Review the latest data. Nothing was sent.`
+          : code === "workspace_input_conflict"
+            ? gt`The same step would receive different versions of one source. Update the linked results together or separate their steps.`
+            : code === "workspace_inputs_busy"
+              ? gt`An agent is still working or an action needs your review. Open the task before restarting.`
+              : code === "workspace_changed"
+                ? gt`The workspace, bot or case changed. Review the current version.`
+                : code === "workspace_files" || code === "workspace_file"
+                  ? gt`Check file names, access and recipients. Reattach missing files.`
+                  : code === "workspace_skill"
+                    ? gt`A connected skill is unavailable. Reconnect it for the selected bot.`
+                    : code === "workspace_graph"
+                      ? gt`Check for a missing workspace, cycle or oversized path.`
+                      : gt`Could not confirm the change. Check the library and case history before trying again.`,
       );
     } finally {
       pending.current = false;
@@ -477,7 +506,7 @@ export function WorkspaceHome({
           ? gt`Case discussion`
           : gt`Workspace discussion`
         : view.kind === "method"
-          ? gt`Workspace`
+          ? gt({ context: "An Aleph business process with stages and agents" })`Workspace`
           : view.kind === "setup"
             ? gt`Keep this process running`
             : view.kind === "process"
@@ -502,8 +531,17 @@ export function WorkspaceHome({
                             : gt`New workspace`
                         : gt`Workspaces`;
   const cases =
-    index?.cases.toSorted((a, b) => Number(b.phase === "review") - Number(a.phase === "review")) ??
-    [];
+    index?.cases.toSorted(
+      (a, b) =>
+        Number(!!b.inputNotice) - Number(!!a.inputNotice) ||
+        Number(b.phase === "review") - Number(a.phase === "review"),
+    ) ?? [];
+  const caseReview =
+    import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" &&
+    page === true &&
+    canRead &&
+    view.kind === "case" &&
+    record?.id === view.id;
   const contents = (
     <>
       {" "}
@@ -523,12 +561,14 @@ export function WorkspaceHome({
               pending.current = value;
               setBusy(value);
             }}
-            open={(id) => {
-              if (!pending.current) {
-                close();
-                open(environmentId, id);
-              }
-            }}
+            open={(id) =>
+              guard(() => {
+                if (!pending.current) {
+                  close();
+                  open(environmentId, id);
+                }
+              })()
+            }
           />
         ) : (
           <DialogPanel>{gt`Workspaces are unavailable on this computer.`}</DialogPanel>
@@ -562,15 +602,29 @@ export function WorkspaceHome({
       ) : view.kind === "case" ? (
         record?.id === view.id ? (
           <WorkspaceCaseView
+            caseReview={caseReview}
+            project={project}
+            roster={roster}
+            canInspect={canInspect}
+            returnTo={sources.at(-1)?.name}
+            openCase={(id) =>
+              guard(() => {
+                if (pending.current || id === record.id) return;
+                follow([...sources, { id: record.id, name: record.name }]);
+                go({ kind: "case", id });
+              })()
+            }
             extra={
               <FollowCase environmentId={environmentId} projectId={projectId} record={record} />
             }
-            key={change}
+            key={record.id + ":" + change}
             busy={busy}
             record={record}
             canWrite={canDecide && !readError}
             chat={
-              canChat ? () => go({ kind: "chat", id: record.method.id, caseId: record.id }) : null
+              canChat
+                ? guard(() => go({ kind: "chat", id: record.method.id, caseId: record.id }))
+                : null
             }
             comparisons={
               <>
@@ -602,7 +656,7 @@ export function WorkspaceHome({
             }
             repeat={canStart && !readError ? () => void repeat(record) : null}
             setup={
-              canStand && !readError && record.phase === "done"
+              canStand && !readError && record.phase === "done" && !record.inputNotice
                 ? () => go({ kind: "setup", source: record })
                 : null
             }
@@ -611,14 +665,14 @@ export function WorkspaceHome({
                 ? () => go({ kind: "process", id: record.intake!.id })
                 : null
             }
-            back={back}
+            back={leaveDetails}
             open={(id) => {
               if (!pending.current) {
                 close();
                 open(environmentId, id);
               }
             }}
-            decide={(action, note, picks, partial, shareQuote) => {
+            decide={(action, note, picks, partial, shareQuote, inputs) => {
               if (canDecide && !readError)
                 void mutate(() =>
                   upload(environmentId, picks, active, (files) =>
@@ -630,6 +684,7 @@ export function WorkspaceHome({
                       action,
                       shareQuote,
                       ...(partial ? { partial } : {}),
+                      ...(inputs ? { inputs } : {}),
                       note,
                       files,
                     }),
@@ -640,14 +695,20 @@ export function WorkspaceHome({
         ) : (
           <DialogPanel>
             {readError ? (
-              <Button variant="outline" onClick={back}>{gt`Back to workspaces`}</Button>
+              <Button variant="outline" onClick={leaveDetails}>{gt`Back to workspaces`}</Button>
             ) : (
               gt`Loading case…`
             )}
           </DialogPanel>
         )
       ) : !index ? (
-        <DialogPanel>{readError ? null : gt`Loading workspaces…`}</DialogPanel>
+        <DialogPanel>
+          {readError ? (
+            <Button variant="outline" onClick={() => setRefresh((r) => r + 1)}>{gt`Retry`}</Button>
+          ) : (
+            gt`Loading workspaces…`
+          )}
+        </DialogPanel>
       ) : view.kind === "dashboard" ? (
         <Suspense fallback={<DialogPanel>{gt`Loading workspaces…`}</DialogPanel>}>
           <Dashboard
@@ -664,7 +725,7 @@ export function WorkspaceHome({
             roster={roster}
             index={index}
             go={go}
-            back={back}
+            back={leaveDetails}
             close={close}
           />
         </Suspense>
@@ -696,7 +757,7 @@ export function WorkspaceHome({
           roster={roster}
           chat={canChat ? () => go({ kind: "chat", id: view.id }) : null}
           busy={busy || readError}
-          back={back}
+          back={leaveDetails}
           open={canStand ? (id) => go({ kind: "process", id }) : null}
           edit={canSave ? (original) => go({ kind: "edit", original }) : null}
           start={canStart ? (method, stages) => go({ kind: "start", method, stages }) : null}
@@ -708,7 +769,7 @@ export function WorkspaceHome({
           origin={view.origin}
           roster={roster}
           busy={busy || !canSave}
-          back={back}
+          back={leaveDetails}
           save={(draft) => {
             if (canSave) void mutate(() => client.bots.saveWorkspace({ projectId, ...draft }));
           }}
@@ -729,12 +790,18 @@ export function WorkspaceHome({
           methods={index.methods}
           roster={roster}
           busy={busy || !canSave}
-          back={back}
+          back={leaveDetails}
           save={(files, compose, draft) => {
             if (canSave)
               void mutate(async () => {
                 await upload(environmentId, files, active, (attachments) =>
-                  client.bots.saveWorkspace({ projectId, method: compose(attachments) }),
+                  client.bots.saveWorkspace({
+                    projectId,
+                    method: compose(attachments),
+                    replacements: files.flatMap((f, i) =>
+                      f.replaces ? [{ previous: f.replaces, upload: attachments[i]!.id }] : [],
+                    ),
+                  }),
                 );
                 // A newer local edit in another window must survive publication.
                 if (scope && draft)
@@ -746,13 +813,14 @@ export function WorkspaceHome({
         <WorkspaceStart
           project={project}
           method={view.method}
+          linkedInputs={!!(index.linkedInputs || view.linkedInputs)}
           offer={view.offer ?? null}
           seed={view.seed}
           repeated={view.repeated ?? null}
           stages={view.stages}
           roster={roster}
           busy={busy || !canStart}
-          back={back}
+          back={leaveDetails}
           start={(files, compose) => {
             if (canStart)
               void mutate(() =>
@@ -910,12 +978,15 @@ export function WorkspaceHome({
                       </span>
                       <span
                         className={
-                          item.phase === "review"
-                            ? "text-xs font-medium"
-                            : "text-xs text-muted-foreground"
+                          item.inputNotice
+                            ? "text-xs font-medium text-amber-700 dark:text-amber-300"
+                            : item.phase === "review"
+                              ? "text-xs font-medium"
+                              : "text-xs text-muted-foreground"
                         }
                       >
-                        {label(item.phase)} · {item.current + 1}/{item.count}
+                        {item.inputNotice ? gt`Inputs changed` : label(item.phase)} ·{" "}
+                        {item.current + 1}/{item.count}
                       </span>
                       <ChevronRightIcon className="size-4 text-muted-foreground" />
                     </button>
@@ -932,7 +1003,7 @@ export function WorkspaceHome({
     const leave = () => {
       if (busy) return;
       if (view.kind === "chat" && view.caseId) go({ kind: "case", id: view.caseId });
-      else if (queueReturn || dashboardReturn) back();
+      else if (queueReturn || dashboardReturn || (sources.length && view.kind === "case")) back();
       else if (view.kind === "chat" && !view.id.startsWith("@"))
         go({ kind: "method", id: view.id });
       else if (view.kind === "edit" && view.original) go({ kind: "method", id: view.original.id });
@@ -942,6 +1013,7 @@ export function WorkspaceHome({
     };
     return (
       <WorkspaceViewLayout
+        caseReview={caseReview}
         variant={page === "panel" ? "panel" : "page"}
         header={page !== "panel" || view.kind !== "library"}
         title={title}
@@ -950,10 +1022,10 @@ export function WorkspaceHome({
         leadingAction={{
           icon: <ArrowLeftIcon className="size-4" />,
           ariaLabel: gt`Back`,
-          onClick: leave,
+          onClick: guard(leave),
           disabled: busy,
         }}
-        onNavigateBack={leave}
+        onNavigateBack={guard(leave)}
         toolbar={
           <div className="no-drag flex flex-1 items-center justify-end gap-1 text-[13px] text-muted-foreground">
             <span className="truncate">{project.name}</span>
@@ -962,10 +1034,10 @@ export function WorkspaceHome({
                 size="xs"
                 variant="ghost"
                 disabled={busy}
-                onClick={back}
+                onClick={leaveDetails}
               >{gt`Back to batch`}</Button>
             )}
-            {!editing && (
+            {(!editing || needsIndex) && (
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -980,14 +1052,15 @@ export function WorkspaceHome({
         }
       >
         <div
-          className={`mx-auto flex h-full min-h-0 w-full ${view.kind === "dashboard" ? "max-w-[1160px]" : "max-w-3xl"} flex-1 flex-col pt-2 [&_[data-slot=dialog-footer]]:rounded-none [&_[data-slot=dialog-footer]]:bg-transparent [&_[data-slot=dialog-footer]]:border-border/60`}
+          data-aleph-case-body={caseReview ? "" : undefined}
+          className={`mx-auto flex h-full min-h-0 w-full ${view.kind === "dashboard" ? "max-w-[1160px]" : view.kind === "edit" ? "max-w-4xl" : "max-w-3xl"} flex-1 flex-col pt-2 [&_[data-slot=dialog-footer]]:rounded-none [&_[data-slot=dialog-footer]]:bg-transparent [&_[data-slot=dialog-footer]]:border-border/60`}
         >
           {error || readError ? (
             <p role="alert" className="px-6 py-2 text-sm text-destructive">
               {error ?? gt`Could not update this view. Refresh before continuing.`}
             </p>
           ) : null}
-          {contents}
+          <Unwritten value={unwritten}>{contents}</Unwritten>
         </div>
       </WorkspaceViewLayout>
     );
@@ -996,12 +1069,18 @@ export function WorkspaceHome({
     <Dialog
       open
       onOpenChange={(value) => {
-        if (!value && !pending.current) close();
+        if (!value && !pending.current) guard(close)();
       }}
     >
       <DialogPopup
         bottomStickOnMobile
-        className={view.kind === "dashboard" ? "sm:max-w-4xl" : "sm:max-w-xl"}
+        className={
+          view.kind === "dashboard" || view.kind === "edit"
+            ? "sm:max-w-4xl"
+            : view.kind === "case" || view.kind === "start"
+              ? "sm:max-w-2xl"
+              : "sm:max-w-xl"
+        }
         showCloseButton={!busy}
       >
         <DialogHeader>
@@ -1020,7 +1099,7 @@ export function WorkspaceHome({
                             ? { kind: "case", id: view.caseId }
                             : { kind: "method", id: view.id },
                         )
-                    : back
+                    : leaveDetails
                 }
               >
                 <ArrowLeftIcon />
@@ -1056,7 +1135,7 @@ export function WorkspaceHome({
             </p>
           ) : null}
         </DialogHeader>
-        {contents}
+        <Unwritten value={unwritten}>{contents}</Unwritten>
       </DialogPopup>
     </Dialog>
   );

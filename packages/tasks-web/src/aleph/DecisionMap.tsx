@@ -94,7 +94,7 @@ export default function DecisionMap({
   };
   const category = {
     case: gt`Case`,
-    method: gt`Workspace`,
+    method: gt({ context: "An Aleph business process with stages and agents" })`Workspace`,
     task: gt`Task`,
     artifact: gt`Artifact`,
   };

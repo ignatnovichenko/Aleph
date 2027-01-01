@@ -376,6 +376,7 @@ interface MessagesTimelineProps {
   workflowOpening?: WorkflowOpening | null;
   onForkFromRun?: (input: {
     readonly sourceThreadId: ThreadId;
+    readonly messageId?: MessageId;
     readonly runId: RunId;
   }) => Promise<void>;
   supportsConversationRollback: boolean;

@@ -1,3 +1,7 @@
+import { namedRows } from "../aleph/namedRows.ts";
+import { SharedTooltipTrigger } from "../../../../apps/web/src/components/ui/shared-tooltip.tsx";
+import { useWorkChoice, useWorkScroll } from "../aleph/WorkPosition.tsx";
+import { quickLook } from "../aleph/QuickLook.tsx";
 import { useEffect, useRef, useState } from "react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -19,7 +23,7 @@ import { useLocalStorage } from "../../../../apps/web/src/hooks/useLocalStorage.
 import { readLocalApi } from "../../../../apps/web/src/localApi.ts";
 import { BotAvatar } from "../bots/botData.tsx";
 import { useTasksWebAccess } from "../environmentApi.ts";
-import { Install, type StoreContext } from "./Install.tsx";
+import { Contents, Install, type StoreContext } from "./Install.tsx";
 import { Publish, Seller } from "./Publish.tsx";
 import { useCatalog, download, offers, StoreFailure } from "./catalog.ts";
 import {
@@ -77,6 +81,72 @@ function PriceTag({ price }: { price: Price }) {
             maximumFractionDigits: 2,
           }).format(price.cents / 100)}
       {price.mode === "monthly" && " / " + gt`month`}
+    </span>
+  );
+}
+// A listing from a registry stays a listing until a person asks to
+// download it. Previewing it never contacts a seller or runs a connector.
+function Summary({ entry, host }: { entry: Listing; host: string }) {
+  const gt = useGT();
+  const product = entry.product;
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-3">
+        <Mark entry={entry} />
+        <div className="min-w-0 flex-1 text-[13px]">
+          <p dir="auto" className="font-medium wrap-anywhere">
+            {entry.author}
+          </p>
+          <p dir="auto" className="text-xs wrap-anywhere text-muted-foreground">
+            {product ? gt`Local package` : host}
+          </p>
+        </div>
+        <PriceTag price={entry.price} />
+      </div>
+      <p className="text-sm leading-6 wrap-anywhere" dir="auto">
+        {entry.description}
+      </p>
+      {product ? (
+        <Contents product={product} />
+      ) : (
+        <p className="border-t pt-3 text-xs leading-5 text-muted-foreground">{gt`Open the listing to download and review its contents.`}</p>
+      )}
+    </div>
+  );
+}
+function Ingredients({ entry }: { entry: Listing }) {
+  const gt = useGT(),
+    p = entry.product;
+  if (!p) return null;
+  const detail =
+    p.kind === "workspace"
+      ? gt`Steps` +
+        " · " +
+        p.steps.length +
+        (p.crew ? "   /   " + gt`Agents` + " · " + p.crew.members.length : "")
+      : p.kind === "team"
+        ? gt`Agents` + " · " + p.members.length
+        : p.kind === "mcp"
+          ? new URL(p.url).hostname
+          : p.member.role;
+  const crew = p.kind === "workspace" ? p.crew?.members : p.kind === "team" ? p.members : undefined;
+  return (
+    <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+      {crew && (
+        <span className="flex -space-x-1.5" aria-hidden>
+          {namedRows(crew.slice(0, 4)).map(({ value: person, key }) => (
+            <span
+              className="grid size-5 place-items-center rounded-full bg-background ring-1 ring-border"
+              key={key}
+            >
+              <BotAvatar appearance={null} id={"store:" + person.name} size={14} state="idle" />
+            </span>
+          ))}
+        </span>
+      )}
+      <span className="min-w-0 flex-1 truncate tabular-nums" dir="auto">
+        {detail}
+      </span>
     </span>
   );
 }
@@ -174,7 +244,11 @@ export default function Store({ context, search }: { context: StoreContext; sear
   const canEdit = useTasksWebAccess(context.environmentId).canMutateAgents;
   const labels = { workspace: gt`Workspaces`, agent: gt`Agents`, team: gt`Teams`, mcp: "MCP" };
   const [tab, go] = useState<View>("home"),
-    [filter, pick] = useState<Kind | "all">("all");
+    [filter, pick] = useWorkChoice<Kind | "all">("store:kind", "all");
+  const [viewHost, at] = useState("");
+  const scroll = useWorkScroll(
+    typeof tab === "string" ? "store:" + tab : "store:package:" + tab.id,
+  );
   const [storedHost, setHost] = useLocalStorage("aleph:marketplace:host", "", Schema.String);
   let host = "";
   if (storedHost) {
@@ -185,13 +259,14 @@ export default function Store({ context, search }: { context: StoreContext; sear
     }
   }
   const [address, change] = useState(host),
-    [catalog, display] = useState<{ host: string; entries: Listing[] } | null>(null);
+    [catalog, display] = useState<{ host: string; entries: Listing[]; cycle: number } | null>(null);
   const [error, warn] = useState(""),
     [busy, wait] = useState(false),
     [cycle, refresh] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const [connected, showConnected] = useState(false);
   const show = (v: View) => {
+    if (typeof v === "object") at(host);
     go(v);
     warn("");
   };
@@ -201,18 +276,16 @@ export default function Store({ context, search }: { context: StoreContext; sear
     change(host);
     show("connect");
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate a remote catalog and discard the response when the user changes marketplace.
   useEffect(() => {
     let active = true;
-    if (!host) {
-      display(null);
-      return;
-    }
+    if (!host) return;
     void offers(host).then(
       (entries) => {
-        if (active) display({ host, entries });
+        if (active) display({ host, entries, cycle });
       },
       () => {
-        if (active) display({ host: "", entries: [] });
+        if (active) display({ host: "", entries: [], cycle });
       },
     );
     return () => {
@@ -225,7 +298,7 @@ export default function Store({ context, search }: { context: StoreContext; sear
     try {
       const url = webUrl(address, "registry");
       const result = await offers(url);
-      display({ host: url, entries: result });
+      display({ host: url, entries: result, cycle });
       setHost(url);
       show(backLink);
       showConnected(true);
@@ -255,17 +328,33 @@ export default function Store({ context, search }: { context: StoreContext; sear
     }
   }
   const remote = catalog?.host === host ? (catalog?.entries ?? []) : [];
-  const visible = [...remote, ...builtin].filter(
-    (o) =>
-      (filter === "all" || filter === o.kind) &&
-      [o.title, o.description, o.author, labels[o.kind]]
-        .join(" ")
-        .toLocaleLowerCase()
-        .includes(search.trim().toLocaleLowerCase()),
+  const found = [...remote, ...builtin].filter((o) =>
+    [
+      o.title,
+      o.description,
+      o.author,
+      labels[o.kind],
+      ...(o.product?.kind === "workspace"
+        ? o.product.steps.flatMap((s) => [s.name, s.role])
+        : o.product?.kind === "team"
+          ? o.product.members.flatMap((m) => [m.role, m.name])
+          : []),
+    ]
+      .join(" ")
+      .toLocaleLowerCase()
+      .includes(search.trim().toLocaleLowerCase()),
   );
+  const visible = found.filter((o) => filter === "all" || filter === o.kind);
   const content =
     typeof tab === "object" ? (
-      <Detail host={host} offer={tab} context={context} />
+      !tab.product && viewHost !== host ? (
+        <p
+          role="alert"
+          className="text-sm text-muted-foreground"
+        >{gt`The store changed. Return to the catalog and reopen this listing.`}</p>
+      ) : (
+        <Detail host={viewHost} offer={tab} context={context} />
+      )
     ) : tab === "publish" ? (
       <Publish
         context={context}
@@ -274,7 +363,11 @@ export default function Store({ context, search }: { context: StoreContext; sear
         connect={connect}
         onPublished={(item) => {
           refresh((n) => n + 1);
-          display({ host, entries: [item, ...remote.filter((x) => x.id !== item.id)] });
+          display({
+            host,
+            cycle: cycle + 1,
+            entries: [item, ...remote.filter((x) => x.id !== item.id)],
+          });
           pick("all");
           show(item);
         }}
@@ -318,10 +411,15 @@ export default function Store({ context, search }: { context: StoreContext; sear
     ) : null;
   return (
     <div
-      className="min-h-0 flex-1 overflow-y-auto px-6 pb-12"
+      ref={scroll}
+      className="aleph-surface aleph-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-12 sm:px-6"
       key={host + ":" + (typeof tab === "object" ? tab.id : tab)}
     >
-      <div className={"mx-auto space-y-5 pt-4 " + (tab === "home" ? "max-w-4xl" : "max-w-2xl")}>
+      <div
+        className={
+          "aleph-reveal mx-auto space-y-5 pt-4 " + (tab === "home" ? "max-w-4xl" : "max-w-2xl")
+        }
+      >
         {tab === "home" ? (
           <>
             <header className="flex flex-wrap items-center gap-2">
@@ -361,7 +459,7 @@ export default function Store({ context, search }: { context: StoreContext; sear
                 </Button>
               )}
             </header>
-            <div className="flex flex-wrap items-center gap-2 border-b pb-2.5">
+            <div className="aleph-scroll flex items-center gap-1 overflow-x-auto border-b pb-2.5">
               {(["all", ...kinds] as const).map((k) => (
                 <Button
                   aria-pressed={filter === k}
@@ -371,6 +469,9 @@ export default function Store({ context, search }: { context: StoreContext; sear
                   onClick={() => pick(k)}
                 >
                   {k === "all" ? gt`All` : labels[k]}
+                  <span className="text-xs tabular-nums text-muted-foreground">
+                    {k === "all" ? found.length : found.filter((o) => o.kind === k).length}
+                  </span>
                 </Button>
               ))}
               {host && (
@@ -382,7 +483,7 @@ export default function Store({ context, search }: { context: StoreContext; sear
                 >{gt`Refresh store`}</Button>
               )}
             </div>
-            {host && catalog?.host === "" && (
+            {host && catalog?.cycle === cycle && catalog.host === "" && (
               <p className="text-sm text-muted-foreground">{gt`The shared store is offline. Built-in packages are still available.`}</p>
             )}
             {connected && host === catalog?.host && (
@@ -395,30 +496,50 @@ export default function Store({ context, search }: { context: StoreContext; sear
                 {visible.map((entry) => (
                   <button
                     type="button"
-                    className="group flex min-w-0 gap-3.5 border-b border-border/70 px-1.5 py-5 text-start transition-colors hover:bg-muted/45 focus-visible:ring-1 focus-visible:ring-ring"
-                    key={entry.id}
+                    className="aleph-row group flex min-w-0 gap-3.5 rounded-xl border-b border-border/45 px-2 py-4 text-start hover:bg-foreground/[0.035] focus-visible:ring-1 focus-visible:ring-ring"
+                    key={(entry.product ? "local" : "remote") + entry.id}
+                    {...quickLook({
+                      kind: "resource",
+                      id: "store:" + (entry.product ? "local" : host) + ":" + entry.id,
+                      title: entry.title,
+                      version: JSON.stringify([
+                        entry.title,
+                        entry.description,
+                        entry.price,
+                        entry.author,
+                      ]),
+                      caption: labels[entry.kind],
+                      preview: <Summary entry={entry} host={host} />,
+                      action: gt`Open listing`,
+                      open: () => show(entry),
+                    })}
                     onClick={() => show(entry)}
                   >
                     <Mark entry={entry} />
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-baseline gap-1.5">
-                        <span
-                          className="line-clamp-2 min-w-0 flex-1 text-[15px] font-medium leading-5 tracking-tight"
-                          title={entry.title}
-                        >
-                          {entry.title}
-                        </span>
+                        <SharedTooltipTrigger
+                          label={entry.title}
+                          render={
+                            <span className="line-clamp-2 min-w-0 flex-1 text-[15px] font-medium leading-5 tracking-tight">
+                              {entry.title}
+                            </span>
+                          }
+                        />
                         <PriceTag price={entry.price} />
                       </div>
                       <p className="line-clamp-2 text-[13px] leading-5 text-muted-foreground wrap-anywhere">
                         {entry.description}
                       </p>
+                      <div className="pt-1">
+                        <Ingredients entry={entry} />
+                      </div>
                       <div className="flex items-center gap-1.5 pt-1 text-xs text-muted-foreground">
                         <span className="truncate">
                           {entry.author} · {labels[entry.kind]}
                           {!entry.product && " · " + new URL(host).hostname}
                         </span>
-                        <ChevronRightIcon className="ms-auto size-3.5 opacity-0 group-hover:opacity-100" />
+                        <ChevronRightIcon className="ms-auto size-3.5 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
                       </div>
                     </div>
                   </button>
@@ -426,7 +547,14 @@ export default function Store({ context, search }: { context: StoreContext; sear
               </div>
             </div>
             {!visible.length && (
-              <p className="py-6 text-center text-sm text-muted-foreground">{gt`No matches`}</p>
+              <div className="flex flex-col items-center gap-3 py-6 text-sm text-muted-foreground">
+                <p>{gt`No matches`}</p>
+                {filter !== "all" && found.length > 0 && (
+                  <Button size="sm" variant="outline" onClick={() => pick("all")}>
+                    {gt`Show all`} · {found.length}
+                  </Button>
+                )}
+              </div>
             )}
           </>
         ) : (

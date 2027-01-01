@@ -1,3 +1,5 @@
+import { BotExecution } from "./BotExecution.tsx";
+import { CLOUD_DRIVER, CLOUD_MODEL } from "@t3tools/client-runtime/provider-clients";
 import { ProjectPreferences } from "./WorkPreferences.tsx";
 import { ConnectionDetails, useBotModes } from "./ConnectionDetails.tsx";
 import {
@@ -100,7 +102,7 @@ import {
   botWriteInput,
   DEFAULT_BOT_INSTRUCTIONS,
 } from "@t3tools/tasks-client/bots/botForm";
-import { isBotArchived } from "@t3tools/tasks-client/bots/bots";
+import { isBotArchived, ownsConversation } from "@t3tools/tasks-client/bots/bots";
 import { BotAppearanceSection } from "./BotAppearanceSection.tsx";
 import { useBotArchive } from "./botArchive.tsx";
 import { useAutosave } from "./botAutosave.ts";
@@ -154,7 +156,9 @@ function BotRouteContent({
   const navigate = useNavigate();
   const canGoBack = useCanGoBack();
   const bot = bots.find((item) =>
-    botId ? item.agent.id === botId : threadId !== null && item.threadId === threadId,
+    botId
+      ? item.agent.id === botId
+      : threadId !== null && ownsConversation(item, ThreadId.make(threadId)),
   );
   const back = () => {
     if (canGoBack) window.history.back();
@@ -265,8 +269,10 @@ function BotForm({
     if (bot.memoryMode !== undefined) setMemoryMode(bot.memoryMode);
   }
   // A chat turned into a bot keeps its permissions; a new bot gets a new thread's.
-  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(
-    bot?.agent.config.runtimeMode ?? source?.runtimeMode ?? DEFAULT_RUNTIME_MODE,
+  const [hostMode, setRuntimeMode] = useState<RuntimeMode>(
+    (bot?.agent.config.modelSelection ?? source?.modelSelection)?.model === CLOUD_MODEL
+      ? "approval-required"
+      : (bot?.agent.config.runtimeMode ?? source?.runtimeMode ?? DEFAULT_RUNTIME_MODE),
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -288,7 +294,9 @@ function BotForm({
         : deriveProviderInstanceEntries(serverProviders),
     [serverProviders, projectSettings, projectId],
   );
-  const fallbackInstance = providers.find((entry) => entry.enabled)?.instanceId;
+  const fallbackInstance = providers.find(
+    (entry) => entry.enabled && entry.driverKind !== CLOUD_DRIVER,
+  )?.instanceId;
   const fallbackModel = fallbackInstance
     ? getDefaultProviderInstanceModel(serverProviders, fallbackInstance)
     : null;
@@ -301,6 +309,11 @@ function BotForm({
   const selectedProvider = selection
     ? providers.find((entry) => entry.instanceId === selection.instanceId)
     : undefined;
+  const cloudSelected =
+    selectedProvider?.driverKind === CLOUD_DRIVER ||
+    (!selectedProvider && selection?.model === CLOUD_MODEL);
+  // A Cloud execution setting must never change the preference used on the host.
+  const runtimeMode = cloudSelected ? "full-access" : hostMode;
   const allowedModes = useBotModes(selectedProject, selectedProvider, runtimeMode);
   const models = useMemo(
     () =>
@@ -532,6 +545,13 @@ function BotForm({
         </SettingsSection>
 
         <SettingsSection title={gt`Model`} hideTitle>
+          <BotExecution
+            environmentId={environmentId}
+            providers={providers}
+            selection={selection}
+            select={setSelection}
+            editable={editable}
+          />
           <SettingsRow
             title={gt`Model`}
             description={
@@ -604,56 +624,63 @@ function BotForm({
               />
             ) : null}
           </SettingsRow>
-          <SettingsRow
-            title={gt`Permissions`}
-            description={gt`For the bot's chat and its background tasks.`}
-            control={
-              <Select
-                value={runtimeMode}
-                disabled={!editable}
-                onValueChange={(value) => {
-                  if (
-                    value &&
-                    allowedModes.some((option) => option.mode === value && !option.disabledReason)
-                  )
-                    setRuntimeMode(value);
-                }}
-              >
-                <SelectTrigger
-                  size="sm"
-                  aria-label={gt`Permissions`}
-                  data-track="bots.runtime_mode"
+          {cloudSelected ? (
+            <SettingsRow
+              title={gt`Permissions`}
+              description={gt`Codex Cloud manages permissions in its own environment. The bot cannot use this computer's desktop.`}
+            />
+          ) : (
+            <SettingsRow
+              title={gt`Permissions`}
+              description={gt`For the bot's chat and its background tasks.`}
+              control={
+                <Select
+                  value={runtimeMode}
+                  disabled={!editable}
+                  onValueChange={(value) => {
+                    if (
+                      value &&
+                      allowedModes.some((option) => option.mode === value && !option.disabledReason)
+                    )
+                      setRuntimeMode(value);
+                  }}
                 >
-                  <PermissionIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  <SelectValue>{m(runtimeModeConfig[runtimeMode].label)}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {allowedModes.map((option) => {
-                    const mode = option.mode;
-                    const Icon = option.icon;
-                    return (
-                      <SelectItem
-                        key={mode}
-                        value={mode}
-                        className="min-w-64"
-                        disabled={!!option.disabledReason}
-                      >
-                        <div className="grid gap-0.5">
-                          <span className="inline-flex items-center gap-1.5 font-medium">
-                            <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                            {option.label}
-                          </span>
-                          <span className="text-xs leading-4 text-muted-foreground">
-                            {option.disabledReason ?? option.description}
-                          </span>
-                        </div>
-                      </SelectItem>
-                    );
-                  })}
-                </SelectPopup>
-              </Select>
-            }
-          />
+                  <SelectTrigger
+                    size="sm"
+                    aria-label={gt`Permissions`}
+                    data-track="bots.runtime_mode"
+                  >
+                    <PermissionIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <SelectValue>{m(runtimeModeConfig[runtimeMode].label)}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    {allowedModes.map((option) => {
+                      const mode = option.mode;
+                      const Icon = option.icon;
+                      return (
+                        <SelectItem
+                          key={mode}
+                          value={mode}
+                          className="min-w-64"
+                          disabled={!!option.disabledReason}
+                        >
+                          <div className="grid gap-0.5">
+                            <span className="inline-flex items-center gap-1.5 font-medium">
+                              <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                              {option.label}
+                            </span>
+                            <span className="text-xs leading-4 text-muted-foreground">
+                              {option.disabledReason ?? option.description}
+                            </span>
+                          </div>
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectPopup>
+                </Select>
+              }
+            />
+          )}
         </SettingsSection>
 
         <SettingsSection id={PROJECTS_SECTION_ID} title={gt`Project`} hideTitle>

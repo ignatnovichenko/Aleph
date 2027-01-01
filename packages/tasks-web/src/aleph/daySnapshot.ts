@@ -81,6 +81,7 @@ function observe(directions: ReturnType<typeof sortedDirections>) {
     const atRisk = open && Number.isFinite(due) && due - Date.now() < 86_400_000;
     observations.set("brief:" + direction.id, {
       lane:
+        direction.inputHold ||
         direction.proposed ||
         run?.run.budgetHold ||
         run?.run.queuePausedAt ||
@@ -90,7 +91,7 @@ function observe(directions: ReturnType<typeof sortedDirections>) {
             ? "issue"
             : "change",
       direction,
-      sourcesChanged: review.changed,
+      sourcesChanged: Math.max(review.changed, direction.inputHold?.tasks.length ?? 0),
       unavailable,
     });
     for (const { task, status } of review.rows) {

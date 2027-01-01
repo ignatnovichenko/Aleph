@@ -187,6 +187,8 @@ export function makeStandingWorkspaces<R, ERead, EIssue, EPublish>(
       const [existing] = yield* sql`SELECT 1 FROM aleph_standing WHERE id=${id}`;
       if (existing) return yield* changed();
       const source = yield* read({ projectId, id: request.source });
+      if ((yield* sql`SELECT 1 FROM aleph_input_changes WHERE case_id=${source.id} LIMIT 1`).length)
+        return yield* changed();
       if (
         request.parallel > request.limit ||
         source.revision !== request.sourceRevision ||

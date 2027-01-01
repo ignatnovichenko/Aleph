@@ -1,3 +1,4 @@
+import { readChatBot, openAgentConversation } from "@t3tools/tasks-web/feature";
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -183,8 +184,25 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   const onForkFromRun = async (input: {
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
+    readonly messageId?: MessageId;
   }) => {
     if (!activeThread || activeEnvironmentUnavailable) return;
+    const bot =
+      import.meta.env.VITE_ALEPH_DISTRIBUTION === "1"
+        ? readChatBot({ environmentId, threadId: input.sourceThreadId })
+        : null;
+    if (bot?.conversations) {
+      return openAgentConversation(router, m, {
+        environmentId,
+        bot,
+        mode: bot.conversations.find((c) => c.threadId === input.sourceThreadId)?.mode ?? "shared",
+        branch: {
+          threadId: input.sourceThreadId,
+          runId: input.runId,
+          ...(input.messageId ? { messageId: input.messageId } : {}),
+        },
+      });
+    }
     const sourcePathname = (router.state.resolvedLocation ?? router.state.location).pathname;
     const targetThreadId = newThreadId();
     const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);

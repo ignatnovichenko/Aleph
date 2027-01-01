@@ -37,7 +37,7 @@ export const resolveInquiry = Effect.fn("TeamRelay.inquiry")(function* (
   }>`
     SELECT d.brief_json AS brief,w.run_id AS teamRun,t.output AS question,x.id AS runId,
       t.updated_at AS updatedAt,w.agent_id AS agentId
-    FROM bots b JOIN aleph_lead l ON l.agent_id=b.agent_id
+    FROM aleph_shared_chats b JOIN aleph_lead l ON l.agent_id=b.agent_id
     JOIN task_agents a ON a.id=b.agent_id AND a.enabled=1 AND a.archived_at IS NULL
     JOIN orchestration_v2_projection_runs turn ON turn.thread_id=b.thread_id AND turn.status='running'
     JOIN orchestration_v2_projection_provider_threads p ON p.thread_id=turn.thread_id AND p.provider_thread_id=turn.provider_thread_id
