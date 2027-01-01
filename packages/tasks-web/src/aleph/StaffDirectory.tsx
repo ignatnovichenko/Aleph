@@ -1,3 +1,5 @@
+import { sourceProps, targetProps } from "./relay.ts";
+import { TransferButton } from "./TransferButton.tsx";
 import { useState, useRef } from "react";
 import { useGT } from "gt-react";
 import {
@@ -268,9 +270,18 @@ export function StaffDirectory(props: DirectoryData) {
                   (m.backup && person(m.backup.id)?.agent.updatedAt !== m.backup.version),
               );
               return (
-                <div key={r.id}>
+                <div
+                  key={r.id}
+                  {...(!old ? targetProps({ kind: "team", crew, environmentId, projectId }) : {})}
+                >
                   <div className="flex items-center gap-2 py-3">
+                    {!old && (
+                      <TransferButton parcel={{ kind: "team", crew, environmentId, projectId }} />
+                    )}
                     <button
+                      {...(!old
+                        ? sourceProps({ kind: "team", crew, environmentId, projectId })
+                        : {})}
                       type="button"
                       className="flex min-w-0 flex-1 items-center gap-3 text-start"
                       aria-expanded={isOpen}

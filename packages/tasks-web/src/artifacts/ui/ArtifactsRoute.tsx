@@ -1,3 +1,4 @@
+import { beginTransfer, documentParcel, targetProps } from "../../aleph/relay.ts";
 import { useEffect } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { ArrowLeftIcon } from "lucide-react";
@@ -96,7 +97,17 @@ function ArtifactsTable(props: { readonly onOpen: (artifact: ScopedArtifact) => 
             className="cursor-pointer border-b border-border transition-colors hover:bg-muted/20"
             {...(renameField
               ? {}
-              : { onClick: () => props.onOpen(artifact), ...composerArtifactDragProps(artifact) })}
+              : {
+                  onClick: () => props.onOpen(artifact),
+                  ...composerArtifactDragProps(artifact),
+                  ...(artifact.archivedAt
+                    ? {}
+                    : {
+                        ...targetProps(documentParcel(artifact)),
+                        onDragStartCapture: (event) =>
+                          beginTransfer(event, documentParcel(artifact), true),
+                      }),
+                })}
             data-artifact-row={artifact.id}
           >
             {projectKey === null ? (

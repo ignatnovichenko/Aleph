@@ -6,6 +6,7 @@ import { CaptureFromChat } from "../workspaces/CaptureFromChat.tsx";
 import { useGT } from "gt-react";
 import {
   CombineIcon,
+  ArrowRightLeftIcon,
   Columns2Icon,
   ArrowLeftIcon,
   SearchIcon,
@@ -36,6 +37,8 @@ import RequestInbox, { requests, useUrgentRequests } from "./RequestInbox.tsx";
 import WorkBoard from "./WorkBoard.tsx";
 import { Tools, type WorkTool } from "./WorkActions.tsx";
 import { BoardSwitch, BoardTools, useBoardView } from "./BoardControls.tsx";
+import { BrowserButton } from "./BrowserButton.tsx";
+import { PulseToggle } from "./Pulse.tsx";
 import { PauseButton } from "./GlobalPause.tsx";
 import { QuickLook } from "./QuickLook.tsx";
 import ProcessDirectory from "./ProcessDirectory.tsx";
@@ -50,6 +53,7 @@ const Store = lazy(() => import("../marketplace/Store.tsx"));
 const Direction = lazy(() =>
   import("./LeadDirections.tsx").then((m) => ({ default: m.LeadDirections })),
 );
+const TransferShelf = lazy(() => import("./TransferShelf.tsx"));
 const Workspace = lazy(() =>
   import("../workspaces/WorkspaceHome.tsx").then((m) => ({ default: m.WorkspaceHome })),
 );
@@ -57,6 +61,7 @@ type Props = {
   environmentId: EnvironmentId;
   bots: readonly Bot[];
   initial: WorkTab;
+  focusProject?: string | undefined;
   follow?: { id: string; project: string } | undefined;
   desktop?: { id: string; project: string } | undefined;
   changeTab: (tab: WorkTab) => void;
@@ -83,7 +88,9 @@ export default function WorkCenter(props: Props) {
     props.capture?.projectId ??
     (override && active === override.active
       ? override.id
-      : (projects.find((p) => p.id === (props.desktop ?? props.follow)?.project)?.id ?? active)) ??
+      : (projects.find(
+          (p) => p.id === (props.focusProject ?? (props.desktop ?? props.follow)?.project),
+        )?.id ?? active)) ??
     bots.find((b) => b.lead?.selected)?.projectId ??
     bots[0]?.projectId;
   const tab = props.initial;
@@ -163,6 +170,8 @@ function ForProject({
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState(false);
   const [query, search] = useState("");
+  const [showShelf, toggleShelf] = useState(false);
+  const allowShelf = ["agents", "analytics", "board", "workspaces"].includes(tab);
   const [tool, launch] = useState<WorkTool | null>(null);
   const reconcileNow = useRef<() => void>(() => {});
   const [view, setView] = useState<View | null>(
@@ -342,6 +351,10 @@ function ForProject({
     return (
       <Suspense fallback={null}>
         <Workspace
+          onAssignment={(id) => {
+            setView(null);
+            inspectJob(id);
+          }}
           page
           project={project}
           projects={[project]}
@@ -441,6 +454,25 @@ function ForProject({
                 <CombineIcon />
               </Button>
             )}
+            {allowShelf && (
+              <Button
+                size="icon-sm"
+                variant={showShelf ? "secondary" : "ghost"}
+                aria-pressed={showShelf}
+                title={gt`Handoff tray`}
+                aria-label={gt`Handoff tray`}
+                onClick={() => toggleShelf(!showShelf)}
+              >
+                <ArrowRightLeftIcon />
+              </Button>
+            )}
+            <BrowserButton
+              environmentId={environmentId}
+              projectId={project.id}
+              name={project.name}
+              bots={bots}
+            />
+            <PulseToggle environmentId={environmentId} projectId={project.id} name={project.name} />
             <PauseButton environmentId={environmentId} />
             {tab === "board" && compare && (
               <Button
@@ -490,12 +522,14 @@ function ForProject({
         </div>
       ) : (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-150">
-          <Tools value={{ launch, create: compare }}>
+          <Tools value={{ launch, create: compare, impact }}>
             {tool && (
               <Suspense fallback={null}>
                 {tool.kind === "impact" ? (
                   impact && (
                     <DecisionMap
+                      rows={rows}
+                      origin={tool.row}
                       environmentId={environmentId}
                       projectId={project.id}
                       projectName={project.name}
@@ -541,6 +575,18 @@ function ForProject({
             )}
             {["board", "agents", "analytics", "inbox", "screens"].includes(tab) && (
               <QuickLook environmentId={environmentId} projectId={project.id} />
+            )}
+            {showShelf && allowShelf && (
+              <Suspense fallback={null}>
+                <TransferShelf
+                  key={project.id}
+                  projectId={project.id}
+                  environmentId={environmentId}
+                  bots={bots}
+                  staff={compare}
+                  methods={data?.workspace?.methods ?? []}
+                />
+              </Suspense>
             )}
             {(error || !!data?.issues.length) && (
               <div
@@ -610,6 +656,7 @@ function ForProject({
               />
             ) : (
               <ProcessDirectory
+                clearSearch={() => search("")}
                 page={tab}
                 urgent={urgent}
                 talking={talking}

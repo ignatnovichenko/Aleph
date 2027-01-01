@@ -1,5 +1,4 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- content receipts bind a local preview to the reviewed inputs.
-import * as NodeCrypto from "node:crypto";
+import { workspaceProof as digest } from "./WorkspaceProof.ts";
 import type { IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import {
   WorkspaceMethod,
@@ -61,8 +60,7 @@ type Entry = {
   method?: WorkspaceMethod;
 };
 type Facts = Pick<DecisionImpactRequest, "previous" | "next">;
-const digest = (a: unknown) =>
-  NodeCrypto.createHash("sha256").update(JSON.stringify(a)).digest("hex");
+
 export const actionReceipt = (input: Facts, target: ImpactTarget, action: ImpactAction) =>
   digest([target.proof, action, input.previous, input.next]);
 
@@ -231,7 +229,7 @@ function caseTarget(record: WorkspaceCase, re: RegExp) {
   match(item, re, [
     ["name", record.name],
     ["brief", record.instructions],
-    ["result", record.pending?.result],
+    ["result", record.ownerReview?.text ?? record.pending?.result],
   ]);
   for (const entry of record.corrections ?? []) match(item, re, [["brief", entry.next]]);
   const agents = new Set<string>();

@@ -57,7 +57,7 @@ export function makeWorkspaceLibrary(
   repository: TaskRepositoryShape,
   uuid: Effect.Effect<string>,
   files: Effect.Success<typeof makeWorkspaceFiles>,
-  projects: ProjectStoreV2["Service"],
+  projects: Pick<ProjectStoreV2["Service"], "getShell">,
 ) {
   const methods = Effect.fn("WorkspaceLibrary.methods")(function* (projectId: ProjectId) {
     if (Option.isNone(yield* projects.getShell(projectId))) return yield* changed();

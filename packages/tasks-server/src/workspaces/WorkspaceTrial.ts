@@ -100,35 +100,103 @@ function cost(inputs: readonly TrialAnswer[]) {
 export function makeTrials(library: Library, host: Host) {
   const tickets = new Map<string, { receipt: string; expires: number }>();
   let active = false;
-  const issue = Effect.fn("WorkspaceTrial.issue")(function* (p: LabPreview, projectId: ProjectId) {
-    const first = p.actors[0];
-    if (!first) return p;
+  const allowed = () => !!host.path && !workPaused(host.path);
+  const grant = Effect.fn("WorkspaceTrial.grant")(function* (
+    projectId: ProjectId,
+    instance: TrialActor["instance"],
+    receipt: string,
+  ) {
     if (
       !host.generate ||
       !host.path ||
       !host.canAttempt ||
-      !(yield* host.canAttempt(projectId, first.instance))
+      !(yield* host.canAttempt(projectId, instance))
     )
-      return { ...p, actors: [] };
+      return null;
     const now = yield* Clock.currentTimeMillis;
     for (const [id, ticket] of tickets)
       if (ticket.expires <= now || tickets.size >= 64) tickets.delete(id);
     const ticket = yield* host.uuid;
-    tickets.set(ticket, { receipt: p.receipt, expires: now + 600000 });
-    return { ...p, ticket };
+    tickets.set(ticket, { receipt, expires: now + 600000 });
+    return ticket;
+  });
+  const issue = Effect.fn("WorkspaceTrial.issue")(function* (p: LabPreview, projectId: ProjectId) {
+    const first = p.actors[0];
+    if (!first) return p;
+    const ticket = yield* grant(projectId, first.instance, p.receipt);
+    return ticket ? { ...p, ticket } : { ...p, actors: [] };
+  });
+  const invoke = Effect.fn("WorkspaceTrial.invoke")(function* (
+    projectId: ProjectId,
+    a: TrialActor,
+    input: unknown,
+    notes: readonly string[],
+  ) {
+    const current = yield* library.localAgent(projectId, a.id);
+    if (
+      !current ||
+      current.updatedAt !== a.at ||
+      current.config.modelSelection.model !== a.model ||
+      current.config.modelSelection.instanceId !== a.instance
+    )
+      return yield* changed();
+    const cwd = yield* host.fs.makeTempDirectoryScoped({ prefix: "aleph-case-copy-" });
+    const text = yield* encode({ assignment: a.prompt, case: input, notes });
+    if (!allowed() || !host.generate) return yield* unavailable();
+    const start = yield* Clock.currentTimeMillis;
+    const result = yield* host.generate({
+      projectId,
+      cwd,
+      modelSelection: current.config.modelSelection,
+      text,
+    });
+    return { ...result, millis: Math.max(0, (yield* Clock.currentTimeMillis) - start) };
+  }, Effect.scoped);
+  const redeem = Effect.fn("WorkspaceTrial.redeem")(function* <A, E>(
+    key: string,
+    receipt: string,
+    work: Effect.Effect<A, E>,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const ticket = tickets.get(key);
+    if (!ticket || ticket.expires <= now || ticket.receipt !== receipt) return yield* changed();
+    const pause = Effect.forever(
+      Effect.gen(function* () {
+        if (!allowed()) return yield* unavailable();
+        yield* Effect.sleep("200 millis");
+      }),
+    );
+    return yield* Effect.acquireUseRelease(
+      Effect.suspend(() => {
+        if (active || !allowed() || !tickets.delete(key)) return Effect.fail(unavailable());
+        active = true;
+        return Effect.void;
+      }),
+      () =>
+        Effect.raceFirst(work, pause).pipe(
+          Effect.timeout("150 seconds"),
+          Effect.filterOrFail(allowed, unavailable),
+        ),
+      () =>
+        Effect.sync(() => {
+          active = false;
+        }),
+    );
+  }, Effect.mapError(unavailable));
+  const review = Effect.fn("WorkspaceTrial.review")(function* (
+    projectId: ProjectId,
+    ticket: string,
+    receipt: string,
+    actor: TrialActor,
+    input: unknown,
+  ) {
+    return yield* redeem(ticket, receipt, invoke(projectId, actor, input, []));
   });
   const run = Effect.fn("WorkspaceTrial.run")(function* (req: LabRequest, p: LabPreview) {
     const trial = req.trial;
-    const generate = host.generate;
-    const allowed = () => !!host.path && !workPaused(host.path);
-    if (!generate || !trial || !allowed() || active) return yield* unavailable();
-    const now = yield* Clock.currentTimeMillis;
-    const ticket = tickets.get(trial.ticket);
     if (
-      !ticket ||
-      ticket.expires <= now ||
-      req.receipt !== ticket.receipt ||
-      ticket.receipt !== p.receipt ||
+      !trial ||
+      req.receipt !== p.receipt ||
       !p.samples.some((s) => s.id === trial.caseId) ||
       !p.actors.length
     )
@@ -136,43 +204,21 @@ export function makeTrials(library: Library, host: Host) {
     const before = p.actors.find((a) => a.side === "before");
     const after = p.actors.find((a) => a.side === "after");
     if (!before || !after) return yield* changed();
-    const invoke = Effect.fn("WorkspaceTrial.invoke")(function* (
-      a: TrialActor,
-      notes: readonly string[],
-    ) {
-      const current = yield* library.localAgent(req.projectId, a.id);
-      if (
-        !current ||
-        current.updatedAt !== a.at ||
-        current.config.modelSelection.model !== a.model ||
-        current.config.modelSelection.instanceId !== a.instance
-      )
-        return yield* changed();
-      const cwd = yield* host.fs.makeTempDirectoryScoped({ prefix: "aleph-case-copy-" });
-      const text = yield* encode({ assignment: a.prompt, case: trial.text, notes });
-      if (!allowed()) return yield* unavailable();
-      const start = yield* Clock.currentTimeMillis;
-      const result = yield* generate({
-        projectId: req.projectId,
-        cwd,
-        modelSelection: current.config.modelSelection,
-        text,
-      });
-      return { ...result, millis: Math.max(0, (yield* Clock.currentTimeMillis) - start) };
-    }, Effect.scoped);
+    const draft = (a: TrialActor, notes: readonly string[]) =>
+      invoke(req.projectId, a, trial.text, notes);
     const compare = Effect.gen(function* () {
       const start = yield* Clock.currentTimeMillis;
       const helpers = p.actors.filter((a) => a.side === "shared" || a.side === "extra");
-      const reports = yield* Effect.forEach(helpers, (a) => invoke(a, []), { concurrency: 4 });
+      const reports = yield* Effect.forEach(helpers, (a) => draft(a, []), { concurrency: 4 });
       const unchanged = reports.filter((_, i) => helpers[i]?.side === "shared");
       const longest = (items: readonly TrialAnswer[]) => Math.max(0, ...items.map((r) => r.millis));
       const [x, y] = yield* Effect.all(
         [
-          invoke(
+          draft(
             before,
             unchanged.map((r) => r.answer),
           ),
-          invoke(
+          draft(
             after,
             reports.map((r) => r.answer),
           ),
@@ -192,25 +238,7 @@ export function makeTrials(library: Library, host: Host) {
         calls: p.actors.length,
       } satisfies LabTrial;
     });
-    const pause = Effect.forever(
-      Effect.gen(function* () {
-        if (!allowed()) return yield* unavailable();
-        yield* Effect.sleep("200 millis");
-      }),
-    );
-    return yield* Effect.acquireUseRelease(
-      Effect.suspend(() => {
-        if (active || !allowed() || !tickets.delete(trial.ticket))
-          return Effect.fail(unavailable());
-        active = true;
-        return Effect.void;
-      }),
-      () => Effect.raceFirst(compare, pause).pipe(Effect.timeout("150 seconds")),
-      () =>
-        Effect.sync(() => {
-          active = false;
-        }),
-    );
+    return yield* redeem(trial.ticket, p.receipt, compare);
   }, Effect.mapError(unavailable));
-  return { issue, run };
+  return { issue, run, grant, review };
 }

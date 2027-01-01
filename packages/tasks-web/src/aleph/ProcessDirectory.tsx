@@ -1,3 +1,5 @@
+import { agentParcel, sourceProps, targetProps } from "./relay.ts";
+import { TransferButton } from "./TransferButton.tsx";
 import { quickLook } from "./QuickLook.tsx";
 import { useState } from "react";
 import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/extensionApi.ts";
@@ -9,6 +11,7 @@ import {
   SlidersHorizontalIcon,
   ArrowUpRightIcon,
   LayersIcon,
+  PanelsTopLeftIcon,
   UsersRoundIcon,
   Settings2Icon,
   CircleDotIcon,
@@ -32,6 +35,7 @@ import type { View } from "../workspaces/WorkspaceHome.tsx";
 import type { Overview, Row } from "./workCenterModel.ts";
 import { metadataOf, taskLane } from "./workCenterModel.ts";
 import { AuthorizedTeam } from "./TeamPermits.tsx";
+import { useBatchLabel } from "../workspaces/WorkspaceBatchQueue.tsx";
 import { WorkMonitor } from "./WorkMonitor.tsx";
 import type { WorkTab } from "./WorkTabs.tsx";
 import { useLanes, ShortDate } from "./WorkBoard.tsx";
@@ -58,6 +62,7 @@ export type DirectoryProps = {
   refresh: () => void;
   open: (row: Row) => void;
   search: string;
+  clearSearch: () => void;
   permissions: boolean;
 };
 type Props = DirectoryProps;
@@ -83,10 +88,14 @@ function Agent({
   const label = m(status.detail) ?? (status.label && m(status.label.label));
   const active = bot.agent.enabled && !bot.agent.archivedAt;
   return (
-    <section className="min-w-0 border-b py-4 last:border-b-0">
+    <section
+      className="min-w-0 rounded-lg border-b py-4 last:border-b-0"
+      {...(active ? targetProps(agentParcel(props.environmentId, bot)) : {})}
+    >
       <div className="flex flex-wrap items-center gap-3">
         <button
           className="flex min-w-0 flex-1 items-center gap-3 text-start"
+          {...(active ? sourceProps(agentParcel(props.environmentId, bot)) : {})}
           {...quickLook({
             kind: "agent",
             bot,
@@ -122,6 +131,7 @@ function Agent({
           </div>
         </button>
         <div className="flex items-center gap-1">
+          {active && <TransferButton parcel={agentParcel(props.environmentId, bot)} />}
           {active && access.canMutateTasks && access.canMutateAgents && (
             <Button size="sm" variant="ghost" onClick={() => props.assign(bot)}>
               <PlusIcon />
@@ -182,10 +192,7 @@ function CompactList({ rows, open }: { rows: readonly Row[]; open: Props["open"]
           className="flex w-full items-center gap-2 rounded-md py-1.5 pe-2 text-start hover:bg-muted"
           onClick={() => open(row)}
         >
-          <span
-            title={lanes[row.lane].title}
-            className={"size-1.5 shrink-0 rounded-full " + lanes[row.lane].dot}
-          />
+          <span className={"size-1.5 shrink-0 rounded-full " + lanes[row.lane].dot} />
           <span className="min-w-0 flex-1 truncate text-[13px]" dir="auto">
             {row.title}
           </span>
@@ -201,6 +208,11 @@ export default function ProcessDirectory(props: Props) {
   const { page, search, rows, data, bots, scope, workspace, open, team } = props;
   const gt = useGT();
   const access = useTasksWebAccess(props.environmentId);
+  const canBatch =
+    useExperimentalFeatureRpcPermission(props.environmentId, BOTS_RPC_METHODS.workspaceBatch) &&
+    access.canMutateTasks &&
+    access.canMutateAgents;
+  const batchLabel = useBatchLabel();
   const canCreate =
     useExperimentalFeatureRpcPermission(props.environmentId, BOTS_RPC_METHODS.saveWorkspace) &&
     access.canMutateAgents;
@@ -286,7 +298,7 @@ export default function ProcessDirectory(props: Props) {
     );
   const empty = <p className="py-4 text-sm text-muted-foreground">{gt`No matches`}</p>;
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
+    <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-6 pb-8">
       <div className="mx-auto max-w-[1080px] space-y-6 pt-5">
         {page === "workspaces" && access.canMutateAgents && data.workspace && (
           <DraftList
@@ -383,12 +395,28 @@ export default function ProcessDirectory(props: Props) {
                     ),
                   ].flatMap((id) => (id && agents.get(id) ? [agents.get(id)!] : []))
                 : [];
+              const batches = canBatch
+                ? (data.workspace?.batches ?? []).filter(
+                    (b) => b.methodId === method.id && (b.waiting || b.active),
+                  )
+                : [];
               const rules =
                 data.workspace?.standing?.filter(
                   (rule) => rule.method.id === method.id && rule.state !== "revoked",
                 ) ?? [];
               return (
-                <section className="border-b py-4 last:border-none" key={method.id}>
+                <section
+                  className="@container/process border-b border-border/70 py-4 last:border-none"
+                  key={method.id}
+                  {...(plan.ok
+                    ? targetProps({
+                        kind: "method",
+                        method,
+                        environmentId: props.environmentId,
+                        projectId: props.projectId,
+                      })
+                    : {})}
+                >
                   <div className="flex flex-wrap items-center gap-3">
                     <button
                       className="min-w-36 flex-1 space-y-1 text-start"
@@ -407,22 +435,44 @@ export default function ProcessDirectory(props: Props) {
                         ].join("   ·   ")}
                       </p>
                     </button>
-                    <div className="flex flex-wrap gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
+                      {plan.ok && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => workspace({ kind: "dashboard", id: method.id })}
+                        >
+                          <PanelsTopLeftIcon />
+                          {gt`Dashboard`}
+                        </Button>
+                      )}
+                      {plan.ok && (
+                        <TransferButton
+                          parcel={{
+                            kind: "method",
+                            method,
+                            environmentId: props.environmentId,
+                            projectId: props.projectId,
+                          }}
+                        />
+                      )}
                       <Button
-                        size="sm"
+                        size="icon-sm"
                         variant="ghost"
+                        title={gt`Team & access`}
+                        aria-label={gt`Team & access`}
                         onClick={() => workspace({ kind: "method", id: method.id })}
                       >
                         <UserRoundPlusIcon />
-                        {gt`Team & access`}
                       </Button>
                       <Button
-                        size="sm"
+                        size="icon-sm"
                         variant="ghost"
+                        title={gt`Team chat`}
+                        aria-label={gt`Team chat`}
                         onClick={() => workspace({ kind: "chat", id: method.id })}
                       >
                         <MessagesSquareIcon />
-                        {gt`Team chat`}
                       </Button>
                       {plan.ok && access.canMutateTasks && access.canMutateAgents && (
                         <Button
@@ -450,6 +500,36 @@ export default function ProcessDirectory(props: Props) {
                           state="idle"
                         />
                         {bot.agent.name}
+                      </button>
+                    ))}
+                    {batches.slice(0, 3).map((b) => (
+                      <button
+                        key={b.id}
+                        className="flex min-w-0 max-w-full items-center gap-2 rounded-md bg-muted/50 px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted"
+                        onClick={() => workspace({ kind: "method", id: method.id, queue: b.id })}
+                      >
+                        <span className="truncate">
+                          {b.name === method.name ? gt`Case batches` : b.name}
+                        </span>
+                        <span className="h-1 w-12 shrink-0 rounded-full bg-foreground/10">
+                          <span
+                            className="block h-full rounded-full bg-emerald-500"
+                            style={{
+                              width: (100 * b.done) / Math.max(1, b.total - b.skipped) + "%",
+                            }}
+                          />
+                        </span>
+                        <span className="tabular-nums">
+                          {b.done}/{b.total - b.skipped}
+                        </span>
+                        <span
+                          className={
+                            b.state === "confirm" || b.review ? "text-primary" : "truncate"
+                          }
+                        >
+                          {batchLabel(b.state)}
+                        </span>
+                        <ArrowUpRightIcon className="size-3 shrink-0" />
                       </button>
                     ))}
                     {rules.map((r) => (
@@ -545,7 +625,7 @@ export default function ProcessDirectory(props: Props) {
                       return b ? (
                         <button
                           key={b.agent.id}
-                          title={member.role}
+                          aria-label={b.agent.name + " · " + member.role}
                           className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-1 text-xs hover:bg-muted"
                           onClick={() => props.chat(b)}
                         >

@@ -1,3 +1,5 @@
+import * as Clock from "effect/Clock";
+import { desktopFault, desktopFailure } from "./DesktopFault.ts";
 import { CommandId, ThreadId, type MessageId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopDecision, DesktopReply } from "@t3tools/computer-use-contracts/rpc";
 import * as Effect from "effect/Effect";
@@ -26,13 +28,13 @@ export const startDesktopAssignment = Effect.fn("ComputerUse.startDesktopAssignm
   command: Start,
   settingsPath: string,
 ) {
-  const key = JSON.stringify([settingsPath, command.target.thread]);
+  const key = settingsPath + "\\0" + command.target.thread;
   if (busy.has(key))
-    return yield* Effect.fail(new Error("A desktop assignment is already starting in this chat."));
+    return yield* desktopFault("A desktop assignment is already starting in this chat.");
   const threads = yield* ThreadManagementService;
   const threadId = ThreadId.make(command.target.thread);
   const apply = (d: DesktopDecision) =>
-    Effect.tryPromise({ try: () => service.desktopDecide!(d), catch: (error) => error });
+    Effect.tryPromise({ try: () => service.desktopDecide!(d), catch: desktopFailure });
   const run = Effect.gen(function* () {
     const chat = yield* threads.getThreadShell(threadId);
     if (
@@ -45,24 +47,22 @@ export const startDesktopAssignment = Effect.fn("ComputerUse.startDesktopAssignm
       chat.handoffBlocked ||
       chat.runningSubagentCount
     ) {
-      return yield* Effect.fail(
-        new Error("Choose a local conversation with no active or waiting work."),
-      );
+      return yield* desktopFault("Choose a local conversation with no active or waiting work.");
     }
     if (
       (chat.runtimeMode === "approval-required" && !command.assignment) ||
       (chat.interactionMode === "plan" && command.target.mode !== "guide")
     ) {
-      return yield* Effect.fail(
-        new Error("The access mode of this conversation does not allow this desktop session."),
+      return yield* desktopFault(
+        "The access mode of this conversation does not allow this desktop session.",
       );
     }
     const task = command.assignment;
     if (task && task.request.length > 8000)
-      return yield* Effect.fail(new Error("Use a request of up to 8000 characters."));
+      return yield* desktopFault("Use a request of up to 8000 characters.");
     if (task && (yield* threads.hasReceipt(CommandId.make("desktop:" + task.messageId)))) {
-      return yield* Effect.fail(
-        new Error("This desktop command has already been submitted. Check the conversation."),
+      return yield* desktopFault(
+        "This desktop command has already been submitted. Check the conversation.",
       );
     }
     const board = yield* apply(command);
@@ -83,7 +83,9 @@ export const startDesktopAssignment = Effect.fn("ComputerUse.startDesktopAssignm
       .pipe(
         Effect.flatMap((sent) =>
           sent.delivery === "queued" || sent.run.userMessageId !== task.messageId
-            ? Effect.fail(new Error("Another task started first. Desktop access has been paused."))
+            ? Effect.fail(
+                desktopFault("Another task started first. Desktop access has been paused."),
+              )
             : Effect.void,
         ),
         Effect.onError(() => stop),
@@ -106,22 +108,23 @@ export const startDesktopAssignment = Effect.fn("ComputerUse.startDesktopAssignm
 export const desktopReply = Effect.fn("ComputerUse.desktopReply")(function* (
   service: ComputerUseServiceShape,
   { thread, messageId }: { thread: string; messageId: MessageId },
-): Effect.fn.Return<DesktopReply, unknown, ThreadManagementService> {
+) {
   const threads = yield* ThreadManagementService;
   const id = ThreadId.make(thread);
-  const stillCurrent = Effect.tryPromise({
-    try: async () =>
-      (await service.desktopBoard!()).sessions.some(
-        (s) =>
-          s.thread === thread && s.assignmentId === messageId && !s.paused && s.until > Date.now(),
-      ),
-    catch: (error) => error,
-  });
+  const stillCurrent = Effect.flatMap(Clock.currentTimeMillis, (now) =>
+    Effect.tryPromise({
+      try: async () =>
+        (await service.desktopBoard!()).sessions.some(
+          (s) => s.thread === thread && s.assignmentId === messageId && !s.paused && s.until > now,
+        ),
+      catch: desktopFailure,
+    }),
+  );
   const finish = (answer: DesktopReply) => {
     service.finishDesktop?.(thread, messageId);
     return answer;
   };
-  if (!(yield* stillCurrent)) return { status: "paused" };
+  if (!(yield* stillCurrent)) return { status: "paused" } as const;
   if (!(yield* threads.hasAcceptedReceipt(CommandId.make("desktop:" + messageId))))
     return finish({ status: "check" });
   const { thread: chat, messages } = yield* threads.getThreadRecords(id, ["messages"], {
@@ -145,8 +148,8 @@ export const desktopReply = Effect.fn("ComputerUse.desktopReply")(function* (
     runId: owner.runId,
     timeoutMs: 16500,
   });
-  if (!(yield* stillCurrent)) return { status: "paused" };
-  if (state.timedOut) return { status: "active" };
+  if (!(yield* stillCurrent)) return { status: "paused" } as const;
+  if (state.timedOut) return { status: "active" } as const;
   if (
     !state.run ||
     state.run.id !== owner.runId ||
@@ -176,7 +179,7 @@ export const desktopReply = Effect.fn("ComputerUse.desktopReply")(function* (
     .at(-1)
     ?.text.trim();
   if (!final) return finish({ status: "check" });
-  if (!(yield* stillCurrent)) return { status: "paused" };
+  if (!(yield* stillCurrent)) return { status: "paused" } as const;
   return finish({
     status: "ready",
     text: final.length > 4000 ? final.slice(0, 3999) + "…" : final,

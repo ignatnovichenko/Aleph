@@ -1,3 +1,4 @@
+import { desktopFault, desktopFailure } from "./DesktopFault.ts";
 import { ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopWatchAction, DesktopWatchResponse } from "@t3tools/computer-use-contracts/rpc";
 import * as Effect from "effect/Effect";
@@ -8,7 +9,7 @@ import type { ComputerUseServiceShape } from "../computerUse/ComputerUseService.
 const safe = <T>(fn: () => T) =>
   Effect.try({
     try: fn,
-    catch: (reason) => (reason instanceof Error ? reason : new Error("Could not save this check.")),
+    catch: desktopFailure,
   });
 
 export const desktopWatchAction = Effect.fn("DesktopWatch.action")(function* (
@@ -16,7 +17,7 @@ export const desktopWatchAction = Effect.fn("DesktopWatch.action")(function* (
   action: DesktopWatchAction,
 ) {
   const store = service.watches;
-  if (!store) return yield* Effect.fail(new Error("Local watch unavailable."));
+  if (!store) return yield* desktopFault("Local watch unavailable.");
   const tasks = yield* ScheduledTaskService;
   const threads = yield* ThreadManagementService;
   if (action.kind === "list") {
@@ -54,12 +55,12 @@ export const desktopWatchAction = Effect.fn("DesktopWatch.action")(function* (
     chat.workflowRun ||
     (receipt && receipt.project !== chat.projectId)
   ) {
-    return yield* Effect.fail(new Error("This check requires the original local conversation."));
+    return yield* desktopFault("This check requires the original local conversation.");
   }
   if (!receipt) {
     const preview = yield* Effect.tryPromise({
       try: (signal) => store.preview(criteria, chat.projectId, signal),
-      catch: (reason) => reason,
+      catch: desktopFailure,
     });
     return {
       rules: yield* safe(() => store.list(threadId)),
@@ -68,8 +69,7 @@ export const desktopWatchAction = Effect.fn("DesktopWatch.action")(function* (
   }
 
   const id = ScheduledTaskId.make(receipt.id);
-  if (yield* tasks.find(id))
-    return yield* Effect.fail(new Error("This check was already registered."));
+  if (yield* tasks.find(id)) return yield* desktopFault("This check was already registered.");
   const ru = criteria.language === "ru";
   const result = yield* tasks.upsert({
     id,

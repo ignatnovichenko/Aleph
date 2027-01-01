@@ -1,3 +1,4 @@
+import { desktopFault, desktopFailure } from "./DesktopFault.ts";
 import type {
   DesktopBoard,
   DesktopDecision,
@@ -20,7 +21,7 @@ const boardFor = Effect.fn("ComputerUse.pocketBoard")(function* (
   const read = (cursor?: string) =>
     Effect.tryPromise({
       try: (signal) => service.desktopBoard!(cursor, signal),
-      catch: (error) => error,
+      catch: desktopFailure,
     });
   const reply = (decision: DesktopDecision) =>
     Effect.tryPromise({
@@ -29,7 +30,7 @@ const boardFor = Effect.fn("ComputerUse.pocketBoard")(function* (
           decision,
           action.kind === "pause" || action.kind === "take" ? action : undefined,
         ),
-      catch: (error) => error,
+      catch: desktopFailure,
     });
   switch (action.kind) {
     case "list":
@@ -45,7 +46,7 @@ const boardFor = Effect.fn("ComputerUse.pocketBoard")(function* (
       // No ambient session, silent input or shared grant. A second tap keeps
       // the same message receipt, and may not replace an active conversation.
       if (action.mode === "together" && !action.anchor.trim())
-        return yield* Effect.fail(new Error("Choose a visible document."));
+        return yield* desktopFault("Choose a visible document.");
       return yield* startDesktopAssignment(
         {
           ...service,
@@ -87,7 +88,7 @@ export const desktopPocket = Effect.fn("ComputerUse.desktopPocket")(function* (
   const board: DesktopBoard = yield* boardFor(service, settingsPath, action);
   const config = yield* Effect.tryPromise({
     try: async () => (await service.snapshot()).settings,
-    catch: (error) => error,
+    catch: desktopFailure,
   }).pipe(Effect.orElseSucceed(() => null));
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   const pending = board.pending.filter((item) => item.until > now);

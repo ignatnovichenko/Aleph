@@ -6,6 +6,12 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
 import { WorkControl, WorkState } from "./workforce.ts";
+import {
+  WorkspaceBatchRequest,
+  WorkspaceBatchResponse,
+  WorkspaceResultsRequest,
+  WorkspaceResultsResponse,
+} from "./workspaceOperations.ts";
 import { LabRequest, LabResponse } from "./workspaceLab.ts";
 import { DecisionImpactRequest, DecisionImpactResponse } from "./decisionImpact.ts";
 import { StaffQuery, StaffSnapshot, StaffAction } from "./workforce.ts";
@@ -611,6 +617,8 @@ export const BOTS_RPC_METHODS = {
   workspaceOffer: `${BOTS_RPC_NAMESPACE}.workspaceOffer`,
   workspaceAccess: `${BOTS_RPC_NAMESPACE}.workspaceAccess`,
   workspaceChat: `${BOTS_RPC_NAMESPACE}.workspaceChat`,
+  workspaceBatch: `${BOTS_RPC_NAMESPACE}.workspaceBatch`,
+  workspaceResults: `${BOTS_RPC_NAMESPACE}.workspaceResults`,
   standingWorkspace: `${BOTS_RPC_NAMESPACE}.standingWorkspace`,
   staff: `${BOTS_RPC_NAMESPACE}.staff`,
   workControl: `${BOTS_RPC_NAMESPACE}.workControl`,
@@ -750,6 +758,16 @@ export const BotsRpcGroup = RpcGroup.make(
   Rpc.make(BOTS_RPC_METHODS.workspaceChat, {
     payload: WorkspaceChatRequest,
     success: WorkspaceChat,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.workspaceBatch, {
+    payload: WorkspaceBatchRequest,
+    success: WorkspaceBatchResponse,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.workspaceResults, {
+    payload: WorkspaceResultsRequest,
+    success: WorkspaceResultsResponse,
     error: TaskError,
   }),
   Rpc.make(BOTS_RPC_METHODS.standingWorkspace, {

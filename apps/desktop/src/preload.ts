@@ -337,6 +337,31 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   companyWork: (request) => ipcRenderer.invoke(IpcChannels.ALEPH_COMPANY_WORK, request),
   alephLocalWindows: (includeTitles) =>
     ipcRenderer.invoke(IpcChannels.ALEPH_LOCAL_WINDOWS, includeTitles),
+  ...(clientPlatform === "linux"
+    ? ({
+        alephBrowser: (command) => ipcRenderer.invoke(IpcChannels.ALEPH_BROWSER, command),
+        onAlephBrowser: (listen) => {
+          const receive = (
+            _event: Electron.IpcRendererEvent,
+            value: Parameters<typeof listen>[0],
+          ) => listen(value);
+          ipcRenderer.on(IpcChannels.ALEPH_BROWSER, receive);
+          return () => {
+            ipcRenderer.removeListener(IpcChannels.ALEPH_BROWSER, receive);
+          };
+        },
+      } satisfies Pick<DesktopBridge, "alephBrowser" | "onAlephBrowser">)
+    : {}),
+  setAlephPulse: (state) => ipcRenderer.send(IpcChannels.ALEPH_PULSE, state),
+  meterAlephPulse: (level) => ipcRenderer.send(IpcChannels.ALEPH_PULSE, level),
+  onAlephPulse: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, action: Parameters<typeof listener>[0]) =>
+      listener(action);
+    ipcRenderer.on(IpcChannels.ALEPH_PULSE, receive);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.ALEPH_PULSE, receive);
+    };
+  },
   setAlephBar: (setup) => ipcRenderer.invoke(IpcChannels.ALEPH_BAR_SETUP, setup),
   onAlephStopWork: (listener) => {
     const stop = () => listener();

@@ -1,3 +1,4 @@
+import "./aleph-pulse-preload.ts";
 import { ipcRenderer } from "electron";
 import { showInputReview } from "./aleph-bar-review.ts";
 import type { AlephBarSetup } from "@t3tools/contracts/ipc";
@@ -258,7 +259,7 @@ ipcRenderer.once(
                     : "Check window and try again";
             });
             ipcRenderer.send(ALEPH_BAR_PRIVATE, "point");
-            setTimeout(() => {
+            window.setTimeout(() => {
               if (point.disabled) {
                 point.textContent = showLabel;
                 point.disabled = false;

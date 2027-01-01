@@ -1204,6 +1204,43 @@ export type AlephBarReview = {
   preview: string;
 };
 
+/** Native, local-only work strip. No bridge or permission token is exposed to its window. */
+export type AlephPulse = {
+  readonly scope: string;
+  readonly ru: boolean;
+  readonly project: string;
+  readonly lead: string;
+  readonly working: number;
+  readonly waiting: number;
+  readonly position: number;
+  readonly total: number;
+  readonly item: string;
+  readonly title: string;
+  readonly preview: string;
+  readonly voice: "off" | "ready" | "recording" | "busy";
+  readonly note: string;
+  readonly busy: boolean;
+  readonly paused: boolean;
+  readonly allowPause: boolean;
+  readonly update?: { readonly id: number; readonly text: string } | undefined;
+};
+export type AlephPulseAction = {
+  readonly scope: string;
+  readonly action:
+    | "close"
+    | "message"
+    | "voice"
+    | "cancel"
+    | "view"
+    | "inbox"
+    | "lead"
+    | "pause"
+    | "previous"
+    | "next";
+  readonly item: string;
+  readonly text: string;
+};
+
 export type AlephBarCommand =
   | {
       readonly kind: "answer";
@@ -1247,7 +1284,43 @@ export type ExcelReceipt = {
 };
 export type ExcelReadError = "unavailable" | "disabled" | "closed" | "declined" | "busy" | "range";
 
+export type TabField = {
+  id: string;
+  label: string;
+  max: number;
+  state?: "inserted" | "changed" | "check";
+};
+export type TabShare = {
+  token: string;
+  origin: string;
+  excerpt: string;
+  note: string;
+  fields: TabField[];
+  until: number;
+  sent?: boolean;
+};
+export type BrowserSnapshot = {
+  enabled: boolean;
+  folder: string;
+  scope: string;
+  tabs: TabShare[];
+  error?: "unsupported" | "busy" | "disconnected" | "setup" | "changed";
+};
+export type BrowserCommand =
+  | { kind: "connect"; scope: string }
+  | { kind: "disconnect" | "remove" | "status" | "folder" }
+  | { kind: "drop"; token: string; scope: string }
+  | {
+      kind: "draft";
+      token: string;
+      scope: string;
+      answer: string;
+      values: { id: string; value: string }[];
+    };
+
 export interface DesktopBridge {
+  alephBrowser?: (command: BrowserCommand) => Promise<BrowserSnapshot>;
+  onAlephBrowser?: (listen: (value: BrowserSnapshot) => void) => () => void;
   readExcelSelection?: (
     language: "ru" | "en",
   ) => Promise<{ selection: ExcelSelection } | { error: ExcelReadError }>;
@@ -1259,6 +1332,9 @@ export interface DesktopBridge {
     accessibility: boolean | null;
     windows: ReadonlyArray<{ app: string; title: string }>;
   }>;
+  setAlephPulse?: (state: AlephPulse | null) => void;
+  meterAlephPulse?: (level: number) => void;
+  onAlephPulse?: (listener: (action: AlephPulseAction) => void) => () => void;
   setAlephBar?: (setup: AlephBarSetup | null) => Promise<boolean | "launcher">;
   onAlephStopWork?: (listener: () => void) => () => void;
   onAlephBar?: (listener: (command: AlephBarCommand) => void) => () => void;

@@ -30,6 +30,7 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import { bindExcelSelection } from "./ExcelSelection.ts";
 import { bindCompanyInbox } from "./CompanyInbox.ts";
+import { bindAlephBrowser } from "./AlephBrowser.ts";
 import { bindAlephBar } from "./AlephBar.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
@@ -1381,6 +1382,13 @@ export const make = Effect.gen(function* () {
 
     // Desktop IPC only answers the main window, so register it before its renderer can call in.
     yield* electronWindow.setMain(window);
+    const closeTabs =
+      environment.platform === "linux"
+        ? bindAlephBrowser(window, environment.resourcesPath, [
+            getDesktopOrigin(environment.isDevelopment),
+            ...Option.toArray(Option.map(environment.devServerUrl, (url) => url.origin)),
+          ])
+        : undefined;
     const closeCompany = bindCompanyInbox(window, [
       getDesktopOrigin(environment.isDevelopment),
       ...Option.toArray(Option.map(environment.devServerUrl, (url) => url.origin)),
@@ -1417,6 +1425,7 @@ export const make = Effect.gen(function* () {
     }
 
     window.on("closed", () => {
+      closeTabs?.();
       closeCompany();
       releaseExcel?.close();
       unbindAlephBar();

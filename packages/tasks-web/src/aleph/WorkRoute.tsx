@@ -34,6 +34,7 @@ export default function WorkRoute() {
       ])}
       environmentId={environmentId}
       view={search.view}
+      focusProject={typeof search.deskProject === "string" ? search.deskProject : undefined}
       follow={
         search.view === "workspaces" &&
         typeof search.followCase === "string" &&
@@ -56,12 +57,14 @@ export default function WorkRoute() {
 function WorkRouteContent({
   environmentId,
   view,
+  focusProject,
   follow,
   token,
   desktop,
 }: {
   environmentId: EnvironmentId;
   view: unknown;
+  focusProject: string | undefined;
   follow: { id: string; project: string } | undefined;
   token: string;
   desktop: { id: string; project: string } | undefined;
@@ -96,6 +99,7 @@ function WorkRouteContent({
   return (
     <WorkCenter
       initial={page}
+      focusProject={focusProject}
       follow={follow}
       desktop={desktop}
       capture={capture?.environmentId === environmentId && page === "workspaces" ? capture : null}

@@ -28,7 +28,7 @@ export function rowOrigin(address: string, values: Grid) {
 // Plain Excel clipboard text. Honor doubled quotes, embedded line breaks,
 // empty trailing fields and CRLF. Never parse HTML, formulas or file paths.
 // Refuse a ragged rectangle rather than quietly shifting source addresses.
-export function readPastedRows(text: string): ReadRows {
+export function readPastedRows(text: string, separator: "\t" | "," | ";" = "\t"): ReadRows {
   if (text.length > 2000000) return { error: "size" };
   const rows: string[][] = [];
   let row: string[] = [],
@@ -53,7 +53,7 @@ export function readPastedRows(text: string): ReadRows {
       }
       continue;
     }
-    if (char === "\t" || char === "\n") {
+    if (char === separator || char === "\n") {
       if (++cells > CELL_LIMIT || row.length >= 512) return { error: "size" };
       row.push(cell);
       cell = "";

@@ -25,6 +25,7 @@ import {
 } from "../computerUse/ComputerUseService.ts";
 import { desktopWatchAction } from "./DesktopWatchRpc.ts";
 import { startDesktopAssignment, desktopReply } from "./DesktopAssignment.ts";
+import { localSuggestion } from "./LocalSuggestion.ts";
 import { desktopPocket } from "./DesktopPocket.ts";
 import { updateSettingsSection } from "../settings/ComputerUseSettingsFile.ts";
 
@@ -112,6 +113,17 @@ const rpcError = (cause: unknown) =>
     message: cause instanceof Error ? cause.message : String(cause),
   });
 
+// The RPCs return a typed, redacted error. Upstream causes can contain page text,
+// credentials and local filenames, so never serialize or log them here.
+const pocketFailure = new ComputerUseRpcError({
+  message: "Check the computer and the current request.",
+});
+const suggestionFailure = new ComputerUseRpcError({
+  message: "Isolated suggestion unavailable. Check the selected Codex provider and project.",
+});
+const toReply = <A, E, R>(operation: Effect.Effect<A, E, R>, redact?: ComputerUseRpcError) =>
+  operation.pipe(Effect.mapError(redact ? () => redact : rpcError));
+
 const runtimeAction = Effect.fn("ComputerUseRpc.runtimeAction")(function* (
   action: (services: RuntimeServices) => Promise<unknown>,
 ) {
@@ -130,6 +142,7 @@ export const COMPUTER_USE_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
   requiredScopes: {
     [COMPUTER_USE_RPC_METHODS.desktopPocket]: AuthOrchestrationOperateScope,
     [COMPUTER_USE_RPC_METHODS.snapshot]: AuthOrchestrationReadScope,
+    [COMPUTER_USE_RPC_METHODS.localSuggestion]: AuthOrchestrationOperateScope,
     [COMPUTER_USE_RPC_METHODS.desktopReply]: AuthOrchestrationOperateScope,
     [COMPUTER_USE_RPC_METHODS.desktopBoard]: AuthOrchestrationOperateScope,
     [COMPUTER_USE_RPC_METHODS.desktopDecide]: AuthOrchestrationOperateScope,
@@ -148,35 +161,34 @@ export const COMPUTER_USE_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
   handlers: ({ currentSessionId }) =>
     ComputerUseRpcGroup.toLayer(
       ComputerUseRpcGroup.of({
-        [COMPUTER_USE_RPC_METHODS.desktopPocket]: ({ sessionId, action }) =>
-          Effect.gen(function* () {
+        [COMPUTER_USE_RPC_METHODS.desktopPocket]: Effect.fn("ComputerUseRpc.desktopPocket")(
+          function* ({
+            sessionId,
+            action,
+          }: {
+            sessionId: string;
+            action: Parameters<typeof desktopPocket>[2];
+          }) {
             if (currentSessionId !== sessionId)
               return yield* new ComputerUseRpcError({ message: "The session changed." });
             const { computerUse, settingsPath } = yield* runtimeServices;
-            return yield* desktopPocket(computerUse, settingsPath, action).pipe(
-              // Never forward diagnostics, typed text, arguments or local
-              // paths from a failed host request to the paired device.
-              Effect.mapError(
-                () =>
-                  new ComputerUseRpcError({
-                    message: "Check the computer and the current request.",
-                  }),
-              ),
-            );
-          }),
+            return yield* toReply(desktopPocket(computerUse, settingsPath, action), pocketFailure);
+          },
+        ),
         [COMPUTER_USE_RPC_METHODS.snapshot]: () => runtimeAction(async () => undefined),
+        [COMPUTER_USE_RPC_METHODS.localSuggestion]: (input) =>
+          toReply(localSuggestion(input), suggestionFailure),
         [COMPUTER_USE_RPC_METHODS.desktopReply]: (input) =>
-          Effect.flatMap(ComputerUseService, (svc) => desktopReply(svc, input)).pipe(
-            Effect.mapError(rpcError),
-          ),
-        [COMPUTER_USE_RPC_METHODS.desktopBoard]: ({ cursor }) =>
-          Effect.gen(function* () {
+          Effect.flatMap(ComputerUseService, (svc) => toReply(desktopReply(svc, input))),
+        [COMPUTER_USE_RPC_METHODS.desktopBoard]: Effect.fn("ComputerUseRpc.desktopBoard")(
+          function* ({ cursor }: { cursor?: string | undefined }) {
             const { computerUse } = yield* runtimeServices;
             return yield* Effect.tryPromise({
               try: (signal) => computerUse.desktopBoard!(cursor, signal),
               catch: rpcError,
             });
-          }),
+          },
+        ),
         [COMPUTER_USE_RPC_METHODS.screen]: ({ action }) =>
           Effect.flatMap(ComputerUseService, (svc) =>
             Effect.tryPromise({
@@ -184,23 +196,27 @@ export const COMPUTER_USE_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
               catch: rpcError,
             }),
           ),
-        [COMPUTER_USE_RPC_METHODS.desktopWatch]: ({ action }) =>
-          Effect.gen(function* () {
+        [COMPUTER_USE_RPC_METHODS.desktopWatch]: Effect.fn("ComputerUseRpc.desktopWatch")(
+          function* ({ action }: { action: Parameters<typeof desktopWatchAction>[1] }) {
             const { computerUse } = yield* runtimeServices;
-            return yield* desktopWatchAction(computerUse, action).pipe(Effect.mapError(rpcError));
-          }),
-        [COMPUTER_USE_RPC_METHODS.desktopDecide]: ({ decision }) =>
-          Effect.gen(function* () {
+            return yield* toReply(desktopWatchAction(computerUse, action));
+          },
+        ),
+        [COMPUTER_USE_RPC_METHODS.desktopDecide]: Effect.fn("ComputerUseRpc.desktopDecide")(
+          function* ({
+            decision,
+          }: {
+            decision: Parameters<NonNullable<ComputerUseServiceShape["desktopDecide"]>>[0];
+          }) {
             const { computerUse, settingsPath } = yield* runtimeServices;
             if (decision.kind === "start")
-              return yield* startDesktopAssignment(computerUse, decision, settingsPath).pipe(
-                Effect.mapError(rpcError),
-              );
+              return yield* toReply(startDesktopAssignment(computerUse, decision, settingsPath));
             return yield* Effect.tryPromise({
               try: () => computerUse.desktopDecide!(decision),
               catch: rpcError,
             });
-          }),
+          },
+        ),
         [COMPUTER_USE_RPC_METHODS.openBrowser]: ({ url }) =>
           runtimeAction((services) =>
             services.browser.openLoginWindow(url === undefined ? {} : { url }),

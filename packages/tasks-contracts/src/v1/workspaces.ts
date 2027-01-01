@@ -17,8 +17,10 @@ import { canReceiveTeamTask } from "./leadDirections.ts";
 import { TaskId } from "./tasks.ts";
 import { StationApp } from "./workforce.ts";
 import { SavedWorkspaceRows, WorkspaceRows } from "./workspaceRows.ts";
+import { BatchSummary, WorkspaceReviewCopy } from "./workspaceOperations.ts";
 import { WorkspaceConsultation } from "./workspaceChat.ts";
 export * from "./workspaceRows.ts";
+export * from "./workspaceOperations.ts";
 export * from "./workspaceChat.ts";
 
 const Key = TrimmedNonEmptyString.check(Schema.isPattern(/^[a-zA-Z0-9_-]{8,100}$/));
@@ -212,6 +214,8 @@ const DesktopCheck = Schema.Struct({
 });
 export type WorkspaceCheck = typeof DesktopCheck.Type;
 const Review = Schema.Struct({
+  ownerReview: Schema.optional(WorkspaceReviewCopy),
+  original: Schema.optional(Schema.String),
   reports: Schema.optional(Schema.Array(ParallelResult)),
   stage: NonNegativeInt,
   taskId: TaskId,
@@ -246,6 +250,17 @@ export const CaseHeader = Schema.Struct({
 });
 export type CaseHeader = typeof CaseHeader.Type;
 export const WorkspaceCase = Schema.Struct({
+  ownerReview: Schema.optional(WorkspaceReviewCopy),
+  savedReviews: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        stage: NonNegativeInt,
+        taskId: TaskId,
+        at: IsoDateTime,
+        review: WorkspaceReviewCopy,
+      }),
+    ),
+  ),
   // Only an explicit whole-case correction is shared with the remaining steps.
   corrections: Schema.optional(
     Schema.Array(
@@ -298,6 +313,37 @@ export const WorkspaceCase = Schema.Struct({
   ),
 });
 export type WorkspaceCase = typeof WorkspaceCase.Type;
+
+export function workspaceResult(record: WorkspaceCase) {
+  const result = record.phase === "done" ? record.history.at(-1)?.result : record.pending?.result;
+  return result === undefined ? undefined : (record.ownerReview?.text ?? result);
+}
+
+// These are the only stored sources that an independent reviewer may
+// receive. File keys resolve against the case snapshot, never the live method.
+export function workspaceReviewSources(record: WorkspaceCase) {
+  const stage = record.stages[record.current]!;
+  const entries: { key: string; name: string; text?: string; file?: WorkspaceFile }[] = [];
+  if (record.instructions.trim())
+    entries.push({ key: "brief", name: record.name, text: record.instructions });
+  const done = record.phase === "done";
+  const previous = record.history.at(done ? -2 : -1);
+  if (previous?.result.trim() && (previous.stage === record.current || stage.receivePrevious))
+    entries.push({
+      key: "previous",
+      name: record.stages[previous.stage]!.name,
+      text: previous.result,
+    });
+  const check = done ? record.history.at(-1)?.check : record.check;
+  if (check?.quote) entries.push({ key: "app", name: check.agentName, text: check.quote.text });
+  for (const i of stage.files) {
+    const file = record.files[i];
+    if (file) entries.push({ key: "file:" + i, name: file.name, file });
+  }
+  for (const [i, file] of stage.templates.entries())
+    entries.push({ key: "template:" + i, name: file.name, file });
+  return entries;
+}
 
 /** References are scoped to this stage, including only a quote the owner
  * explicitly copied from its linked desktop check. No arbitrary URLs or paths. */
@@ -438,6 +484,7 @@ export const WorkspaceAccessRequest = Schema.Struct({
 export type WorkspaceAccessRequest = typeof WorkspaceAccessRequest.Type;
 
 export const WorkspaceIndex = Schema.Struct({
+  batches: Schema.optional(Schema.Array(BatchSummary)),
   access: Schema.optional(Schema.Array(WorkspaceAccess)),
   standing: Schema.optional(Schema.Array(Standing)),
   nativeSkills: Schema.optional(Schema.Boolean),

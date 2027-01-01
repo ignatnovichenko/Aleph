@@ -1,3 +1,4 @@
+import { agentParcel, sourceProps, targetProps } from "../aleph/relay.ts";
 import {
   lazy,
   Suspense,
@@ -434,6 +435,7 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
     else void navigate(workPage(createOn, "setup"));
   };
   const [intake, setIntake] = useState<WorkIntake | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one owner for the active intake listener.
   useEffect(() => {
     if (intake) return;
     return onWorkIntake((input) => setIntake(input));
@@ -466,57 +468,62 @@ export function BotsSection({ lists }: { readonly lists: ReadonlyArray<BotSectio
             <SidebarMenu>
               {(lead || (allowSetup && canWrite)) && (
                 <SidebarMenuItem>
-                  <button
-                    className={cn(
-                      SIDEBAR_LIST_ROW,
-                      (lead && isActive(createOn, lead)) || screen === "setup"
-                        ? SIDEBAR_LIST_ROW_ACTIVE
-                        : SIDEBAR_LIST_ROW_REST,
-                    )}
-                    onClick={openLead}
-                    title={lead ? lead.agent.name : gt`Set up a lead agent`}
-                    aria-label={gt`Lead agent`}
-                  >
-                    <span className={SIDEBAR_BOT_FACE_SLOT}>
-                      {lead ? (
-                        <BotAvatar
-                          id={lead.agent.id}
-                          appearance={lead.appearance}
-                          state="idle"
-                          size={18}
-                        />
-                      ) : (
-                        <StarIcon className="size-4" />
+                  <SidebarCompactTooltip label={lead ? lead.agent.name : gt`Set up a lead agent`}>
+                    <button
+                      className={cn(
+                        SIDEBAR_LIST_ROW,
+                        (lead && isActive(createOn, lead)) || screen === "setup"
+                          ? SIDEBAR_LIST_ROW_ACTIVE
+                          : SIDEBAR_LIST_ROW_REST,
                       )}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate font-medium [[data-sidebar-compact=true]_&]:hidden">
-                      {lead ? gt`Lead agent` : gt`Set up a lead agent`}
-                    </span>
-                    {lead && (
-                      <span className="max-w-[35%] truncate text-xs text-sidebar-muted-foreground [[data-sidebar-compact=true]_&]:hidden">
-                        {lead.agent.name}
+                      onClick={openLead}
+
+                      aria-label={gt`Lead agent`}
+                    >
+                      <span className={SIDEBAR_BOT_FACE_SLOT}>
+                        {lead ? (
+                          <BotAvatar
+                            id={lead.agent.id}
+                            appearance={lead.appearance}
+                            state="idle"
+                            size={18}
+                          />
+                        ) : (
+                          <StarIcon className="size-4" />
+                        )}
                       </span>
-                    )}
-                  </button>
+                      <span className="min-w-0 flex-1 truncate font-medium [[data-sidebar-compact=true]_&]:hidden">
+                        {lead ? gt`Lead agent` : gt`Set up a lead agent`}
+                      </span>
+                      {lead && (
+                        <span className="max-w-[35%] truncate text-xs text-sidebar-muted-foreground [[data-sidebar-compact=true]_&]:hidden">
+                          {lead.agent.name}
+                        </span>
+                      )}
+                    </button>
+                  </SidebarCompactTooltip>
                 </SidebarMenuItem>
               )}
               {tabs.map(({ key, title, Icon }) => (
                 <SidebarMenuItem key={key}>
-                  <button
-                    title={title}
-                    aria-label={title}
-                    className={cn(
-                      SIDEBAR_LIST_ROW,
-                      screen === key ? SIDEBAR_LIST_ROW_ACTIVE : SIDEBAR_LIST_ROW_REST,
-                    )}
-                    aria-current={screen === key ? "page" : undefined}
-                    onClick={() => void navigate(workPage(createOn, key))}
-                  >
-                    <span className={SIDEBAR_BOT_FACE_SLOT}>
-                      <Icon className="size-[17px] stroke-[1.65]" />
-                    </span>
-                    <span className="truncate [[data-sidebar-compact=true]_&]:hidden">{title}</span>
-                  </button>
+                  <SidebarCompactTooltip label={title}>
+                    <button
+                      aria-label={title}
+                      className={cn(
+                        SIDEBAR_LIST_ROW,
+                        screen === key ? SIDEBAR_LIST_ROW_ACTIVE : SIDEBAR_LIST_ROW_REST,
+                      )}
+                      aria-current={screen === key ? "page" : undefined}
+                      onClick={() => void navigate(workPage(createOn, key))}
+                    >
+                      <span className={SIDEBAR_BOT_FACE_SLOT}>
+                        <Icon className="size-[17px] stroke-[1.65]" />
+                      </span>
+                      <span className="truncate [[data-sidebar-compact=true]_&]:hidden">
+                        {title}
+                      </span>
+                    </button>
+                  </SidebarCompactTooltip>
                 </SidebarMenuItem>
               ))}
             </SidebarMenu>
@@ -784,26 +791,40 @@ export function BotRow({
     <>
       {name}
       {desktopHere && canRename && renaming === null && (active || bot.lead?.selected) ? (
-        <button
-          type="button"
-          className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
-          aria-label={gt`Work in an app`}
-          title={gt`Work in an app`}
-          onClick={() => openDesktopControl({ environmentId, threadId: bot.threadId })}
-        >
-          <MonitorIcon className="size-3.5" />
-        </button>
+        <Tooltip disabled={dragging}>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                aria-label={gt`Work in an app`}
+
+                onClick={() => openDesktopControl({ environmentId, threadId: bot.threadId })}
+              >
+                <MonitorIcon className="size-3.5" />
+              </button>
+            }
+          />
+          <TooltipPopup side="top">{gt`Work in an app`}</TooltipPopup>
+        </Tooltip>
       ) : null}
       {bot.lead?.selected && renaming === null ? (
-        <button
-          type="button"
-          className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={gt`Lead agent directions`}
-          title={gt`Lead agent directions`}
-          onClick={() => setDirectionsOpen(true)}
-        >
-          <StarIcon aria-hidden className="size-3 fill-current" />
-        </button>
+        <Tooltip disabled={dragging}>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label={gt`Lead agent directions`}
+
+                onClick={() => setDirectionsOpen(true)}
+              >
+                <StarIcon aria-hidden className="size-3 fill-current" />
+              </button>
+            }
+          />
+          <TooltipPopup side="top">{gt`Lead agent directions`}</TooltipPopup>
+        </Tooltip>
       ) : null}
       {spokenStatus ? <span className="sr-only">{spokenStatus}</span> : null}
     </>
@@ -842,6 +863,9 @@ export function BotRow({
                 aria-current={active ? "page" : undefined}
                 data-sidebar-list-row=""
                 data-bot-two-line={twoLine ? "" : undefined}
+                {...(bot.agent.enabled && !bot.agent.archivedAt && renaming === null
+                  ? targetProps(agentParcel(environmentId, bot))
+                  : {})}
                 className={cn(
                   twoLine ? BOT_TWO_LINE_ROW : SIDEBAR_LIST_ROW,
                   active ? SIDEBAR_LIST_ROW_ACTIVE : SIDEBAR_LIST_ROW_REST,
@@ -866,14 +890,35 @@ export function BotRow({
                 }}
               >
                 {/* Switching styles moves nothing: each layout's slot keeps its size. */}
-                <span className={twoLine ? SIDEBAR_BOT_ROW_FACE_SLOT : SIDEBAR_BOT_FACE_SLOT}>
-                  <BotAvatar
-                    id={bot.agent.id}
-                    appearance={bot.appearance}
-                    state={status.state}
-                    size={20}
+                <Tooltip
+                  disabled={
+                    dragging || !bot.agent.enabled || !!bot.agent.archivedAt || renaming !== null
+                  }
+                >
+                  <TooltipTrigger
+                    render={
+                      <span
+                        {...(bot.agent.enabled && !bot.agent.archivedAt && renaming === null
+                          ? sourceProps(agentParcel(environmentId, bot))
+                          : {})}
+                        onPointerDown={(event) => {
+                          if (event.pointerType === "mouse" && event.button === 0)
+                            event.stopPropagation();
+                        }}
+
+                        className={twoLine ? SIDEBAR_BOT_ROW_FACE_SLOT : SIDEBAR_BOT_FACE_SLOT}
+                      >
+                        <BotAvatar
+                          id={bot.agent.id}
+                          appearance={bot.appearance}
+                          state={status.state}
+                          size={20}
+                        />
+                      </span>
+                    }
                   />
-                </span>
+                  <TooltipPopup side="top">{gt`Drag the portrait to a document, task or another agent`}</TooltipPopup>
+                </Tooltip>
                 {twoLine ? (
                   <span className={BOT_ROW_TEXT}>
                     <span className="flex h-5 items-center gap-2">

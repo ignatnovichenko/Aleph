@@ -47,6 +47,18 @@ function PauseStrip({ children }: { readonly children: ReactNode }) {
   return pane ? createPortal(strip, pane) : strip;
 }
 const signal = "aleph-pause-work";
+let pulsePaused = false;
+const pauseObservers = new Set<() => void>();
+function observePause(listener: () => void) {
+  pauseObservers.add(listener);
+  return () => {
+    pauseObservers.delete(listener);
+  };
+}
+const checkPause = () => pulsePaused;
+export function usePauseStatus() {
+  return useSyncExternalStore(observePause, checkPause, checkPause);
+}
 export function PauseButton({ environmentId }: { environmentId: EnvironmentId }) {
   const gt = useGT();
   const primary = usePrimaryEnvironmentId();
@@ -140,6 +152,11 @@ function Control({ environmentId }: { environmentId: EnvironmentId }) {
   }, [allowed, checking, active, paused]);
   const busy = pending === "pause" || pending === "resume";
   const receipt = state?.receipt;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the native strip in sync with this single, authoritative control feed.
+  useEffect(() => {
+    pulsePaused = paused;
+    for (const notify of pauseObservers) notify();
+  }, [paused]);
   if (!allowed || (!busy && !receipt && !error)) return null;
   return (
     <PauseStrip>

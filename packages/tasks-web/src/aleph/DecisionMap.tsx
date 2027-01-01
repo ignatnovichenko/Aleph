@@ -1,3 +1,5 @@
+import { DecisionProjection } from "./DecisionProjection.tsx";
+import type { Row } from "./workCenterModel.ts";
 import { useState, useRef } from "react";
 import { useGT } from "gt-react";
 import {
@@ -34,6 +36,8 @@ import { useOpenArtifact } from "../artifacts/ui/openArtifact.ts";
 const states = ["sent", "risk", "work", "pending", "future", "done"] as const;
 
 export default function DecisionMap({
+  rows,
+  origin,
   projectId,
   environmentId,
   projectName,
@@ -42,6 +46,8 @@ export default function DecisionMap({
   refresh,
   close,
 }: {
+  readonly rows: readonly Row[];
+  readonly origin?: Row | undefined;
   readonly projectId: ProjectId;
   readonly environmentId: EnvironmentId;
   readonly projectName: string;
@@ -52,7 +58,8 @@ export default function DecisionMap({
 }) {
   const gt = useGT();
   const artifact = useOpenArtifact();
-  const [old, from] = useState(""),
+  const [board, project] = useState(!!origin);
+  const [old, from] = useState(() => origin?.title.slice(0, 220) ?? ""),
     [next, to] = useState("");
   const [data, setData] = useState<DecisionImpactResponse | null>(null);
   const [plan, select] = useState<ImpactChoice[]>([]);
@@ -206,7 +213,15 @@ export default function DecisionMap({
       });
       setData(response);
       select([]);
-      show(null);
+      show(
+        origin
+          ? (response.found.find(
+              (i) =>
+                (i.kind === "task" && i.id === origin.task?.id) ||
+                (i.kind === "case" && i.id === origin.process?.id),
+            )?.key ?? null)
+          : null,
+      );
       confirm(false);
       if (apply) refresh();
     } catch (cause) {
@@ -282,11 +297,31 @@ export default function DecisionMap({
         if (!v && !lock.current) close();
       }}
     >
-      <DialogPopup className="w-[min(96vw,1000px)] max-w-[1000px]">
+      <DialogPopup
+        className={
+          board ? "w-[min(96vw,1250px)] max-w-[1250px]" : "w-[min(96vw,1000px)] max-w-[1000px]"
+        }
+      >
         <DialogHeader className="pe-12">
           <DialogTitle className="flex items-center gap-2 text-base">
             <CombineIcon className="size-4" />
             {gt`Decision impact`}
+            {data && !data.results.length && !review && data.found.length > 0 && (
+              <span className="ms-auto flex gap-1">
+                <Button
+                  size="xs"
+                  variant={board ? "ghost" : "outline"}
+                  aria-pressed={!board}
+                  onClick={() => project(false)}
+                >{gt`List`}</Button>
+                <Button
+                  size="xs"
+                  variant={board ? "outline" : "ghost"}
+                  aria-pressed={board}
+                  onClick={() => project(true)}
+                >{gt`Board preview`}</Button>
+              </span>
+            )}
           </DialogTitle>
           <DialogDescription className="truncate">
             {projectName} · {gt`Find work that may rely on information that has changed.`}
@@ -339,6 +374,16 @@ export default function DecisionMap({
                       const item = lookup.get(p.key)!;
                       return (
                         <div key={p.key} className="border-t pt-2">
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            className="float-end"
+                            disabled={busy}
+                            onClick={() => {
+                              toggle(item, p.action);
+                              if (plan.length === 1) confirm(false);
+                            }}
+                          >{gt`Exclude`}</Button>
                           <p className="font-medium wrap-anywhere">
                             {item.title} · {action[p.action]}
                           </p>
@@ -355,6 +400,24 @@ export default function DecisionMap({
                       );
                     })}
                   </div>
+                ) : active && board ? (
+                  <DecisionProjection
+                    chosen={active.key}
+                    select={show}
+                    rows={rows}
+                    items={items}
+                    plan={plan}
+                    actions={action}
+                    descriptions={description}
+                    busy={busy}
+                    previous={previous}
+                    next={replacement}
+                    inspect={(key) => {
+                      project(false);
+                      show(key);
+                    }}
+                    toggle={toggle}
+                  />
                 ) : active ? (
                   <div className="grid border-t sm:grid-cols-[40%_60%]">
                     <div

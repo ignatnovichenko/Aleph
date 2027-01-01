@@ -31,6 +31,8 @@ import { DocumentText } from "../../../../apps/server/src/provider/DocumentText.
 import { makeWorkspaceSkills } from "./WorkspaceSkills.ts";
 import { isWorkspaceQuestion } from "./WorkspaceGuard.ts";
 
+const decodeSkill = Schema.decodeEffect(Schema.fromJsonString(WorkspaceSkill));
+const isAttachment = Schema.is(AgentChatFileAttachment);
 const decode = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(AgentChatFileAttachment)),
 );
@@ -68,7 +70,7 @@ export const makeWorkspaceFiles = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, storage.value),
       Effect.provideService(
         DocumentText,
-        Option.getOrElse(documents, () => ({ ensure: () => Effect.succeed(undefined) })),
+        Option.getOrElse(documents, () => ({ ensure: () => Effect.void })),
       ),
       Effect.mapError(missing),
     );
@@ -114,12 +116,7 @@ export const makeWorkspaceFiles = Effect.gen(function* () {
          AND c.phase='running' AND c.project_id=${task.projectId} AND w.description=${task.description}`;
     if (!stage) return yield* missing();
     const skill = stage.skill
-      ? yield* lookupSkill(
-          task.projectId,
-          agent,
-          yield* Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceSkill))(stage.skill),
-          true,
-        )
+      ? yield* lookupSkill(task.projectId, agent, yield* decodeSkill(stage.skill), true)
       : undefined;
     const files = yield* decode(stage.files);
     if (!files.length && !stage.body)
@@ -143,7 +140,7 @@ export const makeWorkspaceFiles = Effect.gen(function* () {
       const path = resolveAttachmentPath({ attachmentsDir: dir, attachment });
       if (
         !path ||
-        !Schema.is(AgentChatFileAttachment)(attachment) ||
+        !isAttachment(attachment) ||
         getProviderAttachmentLimitError([...files, attachment])
       )
         return yield* missing();
@@ -179,5 +176,35 @@ export const makeWorkspaceFiles = Effect.gen(function* () {
     );
     return { brief: stage.brief, attachments: [...attachments, ...generated], skill };
   });
-  return { claim, release, deliver, lookupSkill };
+  // Only a previously claimed case file reaches this boundary. Use Up's
+  // existing text extraction for documents, never a path from the requester.
+  const sourceText = Effect.fn("WorkspaceFiles.sourceText")(function* (file: WorkspaceFile) {
+    if (Option.isNone(config) || Option.isNone(storage)) return yield* missing();
+    const fs = storage.value;
+    const path = resolveAttachmentPath({
+      attachmentsDir: config.value.attachmentsDir,
+      attachment: file,
+    });
+    if (!path) return yield* missing();
+    const source = yield* fs.stat(path);
+    if (
+      source.type !== "File" ||
+      Number(source.size) !== file.sizeBytes ||
+      (yield* fs.realPath(path)) !== path
+    )
+      return yield* missing();
+    const extension = attachmentFileExtension(file.name);
+    const extracted = /^\.(txt|md|markdown|json|jsonl|csv|tsv|log|xml|yml|yaml)$/iu.test(extension)
+      ? path
+      : Option.isSome(documents)
+        ? yield* documents.value.ensure(path)
+        : undefined;
+    if (!extracted || (yield* fs.realPath(extracted)) !== extracted) return yield* missing();
+    const info = yield* fs.stat(extracted);
+    if (info.type !== "File" || Number(info.size) > 256_000) return yield* missing();
+    const text = yield* fs.readFileString(extracted);
+    if (!text.trim() || text.includes("\0") || text.includes("\ufffd")) return yield* missing();
+    return text.replace(/\r\n?/gu, "\n");
+  }, Effect.mapError(missing));
+  return { claim, release, deliver, lookupSkill, sourceText };
 });

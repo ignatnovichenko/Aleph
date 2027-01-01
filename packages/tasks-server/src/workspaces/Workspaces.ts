@@ -38,12 +38,15 @@ import type { TaskAgentServiceShape } from "../agents/TaskAgentService.ts";
 import { agentRunModes } from "../agents/runModes.ts";
 import type { makeWorkspaceFiles } from "./WorkspaceFiles.ts";
 import { makeDecisionImpact } from "./DecisionImpact.ts";
+import { makeTrials } from "./WorkspaceTrial.ts";
 import { makeWorkspaceLab } from "./WorkspaceLab.ts";
 import { makeWorkspaceDesktop } from "./WorkspaceDesktop.ts";
 import { makeWorkspaceChat } from "./WorkspaceChat.ts";
 import { makeWorkspaceOffers } from "./WorkspaceOffers.ts";
 import { makeWorkspaceConsultations } from "./WorkspaceConsultations.ts";
 import { makeWorkspaceAccess } from "./WorkspaceAccess.ts";
+import { makeWorkspaceResults, retainReview } from "./WorkspaceResults.ts";
+import { makeWorkspaceBatch } from "./WorkspaceBatch.ts";
 import { makeStandingWorkspaces } from "./StandingWorkspaces.ts";
 import { makeWorkspaceLibrary, changed, workspaceError, workspaceNow } from "./WorkspaceLibrary.ts";
 
@@ -197,11 +200,12 @@ export function makeWorkspaces(
   agents: Pick<TaskAgentServiceShape, "scheduleTaskChanged" | "stopRun" | "correctRun">,
   uuid: Effect.Effect<string>,
   files: Effect.Success<typeof makeWorkspaceFiles>,
-  projects: ProjectStoreV2["Service"],
-  threads: ThreadManagementService["Service"],
-  trials?: Parameters<typeof makeWorkspaceLab>[3],
+  projects: Pick<ProjectStoreV2["Service"], "getShell">,
+  threads: Pick<ThreadManagementService["Service"], "getThreadShell" | "hasAcceptedReceipt">,
+  host?: Parameters<typeof makeTrials>[1],
 ) {
   const library = makeWorkspaceLibrary(sql, repository, uuid, files, projects);
+  const trials = host ? makeTrials(library, host) : undefined;
   const desktop = makeWorkspaceDesktop(sql, threads);
   const access = makeWorkspaceAccess(sql, repository, uuid, library);
   const offers = makeWorkspaceOffers(sql, repository, uuid, library, access);
@@ -226,8 +230,17 @@ export function makeWorkspaces(
     }>`SELECT header_json AS value FROM aleph_cases WHERE project_id=${projectId} ORDER BY updated_at DESC,id`;
     const cases = yield* Effect.forEach(entries, (r) => decodeSummary(r.value));
     const rules = yield* standing.list(projectId);
+    const batches = yield* batch.list(projectId);
     const grants = yield* access.list(projectId);
-    return { methods, cases, standing: rules, access: grants, nativeSkills: true, portable: true };
+    return {
+      methods,
+      cases,
+      batches,
+      standing: rules,
+      access: grants,
+      nativeSkills: true,
+      portable: true,
+    };
   }, Effect.mapError(workspaceError));
   const read = Effect.fn("Workspaces.read")(function* ({ projectId, id }: WorkspaceLookup) {
     const [row] = yield* sql<{
@@ -477,15 +490,8 @@ export function makeWorkspaces(
       ...(intake ? { intake } : {}),
     });
   });
-  const standing = makeStandingWorkspaces<Receipt>(
-    sql,
-    repository,
-    uuid,
-    library,
-    read,
-    issue,
-    publish,
-  );
+  const standing = makeStandingWorkspaces(sql, repository, uuid, library, read, issue, publish);
+  const batch = makeWorkspaceBatch(sql, repository, uuid, library, issue, publish, host?.path);
   const start = Effect.fn("Workspaces.start")(
     function* (input: WorkspaceStart) {
       // Retrying a lost reply must never create a second case for this confirmation.
@@ -584,6 +590,37 @@ export function makeWorkspaces(
       record.pending === null;
     return { report, pass };
   });
+  const validateResult = Effect.fn("Workspaces.validateResult")(function* (
+    projectId: ProjectId,
+    record: WorkspaceCase,
+  ) {
+    if (record.phase === "review" && record.pending?.canApprove) {
+      const source = yield* inspect(projectId, record);
+      if (source && source !== "changed" && sameReport(source.report, record.pending)) return;
+    }
+    const last = record.history.at(-1);
+    if (record.phase !== "done" || !last || last.taskId !== record.taskId) return yield* changed();
+    const [original] = yield* sql<{ status: string }>`SELECT t.status FROM tasks t
+      JOIN aleph_case_tasks w ON t.id=w.task_id AND w.case_id=${record.id}
+      JOIN task_agent_runs r ON r.id=${last.runId} AND r.task_id=t.id AND r.agent_id=w.agent_id
+      WHERE t.id=${record.taskId} AND t.project_id=${projectId} AND t.archived_at IS NULL
+      AND t.output=${last.original ?? last.result} AND t.description=w.description
+      AND t.kind='task' AND t.audience='agent' AND t.assignee_worker_id IS NULL
+      AND r.status='completed' AND r.completed_at IS NOT NULL AND r.id=(
+        SELECT id FROM task_agent_runs WHERE task_id=t.id ORDER BY started_at DESC,id ASC LIMIT 1)`;
+    if (!original || !sameTaskStatus(original.status, "Done")) return yield* changed();
+  });
+  const results = makeWorkspaceResults(
+    sql,
+    repository,
+    library,
+    read,
+    validateResult,
+    store,
+    files.sourceText,
+    trials,
+  );
+
   const check = Effect.fn("Workspaces.check")(
     function* (input: WorkspaceCheckRequest) {
       const { saved, response } = yield* repository.withChangeTransaction(
@@ -670,7 +707,9 @@ export function makeWorkspaces(
       stage: record.current,
       taskId: record.taskId,
       runId: report.runId,
-      result: report.result,
+      result: record.ownerReview?.text ?? report.result,
+      ...(record.ownerReview?.text ? { original: report.result } : {}),
+      ...(record.ownerReview ? { ownerReview: { ...record.ownerReview, text: undefined } } : {}),
       reports: record.reports,
       decision,
       ...(partial ? { partial } : {}),
@@ -681,6 +720,7 @@ export function makeWorkspaces(
     };
     const next: WorkspaceCase = {
       ...record,
+      ownerReview: undefined,
       check: undefined,
       pending: null,
       history: [...record.history, event],
@@ -810,7 +850,7 @@ export function makeWorkspaces(
     if (seen === "changed")
       return {
         saved: yield* store(key.projectId, {
-          ...record,
+          ...retainReview(record),
           phase: "changed",
           pending: null,
           check: undefined,
@@ -831,7 +871,12 @@ export function makeWorkspaces(
       pending = { ...pending, status: task.status, taskUpdatedAt: task.updatedAt };
     }
     return {
-      saved: yield* store(key.projectId, { ...record, phase: "review", pending, check: undefined }),
+      saved: yield* store(key.projectId, {
+        ...retainReview(record),
+        phase: "review",
+        pending,
+        check: undefined,
+      }),
     };
   });
   // Reconcile only the open head on task events. A reconnect scans active
@@ -847,7 +892,6 @@ export function makeWorkspaces(
           yield* chat.collect(recover, event.agentsChanged === true, event.taskIds);
           const ids = event.taskIds.filter((id) => id.startsWith("aleph-case:"));
           if (!recover && !ids.length && !event.agentsChanged) {
-            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the intake queue accepts jobs from multiple subsystems.
             if (event.taskIds.length) yield* standing.drain.pipe(Effect.mapError(workspaceError));
             return;
           }
@@ -890,7 +934,8 @@ export function makeWorkspaces(
                 Effect.flatMap((receipt) => (receipt ? publish(receipt) : Effect.void)),
                 Effect.uninterruptible,
               );
-          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- map mixed intake job failures to TaskError before retry.
+          yield* batch.drain.pipe(Effect.mapError(workspaceError));
+
           yield* standing.drain.pipe(Effect.mapError(workspaceError));
         }),
       ),
@@ -930,6 +975,8 @@ export function makeWorkspaces(
     follow: follow.pipe(Effect.mapError(workspaceError)),
     offers,
     standing,
+    results,
+    batch,
     access,
     chat,
     consultations,

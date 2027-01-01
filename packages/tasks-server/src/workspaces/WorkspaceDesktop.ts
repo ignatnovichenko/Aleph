@@ -32,7 +32,7 @@ type Result = { readonly replace?: WorkspaceCase; readonly response?: WorkspaceC
 // DesktopAssignment own the user's consent, the actual send and app rights.
 export function makeWorkspaceDesktop(
   sql: SqlClient.SqlClient,
-  threads: ThreadManagementService["Service"],
+  threads: Pick<ThreadManagementService["Service"], "getThreadShell" | "hasAcceptedReceipt">,
 ) {
   return Effect.fn("WorkspaceDesktop.check")(function* (
     record: WorkspaceCase,

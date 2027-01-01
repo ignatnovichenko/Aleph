@@ -402,7 +402,24 @@ def run(root):
         if kind not in ("frame", "preview"):
             ticket = None
         if kind in ("frame", "preview"):
-            return {"frame": grab(kind == "preview", req.get("regions", ()))}
+            packet = {"frame": grab(kind == "preview", req.get("regions", ()))}
+            # Query only this isolated display. Never send text, an AX path or a
+            # window name; an unsupported control produces no position at all.
+            if not req.get("regions"):
+                try:
+                    if req.get("sample") == "point":
+                        device = Gdk.Display.get_default().get_default_seat().get_pointer()
+                        _, x, y = device.get_position()
+                        if 0 <= x < WIDTH and 0 <= y < HEIGHT:
+                            packet["point"] = {"x": x, "y": y}
+                    elif req.get("sample") == "field":
+                        frame = active_frame()
+                        found = probe(frame)
+                        if found:
+                            packet["box"] = bounds(frame, found[0])
+                except Exception:
+                    pass
+            return packet
         if kind == "launch":
             which = req["app"]
             exe = apps.get(which)

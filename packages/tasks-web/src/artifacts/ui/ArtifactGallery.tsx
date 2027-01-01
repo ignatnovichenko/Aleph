@@ -1,3 +1,4 @@
+import { beginTransfer, documentParcel, targetProps } from "../../aleph/relay.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { previewStreamHostSetupMessage } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { T, useMessages } from "gt-react";
@@ -24,7 +25,17 @@ function ArtifactTile(props: { readonly artifact: ScopedArtifact; readonly onOpe
           className="group/tile flex min-w-0 cursor-pointer flex-col"
           {...(renameField
             ? {}
-            : { onClick: props.onOpen, ...composerArtifactDragProps(artifact) })}
+            : {
+                onClick: props.onOpen,
+                ...composerArtifactDragProps(artifact),
+                ...(artifact.archivedAt
+                  ? {}
+                  : {
+                      ...targetProps(documentParcel(artifact)),
+                      onDragStartCapture: (event) =>
+                        beginTransfer(event, documentParcel(artifact), true),
+                    }),
+              })}
           data-artifact-tile={artifact.id}
         >
           <span

@@ -1,4 +1,9 @@
+import { ActivityPointer, useCursor } from "./ActivityPointer.tsx";
 import { useState, useRef, useMemo, useSyncExternalStore, useEffect, useEffectEvent } from "react";
+import { lazy, Suspense } from "react";
+import { requests as transfers } from "./relay.ts";
+import { BrowserHost } from "./tabsSession.ts";
+import { PulseHost } from "./Pulse.tsx";
 import { PauseHost } from "./GlobalPause.tsx";
 import { HistoryHost } from "./ScreenHistory.tsx";
 import { createPortal } from "react-dom";
@@ -156,15 +161,22 @@ export function DesktopFeed({
   display,
   environmentId,
   large = false,
+  actor,
   onEnd,
 }: {
   display: Display;
   environmentId: Place["environmentId"];
   large?: boolean;
+  actor?: string | undefined;
   onEnd?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const [frame, paint] = useState<{ key: string; image: string } | null>();
+  const cursor = useCursor();
+  const [frame, paint] = useState<{
+    key: string;
+    image: string;
+    marker?: Screens["cursor"];
+  } | null>();
   const host = useRef<HTMLSpanElement>(null);
   const api = useMemo(() => createComputerUseWebRpcClient(environmentId), [environmentId]);
   const ended = useEffectEvent(() => onEnd?.());
@@ -187,6 +199,7 @@ export function DesktopFeed({
       try {
         const data = await api.screen({
           kind: large ? "frame" : "preview",
+          cursor,
           id,
           expectedThread: thread,
         });
@@ -205,7 +218,7 @@ export function DesktopFeed({
         }
         if (!data.frame) throw new Error();
         misses = 0;
-        paint({ key, image: "data:image/jpeg;base64," + data.frame });
+        paint({ key, image: "data:image/jpeg;base64," + data.frame, marker: data.cursor });
       } catch {
         if (active) {
           paint(null);
@@ -246,9 +259,21 @@ export function DesktopFeed({
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", show);
     };
-  }, [api, id, thread, task, large, key, mask]);
+  }, [api, id, thread, task, large, key, mask, cursor]);
   return (
-    <span ref={host} className="grid size-full place-items-center overflow-hidden bg-muted">
+    <span
+      ref={host}
+      className="relative grid size-full place-items-center overflow-hidden bg-muted"
+    >
+      {cursor && image && frame?.marker && !display.privacy?.regions.length && (
+        <ActivityPointer
+          key={key + ":" + frame.marker.seq}
+          small
+          cursor={frame.marker}
+          name={actor ?? display.name}
+          identity={worker?.agentId ?? thread}
+        />
+      )}
       {image ? (
         <img
           alt={display.name}
@@ -265,11 +290,20 @@ export function DesktopFeed({
     </span>
   );
 }
+const TransferDialog = lazy(() => import("./TransferDialog.tsx"));
 export default function DesktopWatch() {
+  const request = useSyncExternalStore(transfers.subscribe, transfers.current, transfers.current);
   const watch = useSyncExternalStore(subscribe, snapshot, snapshot);
   return (
     <>
+      {request && (
+        <Suspense fallback={null}>
+          <TransferDialog key={request.key} request={request} />
+        </Suspense>
+      )}
       <PauseHost />
+      <PulseHost />
+      <BrowserHost />
       <HistoryHost />
       {watch ? (
         <Floating

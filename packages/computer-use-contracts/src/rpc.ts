@@ -10,7 +10,12 @@ import { ScreenAction, Screens } from "./screens.ts";
 export * from "./screens.ts";
 import { PocketAction, PocketBoard } from "./pocket.ts";
 export * from "./pocket.ts";
-import { TrimmedNonEmptyString, MessageId } from "@t3tools/contracts/baseSchemas";
+import {
+  TrimmedNonEmptyString,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
@@ -105,6 +110,7 @@ export const COMPUTER_USE_RPC_METHODS = {
   desktopPocket: `${COMPUTER_USE_RPC_NAMESPACE}.desktopPocket`,
   screen: `${COMPUTER_USE_RPC_NAMESPACE}.screen`,
   desktopWatch: `${COMPUTER_USE_RPC_NAMESPACE}.desktopWatch`,
+  localSuggestion: `${COMPUTER_USE_RPC_NAMESPACE}.localSuggestion`,
   desktopReply: `${COMPUTER_USE_RPC_NAMESPACE}.desktopReply`,
   desktopBoard: `${COMPUTER_USE_RPC_NAMESPACE}.desktopBoard`,
   desktopDecide: `${COMPUTER_USE_RPC_NAMESPACE}.desktopDecide`,
@@ -151,6 +157,22 @@ export const ComputerUseUpdateSettingsRpc = stateRpc(
   ComputerUseSettingsUpdateInput,
 );
 
+export const LocalSuggestion = Schema.Struct({
+  projectId: ProjectId,
+  threadId: ThreadId,
+  model: TrimmedNonEmptyString,
+  instance: TrimmedNonEmptyString,
+  role: Schema.String,
+  task: TrimmedNonEmptyString,
+  evidence: Schema.String,
+  kind: Schema.Literals(["tabs", "layout"]),
+});
+export type LocalSuggestion = typeof LocalSuggestion.Type;
+export const LocalSuggestionRpc = Rpc.make(COMPUTER_USE_RPC_METHODS.localSuggestion, {
+  payload: LocalSuggestion,
+  success: Schema.Struct({ answer: Schema.String, tokens: Schema.NullOr(Schema.Number) }),
+  error: ComputerUseRpcError,
+});
 export const DesktopReplyRpc = Rpc.make(COMPUTER_USE_RPC_METHODS.desktopReply, {
   payload: Schema.Struct({ thread: TrimmedNonEmptyString, messageId: MessageId }),
   success: DesktopReply,
@@ -184,6 +206,7 @@ const ScreenRpc = Rpc.make(COMPUTER_USE_RPC_METHODS.screen, {
 export const ComputerUseRpcGroup = RpcGroup.make(
   ScreenRpc,
   DesktopPocketRpc,
+  LocalSuggestionRpc,
   DesktopReplyRpc,
   DesktopWatchRpc,
   DesktopBoardRpc,

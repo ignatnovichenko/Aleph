@@ -1,5 +1,4 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- content receipts bind a local preview to the reviewed inputs.
-import * as NodeCrypto from "node:crypto";
+import { workspaceProof as fingerprint } from "./WorkspaceProof.ts";
 import type { ProjectId, IsoDateTime } from "@t3tools/contracts/baseSchemas";
 import {
   WorkspaceCase,
@@ -33,13 +32,11 @@ import {
   type StageTrace,
 } from "./WorkspaceReplay.ts";
 
-import { makeTrials, trialActors } from "./WorkspaceTrial.ts";
+import { type makeTrials, trialActors } from "./WorkspaceTrial.ts";
 const isMethod = Schema.is(WorkspaceMethod);
 const json = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeCase = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceCase));
 const decodeMethod = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceMethod));
-const fingerprint = (data: unknown) =>
-  NodeCrypto.createHash("sha256").update(JSON.stringify(data)).digest("hex");
 
 const readEvidence = Effect.fn("WorkspaceLab.readEvidence")(function* (
   sql: SqlClient.SqlClient,
@@ -187,9 +184,8 @@ export function makeWorkspaceLab(
   sql: SqlClient.SqlClient,
   repository: TaskRepositoryShape,
   library: ReturnType<typeof makeWorkspaceLibrary>,
-  host?: Parameters<typeof makeTrials>[1],
+  trials?: ReturnType<typeof makeTrials>,
 ) {
-  const trials = host ? makeTrials(library, host) : undefined;
   const analyze = Effect.fn("WorkspaceLab.analyze")(function* (input: LabRequest) {
     const { projectId, methodId, version, action, variant } = input;
     if ((action === "trial") !== !!input.trial) return yield* changed();

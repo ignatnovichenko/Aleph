@@ -78,12 +78,18 @@ export const ScreenAction = Schema.Union([
     expectedRevision: Schema.Int,
     regions: Schema.Array(PrivateRegion).check(Schema.isMaxLength(12)),
   }),
-  Schema.Struct({ kind: Schema.Literal("preview"), id, ...guard }),
+  Schema.Struct({
+    kind: Schema.Literal("preview"),
+    id,
+    cursor: Schema.optional(Schema.Boolean),
+    ...guard,
+  }),
   Schema.Struct({
     kind: Schema.Literals(["frame", "take", "resume", "close"]),
     id,
     ...guard,
     trace: Schema.optional(id),
+    cursor: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({ kind: Schema.Literal("launch"), id, ...guard, app: App }),
   Schema.Struct({
@@ -154,6 +160,18 @@ export const Screens = Schema.Struct({
         ]),
       }),
     ),
+  ),
+  // Only for the current consenting viewer. An action can lack a graphical
+  // target, so the UI must never invent a coordinate in that case.
+  cursor: Schema.optional(
+    Schema.Struct({
+      seq: Schema.Int,
+      actor: Schema.Literals(["agent", "person"]),
+      kind: Schema.Literals(["click", "scroll", "drag", "input", "launch", "switch", "action"]),
+      remaining: Schema.Int,
+      point: Schema.optional(Schema.Struct({ x: coordinate(1279), y: coordinate(799) })),
+      box: Schema.optional(PrivateRegion),
+    }),
   ),
   frame: Schema.optional(Schema.String),
   target: Schema.optional(Schema.Struct({ role: Schema.String, label: Schema.String })),

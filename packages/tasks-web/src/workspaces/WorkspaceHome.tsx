@@ -1,5 +1,5 @@
 import { WorkspaceViewLayout } from "../ui/WorkspaceViewLayout.tsx";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useGT } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -15,6 +15,7 @@ import {
   BOTS_RPC_METHODS,
   canRunWorkspaceStage,
   resolveWorkspace,
+  type TaskId,
   type WorkspaceMethod,
   type WorkspaceIndex,
   type WorkspaceCase,
@@ -55,13 +56,17 @@ import { WorkspaceConversation } from "./WorkspaceConversation.tsx";
 import { WorkspaceMethodDetail } from "./WorkspaceMethodDetail.tsx";
 import { StandingDetail, StandingList, StandingSetup } from "./StandingWorkspaces.tsx";
 import { CaseRows } from "./WorkspaceRows.tsx";
+import { WorkspaceBatchList, WorkspaceOperations } from "./WorkspaceOperations.tsx";
+import { IndependentReview } from "./IndependentReview.tsx";
 import { Choice, upload } from "./Fields.tsx";
 
+const Dashboard = lazy(() => import("./Dashboard.tsx"));
 const keyOf = (p: TasksWebProject) => JSON.stringify([p.environmentId, p.id]);
 export type View =
   | { kind: "library" }
   | { kind: "chat"; id: string; caseId?: string | undefined; questionId?: string }
-  | { kind: "method"; id: string }
+  | { kind: "dashboard"; id: string }
+  | { kind: "method"; id: string; queue?: string | undefined }
   | { kind: "process"; id: string }
   | { kind: "setup"; source: WorkspaceCase }
   | { kind: "starters" }
@@ -78,7 +83,7 @@ export type View =
       stages: readonly ExpandedStage[];
       repeated?: "same" | "changed";
       offer?: WorkspaceOffer;
-      seed?: { name: string; instructions: string } | undefined;
+      seed?: { name: string; instructions: string; files?: readonly File[] } | undefined;
     }
   | { kind: "case"; id: string };
 
@@ -138,6 +143,7 @@ export function WorkspaceButton({
 }
 
 export function WorkspaceHome({
+  onAssignment,
   page = false,
   project,
   projects,
@@ -147,6 +153,7 @@ export function WorkspaceHome({
 }: {
   readonly project: TasksWebProject;
   readonly projects: readonly TasksWebProject[];
+  readonly onAssignment?: ((taskId: TaskId) => void) | undefined;
   readonly page?: boolean | "panel";
   readonly initial: View;
   readonly choose: (id: string) => void;
@@ -181,6 +188,11 @@ export function WorkspaceHome({
     useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.decideWorkspace) &&
     access.canMutateAgents &&
     access.canMutateTasks;
+  const canBatch =
+    useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.workspaceBatch) && canStart;
+  const canReview =
+    useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.workspaceResults) &&
+    canDecide;
   const canChat =
     useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.workspaceChat) && canStart;
   const canGrant =
@@ -313,7 +325,17 @@ export function WorkspaceHome({
     libraryLoaded,
   ]);
 
+  const [dashboardReturn, returnToDashboard] = useState<string | null>(null);
+  const [queueReturn, returnToQueue] = useState<{ methodId: string; queue: string } | null>(null);
+  const openFromBatch = (id: string, queue?: string) => {
+    const methodId = queue ? index?.batches?.find((b) => b.id === queue)?.methodId : undefined;
+    if (methodId && queue) returnToQueue({ methodId, queue });
+    go({ kind: "case", id });
+  };
   const go = (next: View) => {
+    if (view.kind === "dashboard" && next.kind !== "library" && next.kind !== "dashboard")
+      returnToDashboard(view.id);
+    if (next.kind === "dashboard" || next.kind === "library") returnToDashboard(null);
     setError(null);
     if (next.kind === "library") {
       setIndex(null);
@@ -323,7 +345,14 @@ export function WorkspaceHome({
     if (next.kind === "process") setReport(null);
     setView(next);
   };
-  const back = () => go({ kind: "library" });
+  const back = () => {
+    if (queueReturn) {
+      returnToQueue(null);
+      go({ kind: "method", id: queueReturn.methodId, queue: queueReturn.queue });
+    } else if (dashboardReturn) go({ kind: "dashboard", id: dashboardReturn });
+    else if (view.kind === "dashboard" && initial.kind === "dashboard") close();
+    else go({ kind: "library" });
+  };
   const repeat = async (item: WorkspaceCase) => {
     if (!canStart || pending.current) return;
     pending.current = true;
@@ -441,35 +470,37 @@ export function WorkspaceHome({
     }
   };
   const title =
-    view.kind === "chat"
-      ? view.caseId
-        ? gt`Case discussion`
-        : gt`Workspace discussion`
-      : view.kind === "method"
-        ? gt`Workspace`
-        : view.kind === "setup"
-          ? gt`Keep this process running`
-          : view.kind === "process"
-            ? gt`Ongoing process`
-            : view.kind === "case"
-              ? gt`Case`
-              : view.kind === "start"
-                ? gt`Start case`
-                : view.kind === "template"
-                  ? view.origin.kind === "export"
-                    ? gt`Export template`
-                    : view.origin.kind === "design"
-                      ? gt`Proposed workspace`
-                      : gt`Import template`
-                  : view.kind === "starters"
-                    ? gt`New workspace`
-                    : view.kind === "edit"
-                      ? view.draft
-                        ? gt`Draft`
-                        : view.original
-                          ? gt`Edit workspace`
-                          : gt`New workspace`
-                      : gt`Workspaces`;
+    view.kind === "dashboard"
+      ? gt`Dashboard`
+      : view.kind === "chat"
+        ? view.caseId
+          ? gt`Case discussion`
+          : gt`Workspace discussion`
+        : view.kind === "method"
+          ? gt`Workspace`
+          : view.kind === "setup"
+            ? gt`Keep this process running`
+            : view.kind === "process"
+              ? gt`Ongoing process`
+              : view.kind === "case"
+                ? gt`Case`
+                : view.kind === "start"
+                  ? gt`Start case`
+                  : view.kind === "template"
+                    ? view.origin.kind === "export"
+                      ? gt`Export template`
+                      : view.origin.kind === "design"
+                        ? gt`Proposed workspace`
+                        : gt`Import template`
+                    : view.kind === "starters"
+                      ? gt`New workspace`
+                      : view.kind === "edit"
+                        ? view.draft
+                          ? gt`Draft`
+                          : view.original
+                            ? gt`Edit workspace`
+                            : gt`New workspace`
+                        : gt`Workspaces`;
   const cases =
     index?.cases.toSorted((a, b) => Number(b.phase === "review") - Number(a.phase === "review")) ??
     [];
@@ -542,12 +573,21 @@ export function WorkspaceHome({
               canChat ? () => go({ kind: "chat", id: record.method.id, caseId: record.id }) : null
             }
             comparisons={
-              <CaseRows
-                project={project}
-                record={record}
-                canWrite={canDecide && !readError && !busy}
-                refresh={() => setRefresh((r) => r + 1)}
-              />
+              <>
+                <IndependentReview
+                  project={project}
+                  record={record}
+                  roster={roster}
+                  canWrite={canReview && !readError && !busy}
+                  refresh={() => setRefresh((r) => r + 1)}
+                />
+                <CaseRows
+                  project={project}
+                  record={record}
+                  canWrite={canDecide && !readError && !busy}
+                  refresh={() => setRefresh((r) => r + 1)}
+                />
+              </>
             }
             desktop={
               <WorkspaceDesktop
@@ -608,10 +648,48 @@ export function WorkspaceHome({
         )
       ) : !index ? (
         <DialogPanel>{readError ? null : gt`Loading workspaces…`}</DialogPanel>
+      ) : view.kind === "dashboard" ? (
+        <Suspense fallback={<DialogPanel>{gt`Loading workspaces…`}</DialogPanel>}>
+          <Dashboard
+            key={JSON.stringify([scope, view.id])}
+            id={view.id}
+            scope={scope}
+            environmentId={environmentId}
+            projectId={projectId}
+            canStudy={canStudy}
+            canStart={canStart}
+            canChat={canChat}
+            offline={busy || readError}
+            lead={Array.from(roster.values()).find((b) => b.lead?.selected)}
+            roster={roster}
+            index={index}
+            go={go}
+            back={back}
+            close={close}
+          />
+        </Suspense>
       ) : view.kind === "method" ? (
         <WorkspaceMethodDetail
+          dashboard={() => go({ kind: "dashboard", id: view.id })}
           index={index}
           methodId={view.id}
+          renderActions={(method, stages) => (
+            <WorkspaceOperations
+              initialQueue={view.queue}
+              onAssignment={onAssignment}
+              key={method.id}
+              project={project}
+              method={method}
+              stages={stages}
+              roster={roster}
+              index={index}
+              busy={busy || readError}
+              canBatch={canBatch}
+              canReview={canReview}
+              open={openFromBatch}
+              refresh={() => setRefresh((r) => r + 1)}
+            />
+          )}
           lab={
             canStudy ? { projectId, environmentId, refresh: () => setRefresh((r) => r + 1) } : null
           }
@@ -798,6 +876,17 @@ export function WorkspaceHome({
               })}
             </ul>
           </div>
+          {canBatch && (
+            <WorkspaceBatchList
+              roster={roster}
+              onAssignment={onAssignment}
+              project={project}
+              index={index}
+              busy={busy || readError}
+              open={openFromBatch}
+              refresh={() => setRefresh((r) => r + 1)}
+            />
+          )}
           {canStand ? (
             <StandingList rules={index.standing ?? []} open={(id) => go({ kind: "process", id })} />
           ) : null}
@@ -843,6 +932,7 @@ export function WorkspaceHome({
     const leave = () => {
       if (busy) return;
       if (view.kind === "chat" && view.caseId) go({ kind: "case", id: view.caseId });
+      else if (queueReturn || dashboardReturn) back();
       else if (view.kind === "chat" && !view.id.startsWith("@"))
         go({ kind: "method", id: view.id });
       else if (view.kind === "edit" && view.original) go({ kind: "method", id: view.original.id });
@@ -867,6 +957,14 @@ export function WorkspaceHome({
         toolbar={
           <div className="no-drag flex flex-1 items-center justify-end gap-1 text-[13px] text-muted-foreground">
             <span className="truncate">{project.name}</span>
+            {queueReturn && view.kind === "case" && (
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={busy}
+                onClick={back}
+              >{gt`Back to batch`}</Button>
+            )}
             {!editing && (
               <Button
                 variant="ghost"
@@ -881,7 +979,9 @@ export function WorkspaceHome({
           </div>
         }
       >
-        <div className="mx-auto flex h-full min-h-0 w-full max-w-3xl flex-1 flex-col pt-2 [&_[data-slot=dialog-footer]]:rounded-none [&_[data-slot=dialog-footer]]:bg-transparent [&_[data-slot=dialog-footer]]:border-border/60">
+        <div
+          className={`mx-auto flex h-full min-h-0 w-full ${view.kind === "dashboard" ? "max-w-[1160px]" : "max-w-3xl"} flex-1 flex-col pt-2 [&_[data-slot=dialog-footer]]:rounded-none [&_[data-slot=dialog-footer]]:bg-transparent [&_[data-slot=dialog-footer]]:border-border/60`}
+        >
           {error || readError ? (
             <p role="alert" className="px-6 py-2 text-sm text-destructive">
               {error ?? gt`Could not update this view. Refresh before continuing.`}
@@ -899,7 +999,11 @@ export function WorkspaceHome({
         if (!value && !pending.current) close();
       }}
     >
-      <DialogPopup bottomStickOnMobile className="sm:max-w-xl" showCloseButton={!busy}>
+      <DialogPopup
+        bottomStickOnMobile
+        className={view.kind === "dashboard" ? "sm:max-w-4xl" : "sm:max-w-xl"}
+        showCloseButton={!busy}
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 pe-6">
             {view.kind !== "library" ? (
@@ -909,7 +1013,7 @@ export function WorkspaceHome({
                 aria-label={gt`Back`}
                 disabled={busy}
                 onClick={
-                  view.kind === "chat"
+                  view.kind === "chat" && (view.caseId || (!dashboardReturn && !queueReturn))
                     ? () =>
                         go(
                           view.caseId

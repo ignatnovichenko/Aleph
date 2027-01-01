@@ -1,3 +1,4 @@
+import { PointerSwitch } from "./ActivityPointer.tsx";
 import { useState } from "react";
 import { useGT } from "gt-react";
 import { CheckIcon, Maximize2Icon, MonitorIcon, XIcon, ShieldCheckIcon } from "lucide-react";
@@ -43,6 +44,7 @@ export function DesktopGrid({ ctx, close }: { ctx: HubProps; close: () => void }
           <DialogTitle className="flex items-center gap-2">
             <MonitorIcon className="size-4" />
             {gt`Multiview`}
+            <PointerSwitch />
             <span className="text-xs font-normal tabular-nums text-muted-foreground">
               {visible.length}/4
             </span>
@@ -151,6 +153,7 @@ export function DesktopGrid({ ctx, close }: { ctx: HubProps; close: () => void }
                     <DesktopFeed
                       environmentId={ctx.environmentId}
                       display={d}
+                      actor={worker?.agent.name}
                       large
                       onEnd={() => set((old) => old.filter((row) => !holds(d, row)))}
                     />

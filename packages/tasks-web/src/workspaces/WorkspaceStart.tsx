@@ -42,7 +42,7 @@ export function WorkspaceStart({
   readonly project: TasksWebProject;
   readonly method: WorkspaceMethod;
   readonly offer: WorkspaceOffer | null;
-  readonly seed?: { name: string; instructions: string } | undefined;
+  readonly seed?: { name: string; instructions: string; files?: readonly File[] } | undefined;
   readonly repeated: "same" | "changed" | null;
   readonly stages: readonly ExpandedStage[];
   readonly roster: Roster;
@@ -59,9 +59,15 @@ export function WorkspaceStart({
   const [id] = useState(randomUUID);
   const [name, setName] = useState(offer?.name ?? seed?.name ?? "");
   const [instructions, setInstructions] = useState(offer?.instructions ?? seed?.instructions ?? "");
-  const [picks, setPicks] = useState<readonly FilePick[]>([]);
+  const [picks, setPicks] = useState<readonly FilePick[]>(
+    () => seed?.files?.map((file) => ({ key: randomUUID(), file })) ?? [],
+  );
   const [grants, setGrants] = useState(() =>
-    stages.map((_, index) => ({ keys: new Set<string>(), receivePrevious: index > 0 })),
+    stages.map((_, index) => ({
+      id: randomUUID(),
+      keys: new Set<string>(),
+      receivePrevious: index > 0,
+    })),
   );
   const [review, setReview] = useState<Roster | null>(offer ? roster : null);
   const reviewed = review ?? roster;
@@ -213,7 +219,7 @@ export function WorkspaceStart({
                 )
               : null;
             return (
-              <li key={index} className="space-y-2 py-3">
+              <li key={grant.id} className="space-y-2 py-3">
                 {stage.path.length > 1 ? (
                   <p className="text-xs text-muted-foreground wrap-anywhere">
                     {stage.path

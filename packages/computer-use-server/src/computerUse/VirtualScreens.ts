@@ -46,7 +46,17 @@ function publishSettings(file: string, data: unknown) {
   }
 }
 
+type Activity = NonNullable<Screens["cursor"]>;
+type Marker = Omit<Activity, "remaining" | "point" | "box"> & {
+  point?: Activity["point"];
+  box?: Activity["box"];
+  at: number;
+  sample?: "point" | "field" | undefined;
+  version: number;
+};
 type Packet = {
+  point?: Activity["point"];
+  box?: Activity["box"];
   ok: boolean;
   env?: Record<string, string>;
   apps?: ScreenApp[];
@@ -156,6 +166,7 @@ function record(row: Screen, actor: ScreenEvent["actor"], kind: ScreenEvent["kin
   if (tape.events.length > 24) tape.events.shift();
 }
 type Screen = {
+  marker?: Marker | undefined;
   learning?: boolean;
   observations?: Array<FieldAddress | null> | undefined;
   program?: boolean;
@@ -445,7 +456,13 @@ export class VirtualScreens {
     samples.push(address);
     if (samples.length > 96) samples.shift();
   }
-  agentEvent(thread: string, version: number, tool: string, observed?: FieldAddress | null) {
+  agentEvent(
+    thread: string,
+    version: number,
+    tool: string,
+    observed?: FieldAddress | null,
+    pointer = false,
+  ) {
     const row = this.active.get(thread);
     if (!row || row.manual || version !== this.version(thread)) return;
     const kind =
@@ -457,9 +474,23 @@ export class VirtualScreens {
             ? "launch"
             : "action";
     if (row.learning && observed !== undefined) this.observe(row, observed);
+    row.marker = {
+      actor: "agent",
+      seq: (row.marker?.seq ?? 0) + 1,
+      version,
+      at: performance.now(),
+      kind,
+      sample:
+        kind === "input"
+          ? "field"
+          : pointer && (kind === "click" || kind === "scroll" || kind === "drag")
+            ? "point"
+            : undefined,
+    };
     record(row, "agent", kind);
   }
   async request(action: ScreenAction): Promise<Screens> {
+    let cursor: Screens["cursor"];
     let events: ScreenEvent[] | undefined;
     let frame: string | undefined;
     let target: Packet["target"];
@@ -567,11 +598,39 @@ export class VirtualScreens {
             ? await this.probe(holder, generation)
             : undefined;
         if (this.active.get(holder) !== row || this.version(holder) !== generation) throw blocked();
+        const mark = row.marker;
+        const requested = (action.kind === "frame" || action.kind === "preview") && action.cursor;
+        const visible =
+          requested &&
+          !row.privacy?.regions.length &&
+          mark &&
+          mark.version === generation &&
+          performance.now() - mark.at < 4500;
+        // Sample at most once per successful action, piggybacking on a frame
+        // the owner requested. No polling, OCR or extra captures in the agent.
         const packet = await row.helper.send(
-          (action.kind === "frame" || action.kind === "preview") && row.privacy?.regions.length
-            ? Object.assign({}, action, { regions: row.privacy.regions })
+          action.kind === "frame" || action.kind === "preview"
+            ? Object.assign({}, action, {
+                regions: row.privacy?.regions ?? [],
+                sample: visible ? mark?.sample : undefined,
+              })
             : action,
         );
+        if (visible && mark && mark === row.marker) {
+          if (mark.sample === "point" && packet.point) mark.point = packet.point;
+          if (mark.sample === "field" && packet.box) mark.box = packet.box;
+          mark.sample = undefined;
+          const remaining = Math.ceil(4500 - (performance.now() - mark.at));
+          if (remaining > 0)
+            cursor = {
+              seq: mark.seq,
+              actor: mark.actor,
+              kind: mark.kind,
+              remaining,
+              ...(mark.point ? { point: mark.point } : {}),
+              ...(mark.box ? { box: mark.box } : {}),
+            };
+        }
         if (
           row.thread !== holder ||
           this.active.get(holder) !== row ||
@@ -586,6 +645,28 @@ export class VirtualScreens {
           row.trace.until = now + 5000;
           events = row.trace.events.slice();
         } else if (action.kind !== "frame" && action.kind !== "preview") {
+          if (action.kind === "click" && !row.privacy?.regions.length)
+            row.marker = {
+              actor: "person",
+              at: performance.now(),
+              version: generation,
+              seq: (row.marker?.seq ?? 0) + 1,
+              kind: action.button >= 4 ? "scroll" : "click",
+              point: { x: action.x, y: action.y },
+            };
+          else if (
+            (action.kind === "paste" || action.kind === "key") &&
+            !row.privacy?.regions.length
+          )
+            row.marker = {
+              actor: "person",
+              at: performance.now(),
+              version: generation,
+              seq: (row.marker?.seq ?? 0) + 1,
+              kind: action.kind === "key" && action.keys.includes("Tab") ? "switch" : "input",
+              sample: "field",
+            };
+          else row.marker = undefined;
           record(
             row,
             "person",
@@ -630,6 +711,7 @@ export class VirtualScreens {
       ...(events ? { events } : {}),
       ...(observations ? { observations } : {}),
       ...(recipe ? { recipe } : {}),
+      ...(frame && cursor ? { cursor } : {}),
       ...(frame ? { frame } : {}),
       ...(target ? { target } : {}),
     };

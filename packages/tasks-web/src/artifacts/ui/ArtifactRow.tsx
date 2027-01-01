@@ -1,3 +1,4 @@
+import { beginTransfer, documentParcel, targetProps } from "../../aleph/relay.ts";
 import { FileTextIcon, ShapesIcon } from "lucide-react";
 import { useGT, useMessages } from "gt-react";
 import type { ArtifactKind } from "@t3tools/tasks-contracts/v1";
@@ -96,7 +97,17 @@ export function ArtifactRow(props: {
           data-artifact-row={artifact.id}
           {...(renameField
             ? {}
-            : { onClick: props.onOpen, ...composerArtifactDragProps(artifact) })}
+            : {
+                onClick: props.onOpen,
+                ...composerArtifactDragProps(artifact),
+                ...(artifact.archivedAt
+                  ? {}
+                  : {
+                      ...targetProps(documentParcel(artifact)),
+                      onDragStartCapture: (event) =>
+                        beginTransfer(event, documentParcel(artifact), true),
+                    }),
+              })}
         >
           <ProjectTile project={props.project} name={props.project?.name ?? null} />
           <div className="min-w-0 self-center">

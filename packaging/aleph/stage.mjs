@@ -15,7 +15,7 @@ if (
   !/^\d+\.\d+\.\d+$/.test(version ?? "")
 ) {
   throw new Error(
-    "Usage on Linux x86_64: node packaging/aleph/stage.mjs NEW_DIRECTORY 0.4.1 NATIVE_BIN_DIRECTORY",
+    "Usage on Linux x86_64: node packaging/aleph/stage.mjs NEW_DIRECTORY 0.5.0 NATIVE_BIN_DIRECTORY",
   );
 }
 const root = path.resolve(import.meta.dirname, "../..");
@@ -99,6 +99,23 @@ fs.writeFileSync(
 );
 copy(path.join(assets, "icon.png"), path.join(output, "aleph.png"));
 copyBinary(path.join(import.meta.dirname, "launch.sh"), path.join(output, "aleph"));
+copyBinary(
+  path.join(import.meta.dirname, "browser-host.py"),
+  path.join(output, "resources", "browser-host.py"),
+);
+const browserDir = path.join(output, "resources", "chromium");
+copy(path.join(import.meta.dirname, "chromium"), browserDir);
+const tabManifest = readJson(path.join(browserDir, "manifest.json"));
+const icons = {};
+for (const size of [16, 32, 128]) {
+  const name = "aleph-" + size + ".png";
+  copy(path.join(assets, "icons", size + ".png"), path.join(browserDir, name));
+  icons[String(size)] = name;
+}
+fs.writeFileSync(
+  path.join(browserDir, "manifest.json"),
+  JSON.stringify({ ...tabManifest, version, icons }, null, 2) + "\n",
+);
 // Bundle the optional marketplace server with the same package parser used in the UI.
 const storeDir = path.join(output, "resources", "store");
 fs.mkdirSync(storeDir, { recursive: true });

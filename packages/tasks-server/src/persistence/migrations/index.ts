@@ -1,3 +1,4 @@
+import { AlephCaseBatchesMigration } from "./069_AlephCaseBatches.ts";
 import { AlephConsultationsMigration } from "./064_AlephConsultations.ts";
 import { UpdateDefaultFirstMessageEventsPromptsMigration } from "./032_UpdateDefaultFirstMessageEventsPrompts.ts";
 import { BotAppearanceMigration } from "./034_BotAppearance.ts";
@@ -198,5 +199,6 @@ export const TASK_MIGRATION_CONTRIBUTION = {
     { version: 66, name: "AlephStaff", run: AlephStaffMigration },
     { version: 67, name: "AlephVariants", run: AlephVariantsMigration },
     { version: 68, name: "AlephDecisionHistory", run: AlephDecisionHistoryMigration },
+    { version: 69, name: "AlephCaseBatches", run: AlephCaseBatchesMigration },
   ],
 } as const;

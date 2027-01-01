@@ -523,6 +523,7 @@ export function makeStaff(
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- TaskAgentService.recover has an unknown failure. Convert it at this boundary.
       yield* agents.recover.pipe(Effect.mapError(error));
       if (threads.resumeQueuedRuns) yield* threads.resumeQueuedRuns.pipe(Effect.mapError(error));
+      yield* repo.announceAgentsChanged;
     }
     const receipt = yield* changeReceipt(() => pauseReceipt(path));
     const remaining = receipt

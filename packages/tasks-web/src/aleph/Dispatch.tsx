@@ -35,7 +35,7 @@ function forTeam(crew: Crew): Entry[] {
     instruction: [row.responsibility, row.deliverable].join("\n").slice(0, 4000),
   }));
 }
-export type DispatchOrigin = { crew?: Crew; person?: Bot };
+export type DispatchOrigin = { crew?: Crew; person?: Bot; goal?: string };
 export function Dispatch({
   origin,
   bots,
@@ -56,7 +56,7 @@ export function Dispatch({
   const [key] = useState(randomUUID),
     lock = useRef(false);
   const [team, chooseTeam] = useState(origin.crew?.roster.id ?? "single");
-  const [goal, describe] = useState("");
+  const [goal, describe] = useState(origin.goal ?? "");
   const [priority, urgent] = useState(false),
     [busy, wait] = useState(false),
     [error, warn] = useState("");

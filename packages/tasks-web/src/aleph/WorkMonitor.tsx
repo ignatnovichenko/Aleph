@@ -1,10 +1,12 @@
 import { useNowMinute } from "../../../../apps/web/src/hooks/useNowMinute.ts";
 import { WorkActions } from "./WorkActions.tsx";
 import { quickLook } from "./QuickLook.tsx";
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, lazy, Suspense } from "react";
 import { useGT } from "gt-react";
 import {
   ArrowUpRightIcon,
+  ListIcon,
+  WaypointsIcon,
   ChevronRightIcon,
   InboxIcon,
   LayersIcon,
@@ -25,6 +27,9 @@ import type { DirectoryProps } from "./ProcessDirectory.tsx";
 import { matches, metadataOf, type Row, type Lane } from "./workCenterModel.ts";
 import { ShortDate, StatusMark, useLanes } from "./WorkBoard.tsx";
 
+import { useEnvironmentSessionId } from "../../../../apps/web/src/state/session.ts";
+import { recallMap, leaveMap, showMap } from "./atlasState.ts";
+const Atlas = lazy(() => import("./Atlas.tsx"));
 type Source = {
   key: string;
   name: string;
@@ -35,7 +40,7 @@ type Source = {
   action: string;
   agent?: Bot;
 };
-type Model = {
+export type MonitorModel = {
   directory: DirectoryProps;
   teams: readonly LeadDirection[];
   owned: ReadonlyMap<string, readonly Row[]>;
@@ -211,14 +216,58 @@ function Stream({
   );
 }
 
-export function WorkMonitor({
+export function WorkMonitor(model: MonitorModel) {
+  const gt = useGT(),
+    d = model.directory;
+  const session = useEnvironmentSessionId(d.environmentId);
+  const stateKey = JSON.stringify([d.environmentId, d.projectId, session]);
+  const [spatial, set] = useState(() => !!recallMap(stateKey));
+  return (
+    <>
+      <div className="mx-4 mb-2 flex shrink-0 items-center gap-1">
+        <Button
+          variant={spatial ? "ghost" : "secondary"}
+          size="xs"
+          aria-pressed={!spatial}
+          onClick={() => {
+            leaveMap(stateKey);
+            set(false);
+          }}
+        >
+          <ListIcon />
+          {gt`Activity`}
+        </Button>
+        <Button
+          variant={spatial ? "secondary" : "ghost"}
+          size="xs"
+          aria-pressed={spatial}
+          onClick={() => {
+            showMap(stateKey);
+            set(true);
+          }}
+        >
+          <WaypointsIcon />
+          {gt`Work map`}
+        </Button>
+      </div>
+      {spatial ? (
+        <Suspense fallback={null}>
+          <Atlas key={stateKey} stateKey={stateKey} model={model} />
+        </Suspense>
+      ) : (
+        <Timeline {...model} />
+      )}
+    </>
+  );
+}
+function Timeline({
   directory: d,
   owned,
   teams,
   active,
   activeMethods,
   activeTeams,
-}: Model) {
+}: MonitorModel) {
   const gt = useGT(),
     lanes = useLanes();
   const access = useTasksWebAccess(d.environmentId);
@@ -384,16 +433,16 @@ export function WorkMonitor({
     return (
       <span
         className="mt-2.5 flex h-[4px] gap-0.5 overflow-hidden rounded-sm bg-transparent"
-        aria-hidden
-        title={parts
+        role="img"
+        aria-label={parts
           .filter(([n]) => n)
           .map(([n, , label]) => label + " · " + n)
           .join("   ")}
       >
         {parts.map(
-          ([n, color], i) =>
+          ([n, color, label]) =>
             n > 0 && (
-              <span key={i} style={{ flex: n }} className="flex min-w-[2px] gap-0.5">
+              <span key={label} style={{ flex: n }} className="flex min-w-[2px] gap-0.5">
                 {Array.from({ length: total <= 20 ? n : 1 }, (_, j) => (
                   <span className={"flex-1 rounded-full " + color} key={j} />
                 ))}
@@ -404,7 +453,7 @@ export function WorkMonitor({
     );
   };
   return (
-    <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-both">
       <div className="mx-auto w-full max-w-[1320px] px-4 pb-7 @3xl:px-6">
         <div className="mb-3 mt-2 grid grid-cols-2 gap-1 rounded-2xl bg-foreground/[0.036] p-1.5 @2xl:grid-cols-4">
           {kinds.map(({ name, id, icon: Icon }) => {
@@ -542,9 +591,7 @@ export function WorkMonitor({
                   >
                     <span className="grid size-5 shrink-0 place-items-center">{s.node}</span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px] font-medium" title={s.name}>
-                        {s.name}
-                      </span>
+                      <span className="block truncate text-[13px] font-medium">{s.name}</span>
                       <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                         <span
                           className={

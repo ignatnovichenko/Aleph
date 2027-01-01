@@ -21,6 +21,10 @@ export type SendStanding = (
   command: StandingWorkspaceRequest["command"],
 ) => Promise<boolean>;
 
+// The same included workspace may appear multiple times in one fixed plan.
+function numbered<T>(steps: readonly T[]) {
+  return steps.map((step, index) => ({ step, position: index + 1 }));
+}
 function useRuleState() {
   const gt = useGT();
   return (rule: StandingWorkspace) => {
@@ -43,7 +47,7 @@ function useRuleState() {
   };
 }
 
-function NumberField({
+export function NumberField({
   title,
   value,
   set,
@@ -156,12 +160,12 @@ export function StandingSetup({
       <div>
         <h3 className="font-medium">{gt`Who receives the title and description`}</h3>
         <ol className="divide-y">
-          {source.stages.map((s, i) => {
+          {numbered(source.stages).map(({ step: s, position }) => {
             const agent = roster.get(s.agentId)?.agent;
             return (
-              <li key={i} className="space-y-1 py-2 text-xs">
+              <li key={position} className="space-y-1 py-2 text-xs">
                 <p className="wrap-anywhere">
-                  {i + 1}. <bdi>{s.name}</bdi> · <bdi>{s.agentName}</bdi>
+                  {position}. <bdi>{s.name}</bdi> · <bdi>{s.agentName}</bdi>
                 </p>
                 {!!s.specialists?.length && (
                   <p>
@@ -176,7 +180,7 @@ export function StandingSetup({
                 <p className="text-muted-foreground wrap-anywhere">
                   {[
                     needsWorkspaceReview(s) ? gt`Owner review` : gt`Automatic handoff`,
-                    s.receivePrevious && i > 0 ? gt`Previous result` : null,
+                    s.receivePrevious && position > 1 ? gt`Previous result` : null,
                     s.skill?.name,
                     ...s.templates.map((t) => t.name),
                   ]
@@ -377,10 +381,10 @@ export function StandingDetail({
       <div className="space-y-1">
         <p className="text-xs text-muted-foreground">{gt`Who receives the title and description`}</p>
         <ol className="text-xs">
-          {steps.map((s, i) => (
-            <li key={i} className="wrap-anywhere">
+          {numbered(steps).map(({ step: s, position }) => (
+            <li key={position} className="wrap-anywhere">
               <bdi>{s.agent}</bdi> · <bdi>{s.name}</bdi>
-              {i > 0 && s.previous ? ` · ${gt`Previous result`}` : ""}
+              {position > 1 && s.previous ? ` · ${gt`Previous result`}` : ""}
               {s.review ? ` · ${gt`Owner review`}` : ""}
             </li>
           ))}

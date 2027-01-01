@@ -7,6 +7,7 @@
     "./draft-review": "./src/draftReview.ts",
     "./desktop-routines": "./src/desktopRoutines.ts",
     "./desktop-timeline": "./src/desktopTimeline.ts",
+    "./workspace-operations": "./src/workspaceOperations.ts",
     "./workspace-rows": "./src/workspaceRows.ts",
     "./access-matrix": "./src/accessMatrix.ts",
     "./access-settings": "./src/accessSettings.ts",

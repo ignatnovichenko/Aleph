@@ -13,6 +13,7 @@ import {
 } from "../ipc/channels.ts";
 import { hyprlandFocus, isHyprland, primarySelection, desktopTargets } from "./HyprlandTarget.ts";
 import { setQuickLauncher, setStopLauncher } from "./QuickLauncher.ts";
+import { bindPulse } from "./AlephPulse.ts";
 import { makeGuideOutline } from "./GuideOutline.ts";
 import { activeWindow, type ActiveWindow } from "../snapShot/ActiveWindow.ts";
 
@@ -30,6 +31,12 @@ export function bindAlephBar(
   pauseLocalInput?: () => void,
 ) {
   const owner = main.webContents;
+  const removePulse = bindPulse(
+    main,
+    NodePath.join(NodePath.dirname(preloadPath), "aleph-bar-preload.cjs"),
+    doc,
+    pauseLocalInput,
+  );
   let setup: AlephBarSetup | null = null;
   let panel: BrowserWindow | undefined;
   const outline = makeGuideOutline(platform);
@@ -411,6 +418,7 @@ export function bindAlephBar(
     /* compositor denied the shortcut. The focused app still handles it. */
   }
   return () => {
+    removePulse();
     removeStop?.();
     if (registered) globalShortcut.unregister(key);
     disable();

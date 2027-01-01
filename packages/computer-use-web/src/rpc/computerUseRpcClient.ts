@@ -1,4 +1,5 @@
 import {
+  type LocalSuggestion,
   type ScreenAction,
   type Screens,
   type DesktopReply,
@@ -23,6 +24,9 @@ import {
 export interface ComputerUseWebRpcClient {
   readonly screen: (action: ScreenAction) => Promise<Screens>;
   readonly desktopWatch: (action: DesktopWatchAction) => Promise<DesktopWatchResponse>;
+  readonly localSuggestion: (
+    input: LocalSuggestion,
+  ) => Promise<{ answer: string; tokens: number | null }>;
   readonly desktopReply: (thread: string, messageId: MessageId) => Promise<DesktopReply>;
   readonly desktopBoard: (cursor?: string) => Promise<DesktopBoard>;
   readonly desktopDecide: (decision: DesktopDecision) => Promise<DesktopBoard>;
@@ -53,6 +57,8 @@ export function createComputerUseWebRpcClient(
     screen: (action) => request((client) => client[COMPUTER_USE_RPC_METHODS.screen]({ action })),
     desktopWatch: (action) =>
       request((client) => client[COMPUTER_USE_RPC_METHODS.desktopWatch]({ action })),
+    localSuggestion: (input) =>
+      request((client) => client[COMPUTER_USE_RPC_METHODS.localSuggestion](input)),
     desktopReply: (thread, messageId) =>
       request((client) => client[COMPUTER_USE_RPC_METHODS.desktopReply]({ thread, messageId })),
     desktopBoard: (cursor) =>

@@ -147,7 +147,7 @@ function Tile({ row, ctx }: { row: Display; ctx: HubProps }) {
         data-desktop-tile={row.id}
         aria-label={gt`Open desktop` + " · " + row.name}
       >
-        <DesktopFeed display={row} environmentId={ctx.environmentId} />
+        <DesktopFeed display={row} environmentId={ctx.environmentId} actor={bot?.agent.name} />
         <span className="absolute end-2.5 top-2.5 flex size-7 items-center justify-center rounded-full bg-background/90 opacity-0 shadow-xs transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
           <Maximize2Icon className="size-3.5" />
         </span>

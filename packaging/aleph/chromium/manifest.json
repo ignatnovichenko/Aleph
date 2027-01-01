@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Aleph · Tabs",
+  "version": "0.5.0",
+  "minimum_chrome_version": "113",
+  "description": "Choose text and empty fields in the current tab. Review drafts in Aleph before inserting them.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAo6DlDUIyJ2cm+3RBQrUgC5mrGueu2l7S4GYLQjFIUZfERI1A/uSZWS5fGmzXUf/Nx+G9/YNZ3vz+5ypwByRceI5+Dlzv9dFT7m6Amc0SmPbp2aR38t3kHfHb0oGMIbz+AUoxbxH8FEVltrs0L65rEz6ipIbl47Sg9ONU2pqMBsGM95yUdAw/LdgoqfeXxVdL2YLQvGbAHKZDiG1nIpAg6wCWKr7lCobFVg+DPXSQ8yYmdv9G66anoVYAz/LT7okeSNcc9jlcWubELKskGtueuA3gbMowwr9c8JjnYu9s7fL7WdVdhWPQdZ+2fCC+hfeSuQcN+2PwpOntJSVtEmjulwIDAQAB",
+  "permissions": ["activeTab", "scripting", "nativeMessaging"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Aleph"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+Y"
+      },
+      "description": "Open Aleph for this tab"
+    }
+  }
+}

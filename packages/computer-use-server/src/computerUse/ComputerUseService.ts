@@ -608,7 +608,13 @@ export function createComputerUseService(
         if (screen) screens.route(input.thread, screenVersion);
         if (workPaused(serverConfig.settingsPath)) throw new Error("Aleph is paused.");
         if (screen && input.thread && tool.mode === "action" && !result.isError)
-          screens.agentEvent(input.thread, screenVersion, tool.backendName, observed);
+          screens.agentEvent(
+            input.thread,
+            screenVersion,
+            tool.backendName,
+            observed,
+            typeof input.args.x === "number" || typeof input.args.fromX === "number",
+          );
         if (input.signal?.aborted) {
           return resultFromMcp({
             toolName: input.toolName,

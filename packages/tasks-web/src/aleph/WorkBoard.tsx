@@ -1,3 +1,5 @@
+import { beginTransfer, targetProps } from "./relay.ts";
+import { TransferButton } from "./TransferButton.tsx";
 import { useNowMinute } from "../../../../apps/web/src/hooks/useNowMinute.ts";
 import { WorkActions } from "./WorkActions.tsx";
 import { MovingBoard } from "./WorkMotion.tsx";
@@ -263,9 +265,13 @@ function Summary({ row, list }: { row: Row; list: boolean }) {
             ))}
           <span
             className={
-              "truncate " + (reason ? "font-medium text-orange-700 dark:text-orange-300" : "")
+              "truncate " +
+              (reason
+                ? row.lane === "done"
+                  ? "text-emerald-700 dark:text-emerald-400"
+                  : "font-medium text-orange-700 dark:text-orange-300"
+                : "")
             }
-            title={category || sub}
           >
             {sub}
           </span>
@@ -283,9 +289,7 @@ function Summary({ row, list }: { row: Row; list: boolean }) {
         ) : (
           <RowFace row={row} />
         )}
-        <span className="min-w-0 flex-1 truncate" title={owner}>
-          {owner}
-        </span>
+        <span className="min-w-0 flex-1 truncate">{owner}</span>
         <span
           className={
             "ms-auto flex shrink-0 items-center gap-1 " +
@@ -316,6 +320,7 @@ export default function WorkBoard(props: Props) {
     lane,
     col: matches.filter((row) => row.lane === lane),
   }));
+  const populated = columns.filter((column) => column.col.length).length;
   const [drag, setDrag] = useState<Row | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -441,11 +446,7 @@ export default function WorkBoard(props: Props) {
             if (
               !col.length &&
               !canDrop &&
-              (list ||
-                (!board.empty &&
-                  (filtering ||
-                    lane !== "waiting" ||
-                    columns.filter((c) => c.col.length).length > 2)))
+              (list || (!board.empty && (filtering || lane !== "waiting" || populated > 2)))
             )
               return null;
             const label = lanes[lane].title;
@@ -467,7 +468,10 @@ export default function WorkBoard(props: Props) {
                 className={
                   (list
                     ? "mb-3"
-                    : "flex min-h-0 min-w-[min(84cqw,clamp(204px,calc(25cqw-19px),244px))] max-w-[410px] flex-1 snap-start scroll-ms-4 flex-col rounded-2xl bg-linear-to-b from-foreground/[0.043] via-foreground/[0.022] to-transparent dark:from-white/[0.06] dark:via-white/[0.025]") +
+                    : (board.empty || populated === 5
+                        ? "min-w-[min(84cqw,clamp(188px,calc(20cqw-20px),244px))]"
+                        : "min-w-[min(84cqw,clamp(188px,calc(25cqw-20px),244px))]") +
+                      " flex min-h-0 max-w-[410px] flex-1 snap-start scroll-ms-4 flex-col rounded-2xl bg-linear-to-b from-foreground/[0.043] via-foreground/[0.022] to-transparent dark:from-white/[0.06] dark:via-white/[0.025]") +
                   (canDrop ? " bg-primary/5 outline outline-dashed outline-primary/30" : "")
                 }
               >
@@ -528,8 +532,23 @@ export default function WorkBoard(props: Props) {
                         <article
                           key={row.key}
                           data-work-card={row.key}
-                          draggable={canMove}
+                          {...(row.task
+                            ? targetProps({
+                                kind: "task",
+                                task: row.task,
+                                environmentId,
+                                projectId,
+                              })
+                            : {})}
+                          draggable={canMove || !!row.task}
                           onDragStart={(e) => {
+                            if (row.task)
+                              beginTransfer(e, {
+                                kind: "task",
+                                task: row.task,
+                                environmentId,
+                                projectId,
+                              });
                             if (!canMove) return;
                             e.dataTransfer.effectAllowed = "move";
                             e.dataTransfer.setData("text/plain", "");
@@ -551,7 +570,6 @@ export default function WorkBoard(props: Props) {
                                 "absolute start-2 flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-primary " +
                                 (list ? "top-[9px]" : "top-[10px]")
                               }
-                              title={checked ? gt`Restore` : gt`Mark done`}
                               aria-label={
                                 (checked ? gt`Restore` : gt`Mark done`) + " · " + row.title
                               }
@@ -572,7 +590,7 @@ export default function WorkBoard(props: Props) {
                                 : "block w-full px-3.5 py-3") +
                               (canMove ? " ps-9" : "")
                             }
-                            title={[row.title, row.process?.method.name, row.step]
+                            aria-label={[row.title, row.process?.method.name, row.step]
                               .filter(Boolean)
                               .join(" · ")}
                             {...quickLook({ kind: "task", row, open: () => open(row) })}
@@ -581,6 +599,11 @@ export default function WorkBoard(props: Props) {
                             <Summary row={row} list={list} />
                           </button>
                           <div className="absolute end-1.5 top-1.5 z-[1] hidden gap-0.5 rounded-lg border bg-popover p-0.5 shadow-sm group-hover:flex group-focus-within:flex [@media(hover:none)]:flex">
+                            {row.task && (
+                              <TransferButton
+                                parcel={{ kind: "task", task: row.task, environmentId, projectId }}
+                              />
+                            )}
                             <WorkActions row={row} />
                           </div>
                         </article>

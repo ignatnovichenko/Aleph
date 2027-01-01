@@ -206,6 +206,25 @@ function Impact({ row }: { row: Row }) {
   );
 }
 // The text a person saw can be several background updates behind the live queue.
+export const readSnooze = (storage: string) => read(storage);
+export function visibleRequests(queue: readonly Row[], raw: string | null, now: number) {
+  const keys = new Set(queue.map((r) => r.key));
+  const later = new Map(readDeferrals(raw).map((d) => [d.key, d]));
+  return queue.filter(
+    (r) =>
+      !isAsleep(
+        later.get(r.key),
+        {
+          revision: revision(r),
+          urgent: r.request === "approval" || !!urgent(r, now),
+          waiting: r.wait?.count ?? 0,
+          deadline: r.team?.brief.deadline,
+        },
+        keys,
+        now,
+      ),
+  );
+}
 function revision(row: Row) {
   return JSON.stringify([
     row.key,
@@ -438,6 +457,7 @@ function ScopedInbox({ items, search, ready, pending, ...props }: Props) {
       });
     setLater(saved);
     save(storage, JSON.stringify(saved));
+    window.dispatchEvent(new Event("aleph-inbox-snooze"));
     const updated = { ...marks };
     delete updated[row.key];
     remember(updated);

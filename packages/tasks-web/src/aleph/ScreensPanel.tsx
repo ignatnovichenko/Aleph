@@ -1,3 +1,4 @@
+import { ActivityPointer, PointerSwitch, useCursor } from "./ActivityPointer.tsx";
 import { useState, useEffect, useRef, useMemo, type KeyboardEvent, type MouseEvent } from "react";
 import { useDesktopEntrance } from "./WorkMotion.tsx";
 import { Routines } from "./Routines.tsx";
@@ -148,6 +149,7 @@ export default function ScreensPanel({
   const manual = !!current?.manual;
   const session = useEnvironmentSessionId(environmentId);
   const recording = useRecording();
+  const showCursor = useCursor();
   const trace =
     recording &&
     current &&
@@ -182,6 +184,7 @@ export default function ScreensPanel({
             id
               ? {
                   kind: "frame",
+                  cursor: showCursor,
                   id,
                   ...(holder ? { expectedThread: holder } : {}),
                   ...(trace ? { trace } : {}),
@@ -237,7 +240,7 @@ export default function ScreensPanel({
       seq.current++;
       clearTimeout(timer);
     };
-  }, [api, id, manual, holder, trace, reload]);
+  }, [api, id, manual, holder, trace, reload, showCursor]);
   // The display server can hand the same id to another thread. Clear pending input and confirmation on either change.
   const ownerKey = JSON.stringify([id, holder]);
   const [inputOwner, setInputOwner] = useState(ownerKey);
@@ -599,7 +602,14 @@ export default function ScreensPanel({
                 </span>
               </span>
               {!lesson.session && !lesson.ready && (
-                <PinButton display={current} environmentId={environmentId} projectId={projectId} />
+                <>
+                  <PointerSwitch />
+                  <PinButton
+                    display={current}
+                    environmentId={environmentId}
+                    projectId={projectId}
+                  />
+                </>
               )}
               {manual && !lesson.session && !lesson.ready && (
                 <Button size="sm" variant="outline" onClick={() => lesson.start(true)}>
@@ -743,6 +753,20 @@ export default function ScreensPanel({
                     ref={entry.screen}
                     className="relative mx-auto aspect-[8/5] w-full max-w-[max(460px,calc(160dvh-490px))] overflow-hidden rounded-[12px] border bg-muted shadow-sm"
                   >
+                    {showCursor &&
+                      image &&
+                      !offline &&
+                      data?.cursor &&
+                      !current.privacy?.regions.length &&
+                      (data.cursor.actor === "person") === manual && (
+                        <ActivityPointer
+                          key={current.thread + ":" + current.id + ":" + data.cursor.seq}
+                          cursor={data.cursor}
+                          name={currentBot.agent.name}
+                          identity={current.worker?.agentId ?? current.thread}
+                          open={() => chat(currentBot)}
+                        />
+                      )}
                     {image ? (
                       <img
                         src={image}

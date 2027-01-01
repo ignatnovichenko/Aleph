@@ -1,6 +1,12 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useGT } from "gt-react";
-import { MessageCircleIcon, PencilIcon, PlusIcon, UserPlusIcon } from "lucide-react";
+import {
+  PanelsTopLeftIcon,
+  MessageCircleIcon,
+  PencilIcon,
+  PlusIcon,
+  UserPlusIcon,
+} from "lucide-react";
 import {
   needsWorkspaceReview,
   resolveWorkspace,
@@ -17,6 +23,8 @@ import { StandingList } from "./StandingWorkspaces.tsx";
 
 export function WorkspaceMethodDetail({
   methodId,
+  dashboard,
+  renderActions,
   lab,
   chat,
   index,
@@ -29,6 +37,8 @@ export function WorkspaceMethodDetail({
   send,
 }: {
   readonly methodId: string;
+  readonly dashboard: () => void;
+  readonly renderActions?: (method: WorkspaceMethod, stages: readonly ExpandedStage[]) => ReactNode;
   readonly lab: Pick<
     import("react").ComponentProps<typeof WorkspaceLab>,
     "projectId" | "environmentId" | "refresh"
@@ -79,6 +89,10 @@ export function WorkspaceMethodDetail({
         <h3 className="w-full font-medium wrap-anywhere">
           <bdi>{method.name}</bdi> · v{method.version}
         </h3>
+        <Button size="sm" variant="outline" onClick={dashboard}>
+          <PanelsTopLeftIcon />
+          {gt`Dashboard`}
+        </Button>
         {chat ? (
           <Button size="sm" variant="outline" disabled={busy} onClick={chat}>
             <MessageCircleIcon />
@@ -98,6 +112,7 @@ export function WorkspaceMethodDetail({
           </Button>
         ) : null}
       </div>
+      {renderActions?.(method, assignments)}
       {lab && (
         <WorkspaceLab
           key={`${lab.projectId}:${method.id}`}

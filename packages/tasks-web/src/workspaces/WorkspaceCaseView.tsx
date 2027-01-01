@@ -4,6 +4,7 @@ import { ArrowUpRightIcon, ChevronRightIcon, MessageCircleIcon } from "lucide-re
 import {
   evidenceLabel,
   workspaceEvidence,
+  workspaceResult,
   type CaseHeader,
   type WorkspaceCase,
   type WorkspaceDecision,
@@ -12,6 +13,7 @@ import {
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { DialogFooter, DialogPanel } from "../../../../apps/web/src/components/ui/dialog.tsx";
 import { useDirectionStatus } from "../aleph/useDirectionStatus.ts";
+import { ReviewFindings } from "./ReviewFindings.tsx";
 import { CheckQuote } from "./WorkspaceDesktop.tsx";
 import {
   Check,
@@ -171,10 +173,11 @@ export function WorkspaceCaseView({
   const next = record.stages[record.current + 1];
   const approving = selection?.action === "approve";
   const cancelling = selection?.action === "cancel";
+  const interrupted = record.phase === "changed";
   const recipient =
     !selection || cancelling ? null : approving ? (next?.receivePrevious ? next : null) : current;
   const active = record.phase === "running" || record.phase === "review";
-  const output = record.phase === "done" ? last?.result : record.pending?.result;
+  const output = workspaceResult(record);
   const choose = (action: Action) => {
     setSelection({ action, revision: record.revision });
     setNote("");
@@ -258,7 +261,7 @@ export function WorkspaceCaseView({
           </div>
         </div>
         {record.phase === "changed" ? (
-          <p className="text-sm text-destructive">{gt`The task or bot changed. Further handoffs are stopped. Review the original task and start a separate case if needed.`}</p>
+          <p className="text-sm text-destructive">{gt`The task or bot changed. Handoffs are stopped. Check the last task and any external actions before closing this case.`}</p>
         ) : null}
         {record.phase === "cancelled" ? (
           <p className="text-xs text-muted-foreground">{gt`Further handoffs are off. Check Tasks for any bot still working.`}</p>
@@ -339,6 +342,13 @@ export function WorkspaceCaseView({
                 {gt`Case files`} · {current.files.map((i) => record.files[i]?.name).join(", ")}
               </p>
             ) : null}
+            {record.ownerReview?.text && (
+              <p className="text-xs font-medium text-muted-foreground">
+                {record.phase === "done"
+                  ? gt`Edited copy. The approved text is in case history.`
+                  : gt`Edited copy. This version will be used for your decision.`}
+              </p>
+            )}
             {output !== undefined ? (
               selection ? (
                 <details>
@@ -488,6 +498,13 @@ export function WorkspaceCaseView({
                     </p>
                   ) : null}
                   <Output text={event.result} />
+                  {event.original && (
+                    <details className="space-y-1 text-xs">
+                      <summary className="cursor-pointer">{gt`Original task output`}</summary>
+                      <Output text={event.original} />
+                    </details>
+                  )}
+                  {event.ownerReview && <ReviewFindings review={event.ownerReview} />}
                   {event.check?.quote ? (
                     <>
                       <CheckQuote check={event.check} />
@@ -570,7 +587,9 @@ export function WorkspaceCaseView({
               }
             >
               {cancelling
-                ? gt`Stop handoffs`
+                ? interrupted
+                  ? gt`Close case`
+                  : gt`Stop handoffs`
                 : approving
                   ? next
                     ? gt`Approve and continue`
@@ -582,12 +601,10 @@ export function WorkspaceCaseView({
           </>
         ) : (
           <>
-            {active && canWrite ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => choose("cancel")}
-              >{gt`Stop handoffs`}</Button>
+            {(active || interrupted) && canWrite ? (
+              <Button variant="ghost" size="sm" onClick={() => choose("cancel")}>
+                {interrupted ? gt`Close case` : gt`Stop handoffs`}
+              </Button>
             ) : null}
             {record.phase === "review" && canWrite ? (
               <>

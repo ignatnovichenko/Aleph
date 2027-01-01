@@ -1,16 +1,18 @@
 import { createContext, use } from "react";
 import { useGT } from "gt-react";
-import { WorkflowIcon, Columns2Icon } from "lucide-react";
+import { WorkflowIcon, Columns2Icon, CombineIcon } from "lucide-react";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import type { Row } from "./workCenterModel.ts";
 
 export type WorkTool =
-  | { kind: "impact" }
+  | { kind: "impact"; row?: Row }
   | { kind: "variants"; row?: Row }
   | { kind: "map"; row: Row };
-export const Tools = createContext<{ launch: (tool: WorkTool) => void; create: boolean } | null>(
-  null,
-);
+export const Tools = createContext<{
+  launch: (tool: WorkTool) => void;
+  create: boolean;
+  impact?: boolean;
+} | null>(null);
 export function WorkActions({
   row,
   before,
@@ -40,6 +42,21 @@ export function WorkActions({
         <WorkflowIcon />
         {labels && map}
       </Button>
+      {tools.impact && (
+        <Button
+          size={labels ? "sm" : "icon-xs"}
+          variant="ghost"
+          title={gt`Decision impact`}
+          aria-label={gt`Decision impact`}
+          onClick={() => {
+            before?.();
+            tools.launch({ kind: "impact", row });
+          }}
+        >
+          <CombineIcon />
+          {labels && gt`Decision impact`}
+        </Button>
+      )}
       {(tools.create || row.variants) && (
         <Button
           size={labels ? "sm" : "icon-xs"}

@@ -32,7 +32,12 @@ import { StationChoice, workerRef, type Place } from "./Station.tsx";
 export type Crew = StaffSnapshot["crews"][number];
 export type Proposal = StaffSnapshot["proposals"][number];
 export type Change = (value: StaffAction["change"]) => Promise<void>;
-export type RosterOrigin = { crew?: Crew; proposal?: Proposal; single?: Bot };
+export type RosterOrigin = {
+  crew?: Crew;
+  proposal?: Proposal;
+  single?: Bot;
+  pair?: readonly Bot[];
+};
 type Role = {
   key: TaskAgentId;
   pick: string;
@@ -93,7 +98,7 @@ export function RosterEditor({
         }))
       : proposal
         ? proposal.design.roles.map((r) => ({ ...blank(), ...r, pick: r.reuse ?? "new" }))
-        : [blank(origin.single)],
+        : (origin.pair?.map((b) => blank(b)) ?? [blank(origin.single)]),
   );
   const [focus, show] = useState(0),
     [saving, working] = useState(false),

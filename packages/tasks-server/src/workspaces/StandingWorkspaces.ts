@@ -13,6 +13,8 @@ import {
   type Task,
 } from "@t3tools/tasks-contracts/v1";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as DateTime from "effect/DateTime";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Option from "effect/Option";
 import type { TaskRepositoryShape } from "../persistence/TaskRepository.ts";
@@ -22,6 +24,13 @@ import {
   workspaceNow,
   type makeWorkspaceLibrary,
 } from "./WorkspaceLibrary.ts";
+
+const isTaskError = Schema.is(TaskError);
+export const planChanged = (error: unknown) =>
+  isTaskError(error) &&
+  ["workspace_changed", "workspace_files", "workspace_graph", "workspace_skill"].includes(
+    error.code ?? "",
+  );
 
 type Inputs = Pick<WorkspaceStart, "projectId" | "methodId" | "assignments" | "versions">;
 type RuleRow = Omit<StandingWorkspace, "method"> & { methodJson: string };
@@ -70,17 +79,17 @@ function sourceData(task: Task) {
   return standingInput(task.title);
 }
 
-export function makeStandingWorkspaces<R>(
+export function makeStandingWorkspaces<R, ERead, EIssue, EPublish>(
   sql: SqlClient.SqlClient,
   repository: TaskRepositoryShape,
   uuid: Effect.Effect<string>,
   library: ReturnType<typeof makeWorkspaceLibrary>,
-  read: (input: WorkspaceLookup) => Effect.Effect<WorkspaceCase, unknown>,
+  read: (input: WorkspaceLookup) => Effect.Effect<WorkspaceCase, ERead>,
   issue: (
     input: WorkspaceStart,
     intake: NonNullable<WorkspaceCase["intake"]>,
-  ) => Effect.Effect<R, unknown>,
-  publish: (receipt: R) => Effect.Effect<WorkspaceCase, unknown>,
+  ) => Effect.Effect<R, EIssue>,
+  publish: (receipt: R) => Effect.Effect<WorkspaceCase, EPublish>,
 ) {
   const list = Effect.fn("StandingWorkspaces.list")(function* (projectId: ProjectId, id?: string) {
     const now = yield* workspaceNow;
@@ -158,7 +167,7 @@ export function makeStandingWorkspaces<R>(
   });
   // This is invoked exclusively from the authenticated native create RPC.
   // Never infer a human origin from client-controlled fields like createdBy.
-  const capture = (id: TaskId, create: Effect.Effect<Task, unknown>) =>
+  const capture = <E>(id: TaskId, create: Effect.Effect<Task, E>) =>
     repository
       .withChangeTransaction(
         Effect.gen(function* () {
@@ -194,8 +203,9 @@ export function makeStandingWorkspaces<R>(
         },
         [],
       );
-      const at = yield* workspaceNow;
-      const expiresAt = new Date(Date.parse(at) + request.days * 86_400_000).toISOString();
+      const now = yield* DateTime.now;
+      const at = DateTime.formatIso(now);
+      const expiresAt = DateTime.formatIso(DateTime.add(now, { days: request.days }));
       const expired = yield* sql<{ id: string }>`SELECT id FROM aleph_standing
         WHERE project_id=${projectId} AND label=${request.label}
           AND state IN ('active','paused') AND expires_at<=${at}`;
@@ -328,16 +338,7 @@ export function makeStandingWorkspaces<R>(
       .withTransaction(issue(input, { id: item.id, taskId: item.taskId, label: item.label }))
       .pipe(
         Effect.map((receipt) => ({ receipt })),
-        Effect.catch((error) => {
-          if (
-            error instanceof TaskError &&
-            ["workspace_changed", "workspace_files", "workspace_graph", "workspace_skill"].includes(
-              error.code ?? "",
-            )
-          )
-            return Effect.as(stop(item.id, "stale"), null);
-          return Effect.fail(error);
-        }),
+        Effect.catchIf(planChanged, () => Effect.as(stop(item.id, "stale"), null)),
       );
     if (!attempt) return { changed: true } as const;
     const rows = yield* sql`UPDATE aleph_intake SET case_id=${id},status='started'
@@ -347,21 +348,32 @@ export function makeStandingWorkspaces<R>(
       AND (SELECT COUNT(*) FROM aleph_intake WHERE rule_id=${item.id} AND status='started') >= run_limit`;
     return attempt;
   });
-  const drain = Effect.gen(function* () {
-    const pending = yield* sql`SELECT 1 FROM aleph_intake WHERE status='waiting' LIMIT 1`;
-    if (!pending.length) return;
-    // All wakeups come from Up changes. One admission publishes another
-    // change, so a busy queue yields to normal task processing after a batch.
-    for (let i = 0; i < 10; i++) {
-      const active = yield* Effect.gen(function* () {
-        const current = yield* repository.withChangeTransaction(next());
-        if (!current) return false;
-        if ("receipt" in current) yield* publish(current.receipt);
-        else yield* repository.announceAgentsChanged;
-        return true;
-      }).pipe(Effect.uninterruptible);
-      if (!active) break;
-    }
-  });
+  const drain = drainWorkspaceQueue(
+    repository,
+    sql`SELECT 1 FROM aleph_intake WHERE status='waiting' LIMIT 1`,
+    next,
+    publish,
+  );
   return { handle, capture, list, drain };
 }
+
+// Both finite lists and ongoing requests feed the native task stream. A
+// commit emits the next wakeup, so a busy queue yields after a few cases.
+export const drainWorkspaceQueue = Effect.fn("Workspaces.drainQueue")(function* <R, E, E2, E3>(
+  repository: TaskRepositoryShape,
+  pending: Effect.Effect<readonly unknown[], E>,
+  next: () => Effect.Effect<{ receipt: R } | { changed: true } | null, E2>,
+  publish: (receipt: R) => Effect.Effect<WorkspaceCase, E3>,
+) {
+  if (!(yield* pending).length) return;
+  for (let i = 0; i < 10; i++) {
+    const active = yield* Effect.gen(function* () {
+      const current = yield* repository.withChangeTransaction(next());
+      if (!current) return false;
+      if ("receipt" in current) yield* publish(current.receipt);
+      else yield* repository.announceAgentsChanged;
+      return true;
+    }).pipe(Effect.uninterruptible);
+    if (!active) break;
+  }
+});
