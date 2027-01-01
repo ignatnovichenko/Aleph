@@ -5,6 +5,9 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
+import { WorkControl, WorkState } from "./workforce.ts";
+import { LabRequest, LabResponse } from "./workspaceLab.ts";
+import { DecisionImpactRequest, DecisionImpactResponse } from "./decisionImpact.ts";
 import { StaffQuery, StaffSnapshot, StaffAction } from "./workforce.ts";
 import { TeamPermit, GrantTeam, RevokeTeam, DispatchTeam, TeamTicket } from "./teamPermits.ts";
 import { RefreshDirection } from "./changedSources.ts";
@@ -610,6 +613,9 @@ export const BOTS_RPC_METHODS = {
   workspaceChat: `${BOTS_RPC_NAMESPACE}.workspaceChat`,
   standingWorkspace: `${BOTS_RPC_NAMESPACE}.standingWorkspace`,
   staff: `${BOTS_RPC_NAMESPACE}.staff`,
+  workControl: `${BOTS_RPC_NAMESPACE}.workControl`,
+  workspaceLab: `${BOTS_RPC_NAMESPACE}.workspaceLab`,
+  decisionImpact: `${BOTS_RPC_NAMESPACE}.decisionImpact`,
   changeStaff: `${BOTS_RPC_NAMESPACE}.changeStaff`,
   setLead: `${BOTS_RPC_NAMESPACE}.setLead`,
   setOrder: `${BOTS_RPC_NAMESPACE}.setOrder`,
@@ -759,6 +765,21 @@ export const BotsRpcGroup = RpcGroup.make(
   Rpc.make(BOTS_RPC_METHODS.staff, {
     payload: StaffQuery,
     success: StaffSnapshot,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.workControl, {
+    payload: WorkControl,
+    success: WorkState,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.workspaceLab, {
+    payload: LabRequest,
+    success: LabResponse,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.decisionImpact, {
+    payload: DecisionImpactRequest,
+    success: DecisionImpactResponse,
     error: TaskError,
   }),
   Rpc.make(BOTS_RPC_METHODS.changeStaff, { payload: StaffAction, error: TaskError }),

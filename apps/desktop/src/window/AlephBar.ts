@@ -1,16 +1,18 @@
-// oxlint-disable effecttsgo/global-timers -- Electron global shortcuts and the isolated quick command window.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Electron guide callbacks compare synchronous expiry times in the native window.
 import { BrowserWindow, globalShortcut, screen } from "electron";
-import { dirname, join } from "node:path";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Sibling preload path for the native Electron window.
+import * as NodePath from "node:path";
 import type { AlephBarCommand, AlephBarSetup } from "@t3tools/contracts/ipc";
 import {
   ALEPH_LOCAL_WINDOWS,
+  ALEPH_STOP_WORK,
   ALEPH_BAR_SETUP,
   ALEPH_BAR_EVENT,
   ALEPH_BAR_FINISHED,
   ALEPH_BAR_PRIVATE,
 } from "../ipc/channels.ts";
 import { hyprlandFocus, isHyprland, primarySelection, desktopTargets } from "./HyprlandTarget.ts";
-import { setQuickLauncher } from "./QuickLauncher.ts";
+import { setQuickLauncher, setStopLauncher } from "./QuickLauncher.ts";
 import { makeGuideOutline } from "./GuideOutline.ts";
 import { activeWindow, type ActiveWindow } from "../snapShot/ActiveWindow.ts";
 
@@ -105,7 +107,7 @@ export function bindAlephBar(
         contextIsolation: true,
         nodeIntegration: false,
         partition: "aleph-command",
-        preload: join(dirname(preloadPath), "aleph-bar-preload.cjs"),
+        preload: NodePath.join(NodePath.dirname(preloadPath), "aleph-bar-preload.cjs"),
       },
     });
     panel = bar;
@@ -393,5 +395,24 @@ export function bindAlephBar(
   owner.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) disable();
   });
-  return disable;
+  // This is an emergency stop only. Global key events can never resume
+  // work, type into an app or approve a pending permission request.
+  const key = "Control+Alt+Shift+K";
+  let registered = false;
+  const stopWork = () => {
+    if (owner.isDestroyed()) return;
+    pauseLocalInput?.();
+    owner.send(ALEPH_STOP_WORK);
+  };
+  const removeStop = platform === "linux" ? setStopLauncher(stopWork) : undefined;
+  try {
+    registered = globalShortcut.register(key, stopWork);
+  } catch {
+    /* compositor denied the shortcut. The focused app still handles it. */
+  }
+  return () => {
+    removeStop?.();
+    if (registered) globalShortcut.unregister(key);
+    disable();
+  };
 }

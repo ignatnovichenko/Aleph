@@ -1,4 +1,5 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
+import { compareDrafts, reviewOrder } from "@t3tools/client-runtime/draft-review";
 import { useGT } from "gt-react";
 import {
   ArrowUpRightIcon,
@@ -6,6 +7,9 @@ import {
   CombineIcon,
   CopyIcon,
   TrophyIcon,
+  EyeOffIcon,
+  EyeIcon,
+  DiffIcon,
   Columns2Icon,
   CircleCheckIcon,
 } from "lucide-react";
@@ -48,6 +52,17 @@ function item(entry: StaffItem) {
 function ready(entry: StaffItem) {
   return entry.status === "complete" && !!entry.output.trim();
 }
+function reviewSeed(key: string) {
+  const seed = randomUUID();
+  try {
+    const before = sessionStorage.getItem(key);
+    if (before) return before;
+    sessionStorage.setItem(key, seed);
+  } catch {
+    /* an in-memory shuffle still works in private windows */
+  }
+  return seed;
+}
 export default function Variants({
   bots,
   lead,
@@ -64,6 +79,12 @@ export default function Variants({
   const [key] = useState(() => row?.variants?.key ?? "variants-" + randomUUID());
   const [group, run] = useState(!!row?.variants);
   const [goal, describe] = useState(() => row?.title.slice(0, 4000) ?? "");
+  const [seed] = useState(() =>
+    reviewSeed(JSON.stringify(["aleph-review", environmentId, projectId, key])),
+  );
+  const [anonymous, hide] = useState(true);
+  const [diff, highlight] = useState(false);
+  const [pair, pairUp] = useState<readonly string[]>([]);
   const [picked, pick] = useState<string[]>([]);
   const [data, set] = useState<StaffSnapshot & { version: string }>();
   const [note, write] = useState("");
@@ -79,10 +100,28 @@ export default function Variants({
   const selected = people.filter((b) => picked.includes(b.agent.id));
   const place = { environmentId, projectId };
   const current = data?.comparisons?.find((g) => g.key === key);
-  const entries = (data?.items ?? [])
+  const blind = anonymous && !current?.winner;
+  const ordered = (data?.items ?? [])
     .filter((i) => i.group === key && i.status !== "replaced")
     .toReversed();
+  // A later combined answer must not renumber the drafts already reviewed.
+  const entries = [
+    ...reviewOrder(
+      ordered.filter((i) => i.taskId !== current?.merged),
+      seed,
+    ),
+    ...ordered.filter((i) => i.taskId === current?.merged),
+  ];
   const answers = entries.filter(ready);
+  const caption = (entry: StaffItem) => gt`Variant` + " " + (entries.indexOf(entry) + 1);
+  const left = answers.find((e) => e.taskId === pair[0]) ?? answers[0];
+  const right =
+    answers.find((e) => e.taskId === pair[1] && e !== left) ?? answers.find((e) => e !== left);
+  const compare = diff && !merging && left && right ? [left, right] : null;
+  const a = compare?.[0]?.output,
+    b = compare?.[1]?.output;
+  const spans = useMemo(() => (a && b ? compareDrafts(a, b) : null), [a, b]);
+  const shown = compare ?? entries;
   const contributing = answers.filter((e) => inputs.includes(e.taskId));
   const states = {
     queued: gt`Queued`,
@@ -112,9 +151,11 @@ export default function Variants({
             set({ ...snapshot, version });
             fail(false);
           }
-          done = snapshot.items.every(
-            (i) => i.status === "complete" || i.status === "closed" || i.status === "replaced",
-          );
+          done =
+            snapshot.items.length > 0 &&
+            snapshot.items.every(
+              (i) => i.status === "complete" || i.status === "closed" || i.status === "replaced",
+            );
         }
       } catch {
         if (live) fail(true);
@@ -138,6 +179,7 @@ export default function Variants({
       run(true);
       combine(false);
       include([]);
+      if (change.kind === "combineVariants") highlight(false);
       refresh();
       reload((n) => n + 1);
     } catch {
@@ -237,6 +279,11 @@ export default function Variants({
                   );
                 })}
               </div>
+              <Check
+                label={gt`Hide the authors until I choose a draft`}
+                value={anonymous}
+                onChange={hide}
+              />
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {people.length < 2
                   ? gt`Add two local agents to this project first.`
@@ -247,8 +294,8 @@ export default function Variants({
             <p className="py-6 text-sm">{!offline && gt`Loading…`}</p>
           ) : (
             <div className="space-y-3">
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span className="me-auto">
                   {gt`Drafts ready`} · {answers.length}/{entries.length}
                 </span>
                 {current.winner && (
@@ -257,9 +304,75 @@ export default function Variants({
                     {gt`Choice saved`}
                   </span>
                 )}
+                {!current.winner && !merging && (
+                  <Button
+                    variant={blind ? "secondary" : "ghost"}
+                    size="sm"
+                    onClick={() => hide(!blind)}
+                    aria-pressed={blind}
+                  >
+                    {blind ? <EyeOffIcon /> : <EyeIcon />}
+                    {blind ? gt`Reveal authors` : gt`Hide authors`}
+                  </Button>
+                )}
+                {!merging && (
+                  <Button
+                    size="sm"
+                    variant={compare ? "secondary" : "outline"}
+                    aria-pressed={!!compare}
+                    disabled={answers.length < 2}
+                    onClick={() => {
+                      if (!compare && left && right) pairUp([left.taskId, right.taskId]);
+                      highlight(!compare);
+                    }}
+                  >
+                    <DiffIcon />
+                    {compare ? gt`All drafts` : gt`Highlight differences`}
+                  </Button>
+                )}
               </div>
+              {blind && (
+                <p className="text-xs text-muted-foreground">{gt`Names are hidden here. A draft can still mention its author.`}</p>
+              )}
+              {compare && spans && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {compare.map((entry, side) => (
+                    <label className="inline-flex items-center gap-2" key={entry.taskId}>
+                      {side === 1 && <span className="text-muted-foreground">↔</span>}
+                      <select
+                        className="h-7 max-w-[190px] rounded-md border bg-background px-2 text-xs"
+                        aria-label={side ? gt`Second draft` : gt`First draft`}
+                        value={entry.taskId}
+                        onChange={(event) => {
+                          const id = event.target.value;
+                          const other = compare[1 - side]!.taskId;
+                          const opposite = id === other ? entry.taskId : other;
+                          pairUp(side ? [opposite, id] : [id, opposite]);
+                        }}
+                      >
+                        {answers.map((e) => (
+                          <option key={e.taskId} value={e.taskId}>
+                            {caption(e)}
+                            {!blind &&
+                              " · " +
+                                (bots.find((bot) => bot.agent.id === e.worker.id)?.agent.name ??
+                                  e.title)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                  <span className="ms-auto text-muted-foreground" role="status">
+                    {!spans.changes
+                      ? gt`The texts are identical`
+                      : spans.grouped
+                        ? gt`Large differences are highlighted in blocks`
+                        : gt`Changed passages` + " · " + spans.changes}
+                  </span>
+                </div>
+              )}
               <div className="flex snap-x gap-3 overflow-x-auto px-0.5 pb-3 pt-1">
-                {entries.map((i, n) => {
+                {shown.map((i, n) => {
                   const winner = i.taskId === current.winner,
                     merged = current.merged === i.taskId;
                   const bot = bots.find((b) => b.agent.id === i.worker.id);
@@ -273,7 +386,7 @@ export default function Variants({
                       }
                     >
                       <div className="flex items-center gap-2 border-b px-3 py-3">
-                        {bot && (
+                        {!blind && bot && (
                           <BotAvatar
                             id={bot.agent.id}
                             appearance={bot.appearance}
@@ -283,33 +396,57 @@ export default function Variants({
                         )}
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-medium">
-                            {bot?.agent.name ?? i.title}
+                            {blind ? caption(i) : (bot?.agent.name ?? i.title)}
                           </p>
                           <p className="text-xs text-muted-foreground">
-                            {merged ? gt`Combined draft` : gt`Variant` + " " + (n + 1)} ·{" "}
+                            {!blind && (merged ? gt`Combined draft` : caption(i)) + " · "}
                             {states[i.status]}
                           </p>
                         </div>
-                        <Button
-                          size="icon-xs"
-                          variant="ghost"
-                          title={gt`Open task`}
-                          aria-label={gt`Open task`}
-                          onClick={() => {
-                            close();
-                            tasks.open(environmentId, i.taskId);
-                          }}
-                        >
-                          <ArrowUpRightIcon />
-                        </Button>
+                        {!blind && (
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
+                            title={gt`Open task`}
+                            aria-label={gt`Open task`}
+                            onClick={() => {
+                              close();
+                              tasks.open(environmentId, i.taskId);
+                            }}
+                          >
+                            <ArrowUpRightIcon />
+                          </Button>
+                        )}
                       </div>
                       <div
                         dir="auto"
                         className="min-h-24 flex-1 overflow-y-auto whitespace-pre-wrap p-3 text-sm leading-relaxed wrap-anywhere"
                       >
-                        {i.status === "held" && i.reason === "failed"
-                          ? gt`No finished draft. Open the task to see what happened.`
-                          : i.output || i.plan || states[i.status]}
+                        {spans
+                          ? (n ? spans.right : spans.left).map((part) =>
+                              part.changed ? (
+                                <mark
+                                  key={part.offset}
+                                  className={
+                                    "rounded-[3px] text-inherit " +
+                                    "bg-sky-500/15 underline decoration-sky-500/55 underline-offset-2"
+                                  }
+                                >
+                                  {part.value}
+                                </mark>
+                              ) : (
+                                part.value
+                              ),
+                            )
+                          : i.status === "held" && i.reason === "failed"
+                            ? blind
+                              ? gt`Draft unavailable`
+                              : gt`No finished draft. Open the task to see what happened.`
+                            : blind && !ready(i)
+                              ? i.status === "held" || i.status === "closed"
+                                ? gt`No finished draft. Reveal authors to open the task.`
+                                : gt`The response will appear here when the agent finishes.`
+                              : i.output || i.plan || gt`Draft unavailable`}
                       </div>
                       {ready(i) && (
                         <div className="flex items-center justify-between gap-1 border-t p-2.5">
@@ -418,7 +555,7 @@ export default function Variants({
                 size="sm"
                 disabled={locked || answers.length < 2}
                 onClick={() => {
-                  include(answers.map((i) => i.taskId));
+                  include((compare ?? answers).map((i) => i.taskId));
                   combine(true);
                 }}
               >

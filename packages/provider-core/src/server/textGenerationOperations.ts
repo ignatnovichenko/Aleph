@@ -33,6 +33,7 @@ export type Operation = keyof ProviderTextGeneration;
 
 export interface Request<S extends Schema.Top> {
   readonly operation: Operation;
+  readonly recordTrialUsage?: ((tokens: number) => void) | undefined;
   readonly cwd: string;
   readonly prompt: string;
   readonly outputSchema: S;
@@ -221,6 +222,7 @@ export function fromRunner(
     };
   });
 
+  const encodeExcerpts = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
   const generateWorkspaceDraft: NonNullable<ProviderTextGeneration["generateWorkspaceDraft"]> =
     Effect.fn(`${name}.generateWorkspaceDraft`)(function* (input) {
       // Only a reusable outline. The provider cannot select account ids, paths, tools,
@@ -247,7 +249,16 @@ export function fromRunner(
         "instruction says what to do and hand off. inputs describes fresh information or documents to supply each time. checks says exactly how to verify the result. stopWhen describes a concrete exception for human review, or an empty string.",
         "Generalize the method. Omit all client identities, individual examples, amounts, dates, URLs, paths, secrets, quoted answers, and one-off decisions. Refer to variable inputs by meaning. Require owner approval before any outside communication or irreversible action.",
         "Excerpts follow in order:",
-        JSON.stringify(input.excerpts),
+        yield* encodeExcerpts(input.excerpts).pipe(
+          Effect.mapError(
+            (cause) =>
+              new TextGenerationError({
+                cause,
+                operation: "generateWorkspaceDraft",
+                detail: "Could not encode the supplied excerpts.",
+              }),
+          ),
+        ),
       ].join("\n");
       return yield* run({
         operation: "generateWorkspaceDraft",

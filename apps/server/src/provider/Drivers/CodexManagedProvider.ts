@@ -385,6 +385,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       ),
     );
   const textGeneration: ProviderInstance["textGeneration"] = {
+    generateWorkspaceTrial: (value) =>
+      protect("generateWorkspaceTrial", nativeGeneration.generateWorkspaceTrial!(value)),
     generateWorkspaceDraft: (value) =>
       protect("generateWorkspaceDraft", nativeGeneration.generateWorkspaceDraft!(value)),
     generateCommitMessage: (value) =>

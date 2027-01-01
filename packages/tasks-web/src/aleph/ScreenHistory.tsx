@@ -15,7 +15,12 @@ export type Mark = NonNullable<Screens["events"]>[number];
 export type Sample = Frame<Mark>;
 export type Binding = Place & { display: Display; session: string | null };
 export function holds(d: Display, old: Display) {
-  return d.id === old.id && d.thread === old.thread && d.worker?.taskId === old.worker?.taskId;
+  return (
+    d.id === old.id &&
+    d.thread === old.thread &&
+    d.worker?.taskId === old.worker?.taskId &&
+    d.privacy?.revision === old.privacy?.revision
+  );
 }
 export function matchesScreen(a: Binding, b: Binding) {
   return (

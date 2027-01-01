@@ -49,6 +49,7 @@ import {
 } from "../../../../apps/server/src/extensionApi.ts";
 import { retryOperational } from "../retryOperational.ts";
 import { makeCorrectRun, type CorrectRun } from "./TaskRunCorrections.ts";
+import { workPaused } from "../../../../apps/server/src/agentPause.ts";
 import { ServerConfig } from "../../../../apps/server/src/config.ts";
 import { makeDutyRuntime } from "./DutyRuntime.ts";
 import { TaskError as DutyError } from "@t3tools/tasks-contracts/v1";
@@ -1916,6 +1917,7 @@ const make = Effect.gen(function* () {
     queuedTask: Task,
     startCeiling: RunModes | null | undefined,
   ) {
+    if (workPaused(host?.settingsPath)) return;
     // Jobs carry the state from when they were queued; a later close, disable,
     // delete or notBefore must win, so decide on the stored state.
     const currentTask = yield* repository.getById({ id: queuedTask.id });
@@ -2099,6 +2101,7 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    if (workPaused(host?.settingsPath)) return yield* stopActiveRun(run, "stop-requested");
     if (run.remoteEnvironmentId !== null) {
       yield* followRemoteRun(run.id);
       return;
@@ -2169,6 +2172,7 @@ const make = Effect.gen(function* () {
         events,
         previousRun: previousRun ?? null,
       });
+      if (workPaused(host?.settingsPath)) return yield* stopActiveRun(run, "stop-requested");
       yield* threads.sendToThread({
         projectId: task.projectId,
         commandId: CommandId.make(yield* randomId("task-agent-turn-start")),
@@ -2456,6 +2460,7 @@ const make = Effect.gen(function* () {
       error,
       ...(activeRunId !== undefined ? { activeRunId } : {}),
     });
+    if (workPaused(host?.settingsPath)) return refuse("Work is paused in Aleph.");
     const found = yield* repository.getAgentRunById({ id });
     if (Option.isNone(found)) return refuse(`Agent run '${id}' was not found.`);
     const changed = () => refuse("The reviewed stop changed or is no longer available.");
@@ -2566,7 +2571,8 @@ const make = Effect.gen(function* () {
             return;
           }
           const reserved = pending.current?.continuation;
-          if (!reserved) return yield* Effect.fail(new Error("Missing continuation reservation"));
+          if (!reserved)
+            return yield* new DutyError({ message: "Missing continuation reservation" });
           const stillIdle = Effect.gen(function* () {
             if (reviewed.status === "completed" && !(yield* decisionScopeCurrent(sql, reviewed)))
               return false;
@@ -2825,6 +2831,7 @@ ${message.text}`,
   // run between the decision and the turn. Threads no run used are not ours.
   yield* registerRestartContinuationGate((input, send) =>
     Effect.gen(function* () {
+      if (workPaused(host?.settingsPath)) return false;
       const owned = yield* repository
         .findLatestAgentRunByThreadId({ threadId: input.threadId })
         .pipe(

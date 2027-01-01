@@ -4,7 +4,10 @@ import { WorkflowIcon, Columns2Icon } from "lucide-react";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import type { Row } from "./workCenterModel.ts";
 
-export type WorkTool = { kind: "variants"; row?: Row } | { kind: "map"; row: Row };
+export type WorkTool =
+  | { kind: "impact" }
+  | { kind: "variants"; row?: Row }
+  | { kind: "map"; row: Row };
 export const Tools = createContext<{ launch: (tool: WorkTool) => void; create: boolean } | null>(
   null,
 );

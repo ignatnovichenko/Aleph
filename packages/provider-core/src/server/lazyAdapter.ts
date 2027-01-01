@@ -207,6 +207,18 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
       );
 
     return {
+      generateWorkspaceTrial: (input) =>
+        Effect.flatMap(
+          resolve("generateWorkspaceTrial"),
+          (service) =>
+            service.generateWorkspaceTrial?.(input) ??
+            Effect.fail(
+              new TextGenerationError({
+                operation: "generateWorkspaceTrial",
+                detail: "This provider cannot replay a step.",
+              }),
+            ),
+        ),
       generateWorkspaceDraft: (input) =>
         Effect.flatMap(
           resolve("generateWorkspaceDraft"),

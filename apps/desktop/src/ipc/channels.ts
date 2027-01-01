@@ -4,6 +4,7 @@ export const EXCEL_RELEASE = "aleph:excel:release";
 export const ALEPH_COMPANY_WORK = "aleph-company-work";
 export const ALEPH_LOCAL_WINDOWS = "aleph:local-windows";
 export const ALEPH_BAR_SETUP = "aleph:bar:setup";
+export const ALEPH_STOP_WORK = "aleph:stop:work";
 export const ALEPH_BAR_EVENT = "aleph:bar:event";
 export const ALEPH_BAR_FINISHED = "aleph:bar:finished";
 export const ALEPH_BAR_PRIVATE = "aleph:bar:private";

@@ -6,6 +6,7 @@ import base64
 import ctypes as C
 import ctypes.util
 import json
+import hashlib
 import os
 from pathlib import Path
 import secrets
@@ -149,10 +150,16 @@ def run(root):
             for code in seq:
                 test.XTestFakeKeyEvent(display, code, pressed, 0)
         x11.XFlush(display)
-    def grab(preview=False):
+    def grab(preview=False, regions=()):
         pix = Gdk.pixbuf_get_from_window(Gdk.get_default_root_window(), 0, 0, WIDTH, HEIGHT)
         if pix is None:
             raise ValueError()
+        # Remove private pixels before scaling, encoding, or leaving this process.
+        for region in regions:
+            x, y, w, h = (region[k] for k in ("x", "y", "width", "height"))
+            if not (0 <= x < x+w <= WIDTH and 0 <= y < y+h <= HEIGHT):
+                raise ValueError()
+            pix.new_subpixbuf(x, y, w, h).fill(0x171719ff)
         if preview:
             from gi.repository import GdkPixbuf
             pix = pix.scale_simple(416, 260, GdkPixbuf.InterpType.BILINEAR)
@@ -215,10 +222,187 @@ def run(root):
             return None
         return None
 
+    # A narrowly typed program, evaluated here on the display where the
+    # demonstration took place. Never execute strings, send Enter, follow a
+    # recorded coordinate or put a parameter in the system clipboard.
+    ticket = None
+
+    def active_frame():
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi
+        Atspi.set_timeout(160, 200)
+        desktop = Atspi.get_desktop(0)
+        for i in range(min(desktop.get_child_count(), 32)):
+            app = desktop.get_child_at_index(i)
+            for k in range(min(app.get_child_count(), 12)):
+                window = app.get_child_at_index(k)
+                if not window or not window.get_state_set().contains(Atspi.StateType.ACTIVE):
+                    continue
+                pid = app.get_process_id()
+                program = Path(os.readlink(f"/proc/{pid}/exe")).name
+                allowed = APPS["editor"] + ("soffice.bin", "chromium", "chrome", "firefox", "brave", "firefox-esr")
+                if program not in allowed:
+                    continue
+                # Live window identity is held only for the two-step confirmation.
+                return Atspi, window, program, (pid, k, window.get_name())
+        raise ValueError("window")
+
+    # A user may open another blank tab before reusing a routine. Resolve the
+    # currently focused editor body on this pass, then pin that exact node for
+    # the operator's confirmation. Never fall back to a nearby field by position.
+    editor_body = [4096]
+    def address(frame, route):
+        api, window, program, _ = frame
+        if route == editor_body:
+            found = probe(frame)
+            if not found or found[1]["route"] != editor_body:
+                raise ValueError("editor")
+            return found
+        node = window
+        signature = [program, route]
+        web = False
+        for index in route:
+            if index < 0 or index >= node.get_child_count():
+                raise ValueError("path")
+            node = node.get_child_at_index(index)
+            role = node.get_role_name()
+            signature.append(role)
+            if role in ("document web", "document frame"):
+                doc = node.get_document_iface()
+                url = doc.get_document_attribute_value("DocURL") if doc else None
+                if not url or not url.startswith(("https://", "http://localhost:", "http://127.0.0.1:")):
+                    raise ValueError("origin")
+                web = True
+                signature.append(url.split("#")[0].split("?")[0])
+        if program in ("chromium", "chrome", "firefox", "brave", "firefox-esr") and not web:
+            raise ValueError("origin")
+        role = node.get_role_name()
+        attrs = node.get_attributes() or {}
+        if role not in ("entry", "text", "editable text", "paragraph") or str(attrs.get("text-input-type","")).lower() in ("password","hidden"):
+            raise ValueError("role")
+        states = node.get_state_set()
+        if not all(states.contains(s) for s in (api.StateType.VISIBLE, api.StateType.SHOWING,
+                                                    api.StateType.ENABLED, api.StateType.EDITABLE)):
+            raise ValueError("state")
+        if not node.get_editable_text_iface() or not node.get_text_iface():
+            raise ValueError("inaccessible")
+        if web:
+            # No browser chrome, unnamed fields or saved credentials.
+            name = node.get_name() or ""
+            if not name or len(name)>240:
+                raise ValueError("unlabelled")
+            signature.append(name)
+        elif (program in APPS["editor"] and role == "text" and states.contains(api.StateType.MULTI_LINE)
+              and states.contains(api.StateType.FOCUSED) and "dialog" not in signature):
+            route = editor_body
+            signature = [program, "focused-editor-body", role]
+        elif node.get_name():
+            # Include the accessible label in the digest, never the saved recipe.
+            signature.append(node.get_name())
+        digest = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
+        return node, {"app": program, "role": role, "route": route, "signature": digest}
+
+    def bounds(frame, node):
+        rect = node.get_component_iface().get_extents(frame[0].CoordType.SCREEN)
+        x, y = max(0, rect.x), max(0, rect.y)
+        right, bottom = min(WIDTH, rect.x + rect.width), min(HEIGHT, rect.y + rect.height)
+        if x >= right or y >= bottom:
+            raise ValueError("offscreen")
+        return {"x": x, "y": y, "width": right - x, "height": bottom - y}
+
+    def probe(frame):
+        api, window = frame[:2]
+        stack = [(window, [])]
+        end = time.monotonic() + 0.42
+        for _ in range(500):
+            if not stack or time.monotonic() > end:
+                break
+            node, route = stack.pop()
+            if not node:
+                continue
+            if route and node.get_state_set().contains(api.StateType.FOCUSED):
+                try:
+                    return address(frame, route)
+                except Exception:
+                    pass
+            if len(route) < 32:
+                for i in range(min(node.get_child_count(), 64)-1, -1, -1):
+                    stack.append((node.get_child_at_index(i), route+[i]))
+        return None
+
+    def run_recipe(req):
+        nonlocal ticket
+        previous, ticket = ticket, None
+        steps = req["steps"]
+        fingerprint = hashlib.sha256(json.dumps(steps, sort_keys=True).encode()).digest()
+        written, index = 0, 0
+        def report(status, **extra):
+            return {"recipe": {"status": status, "written": written, "position": index, **extra}}
+        if (not 1 <= len(steps) <= 8 or any(step["op"]!="fill-empty" or not step["value"]
+                or len(step["value"]) > 2000 or "\x00" in step["value"] for step in steps)):
+            return report("unsupported")
+        mutating = "token" in req
+        if mutating and (not previous or req["token"] != previous[0] or time.monotonic()>previous[1]
+                         or previous[2] != fingerprint):
+            return report("stale")
+        attempted = False
+        try:
+            frame = active_frame()
+            if mutating and frame[3] != previous[3]:
+                return report("wrong-window")
+            visited, targets, boxes = set(), [], []
+            for index, step in enumerate(steps):
+                node, selector = address(frame, step["target"]["route"])
+                if selector != step["target"] or selector["signature"] in visited:
+                    return report("wrong-window")
+                visited.add(selector["signature"])
+                targets.append(node)
+                boxes.append(bounds(frame, node))
+                if node.get_text_iface().get_character_count() != 0:
+                    return report("not-empty")
+            if not mutating:
+                token = secrets.token_urlsafe(24)
+                ticket = (token, time.monotonic()+60, fingerprint, frame[3], targets, boxes)
+                return {**report("ready", token=token, boxes=boxes), "frame": grab()}
+            if targets != previous[4] or boxes != previous[5]:
+                return report("wrong-window")
+            for index, step in enumerate(steps):
+                # Stop if a first write caused a navigation, focus change or
+                # autofill, even if the remaining form looks similar.
+                live = active_frame()
+                if live[3] != frame[3] or live[1] != frame[1]:
+                    return report("partial" if written else "wrong-window")
+                node, selector = address(live,step["target"]["route"])
+                if node != targets[index] or bounds(live, node) != boxes[index] or selector != step["target"]:
+                    return report("partial" if written else "wrong-window")
+                if node.get_text_iface().get_character_count() != 0:
+                    return report("partial" if written else "not-empty")
+                attempted = True
+                if not node.get_editable_text_iface().set_text_contents(step["value"]):
+                    return report("unverified")
+                if live[0].Text.get_text(node, 0, -1) != step["value"]:
+                    return report("unverified")
+                written += 1
+                attempted = False
+            return report("done")
+        except Exception:
+            return report("unverified" if attempted else "partial" if written else "wrong-window")
+
     def handle(req):
+        nonlocal ticket
         kind = req["kind"]
+        if kind == "recipe":
+            return run_recipe(req)
+        if kind == "probe":
+            try:
+                found = probe(active_frame())
+                return {"address": found[1]} if found else {}
+            except Exception:
+                return {}
+        if kind not in ("frame", "preview"):
+            ticket = None
         if kind in ("frame", "preview"):
-            return {"frame": grab(kind == "preview")}
+            return {"frame": grab(kind == "preview", req.get("regions", ()))}
         if kind == "launch":
             which = req["app"]
             exe = apps.get(which)
@@ -275,7 +459,11 @@ def run(root):
     def read(_fd, _condition):
         if _condition & (GLib.IO_HUP | GLib.IO_ERR | GLib.IO_NVAL):
             return stop()
-        line = sys.stdin.readline(64000)
+        # Eight escaped Unicode strings with 2,000 characters, plus their
+        # selectors. Do not treat the suffix of an oversized line as a command.
+        line = sys.stdin.readline(262144)
+        if line and not line.endswith("\n"):
+            return stop()
         if not line:
             loop.quit()
             return False

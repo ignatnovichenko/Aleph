@@ -65,6 +65,9 @@ export interface TasksWebRpcClient {
     readonly raiseTeamBudget: RpcUnaryMethod<typeof BOTS_RPC_METHODS.raiseTeamBudget>;
     readonly reviewResult: RpcUnaryMethod<typeof BOTS_RPC_METHODS.reviewResult>;
     readonly staff: RpcUnaryMethod<typeof BOTS_RPC_METHODS.staff>;
+    readonly workControl: RpcUnaryMethod<typeof BOTS_RPC_METHODS.workControl>;
+    readonly workspaceLab: RpcUnaryMethod<typeof BOTS_RPC_METHODS.workspaceLab>;
+    readonly decisionImpact: RpcUnaryMethod<typeof BOTS_RPC_METHODS.decisionImpact>;
     readonly changeStaff: RpcUnaryMethod<typeof BOTS_RPC_METHODS.changeStaff>;
     readonly teamPermits: RpcUnaryMethod<typeof BOTS_RPC_METHODS.teamPermits>;
     readonly grantTeam: RpcUnaryMethod<typeof BOTS_RPC_METHODS.grantTeam>;
@@ -323,6 +326,12 @@ export function createTasksWebRpcClient(
       reviewResult: (input) =>
         request("bots.reviewResult", "canMutateAgents", BOTS_RPC_METHODS.reviewResult, input),
       staff: (input) => request("bots.staff", "canReadAgents", BOTS_RPC_METHODS.staff, input),
+      workControl: (input) =>
+        request("bots.workControl", "canMutateAgents", BOTS_RPC_METHODS.workControl, input),
+      workspaceLab: (input) =>
+        request("bots.workspaceLab", "canMutateAgents", BOTS_RPC_METHODS.workspaceLab, input),
+      decisionImpact: (input) =>
+        request("bots.decisionImpact", "canMutateAgents", BOTS_RPC_METHODS.decisionImpact, input),
       changeStaff: (input) =>
         request("bots.changeStaff", "canMutateAgents", BOTS_RPC_METHODS.changeStaff, input),
       teamPermits: (input) =>

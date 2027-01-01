@@ -40,7 +40,13 @@ export type {
   TranscriptionPostProcessingResult,
 } from "@t3tools/provider-core/server/textGeneration";
 
-export class TextGeneration extends Context.Service<TextGeneration, ProviderTextGeneration>()(
+type TextGenerationService = ProviderTextGeneration & {
+  readonly canAttemptWorkspaceTrial?: (
+    projectId: ProjectId,
+    instance: ProviderInstanceId,
+  ) => Effect.Effect<boolean>;
+};
+export class TextGeneration extends Context.Service<TextGeneration, TextGenerationService>()(
   "t3/textGeneration/TextGeneration",
 ) {}
 
@@ -49,6 +55,7 @@ type TextGenerationOp =
   | "generatePrContent"
   | "generateBranchName"
   | "generateThreadTitle"
+  | "generateWorkspaceTrial"
   | "generateWorkspaceDraft"
   | "generateReviewGuide"
   | "generateTranscriptionPostProcessing";
@@ -180,8 +187,44 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    canAttemptWorkspaceTrial: Effect.fn("TextGeneration.canAttemptWorkspaceTrial")(
+      function* (projectId, instanceId) {
+        const settings = yield* serverSettings.getSettings;
+        if (!resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)) return false;
+        const instance = yield* registry.getInstance(instanceId);
+        return !!(
+          instance?.enabled &&
+          instance.driverKind === "codex" &&
+          instance.textGeneration.generateWorkspaceTrial
+        );
+      },
+      Effect.orElseSucceed(() => false),
+    ),
     // Never reroute a private conversation to a fallback provider. The person
     // confirmed these excerpts for the instance selected on the original thread.
+    generateWorkspaceTrial: Effect.fn("TextGeneration.generateWorkspaceTrial")(function* (input) {
+      const operation = "generateWorkspaceTrial";
+      const { instanceId } = input.modelSelection;
+      const unavailable = () =>
+        new TextGenerationError({
+          operation,
+          detail: "The chosen provider cannot replay this step.",
+        });
+      const settings = yield* serverSettings.getSettings.pipe(Effect.mapError(unavailable));
+      if (!resolveProjectProviderInstanceEnabled(settings, input.projectId, instanceId))
+        return yield* unavailable();
+      const instance = yield* registry.getInstance(instanceId);
+      if (
+        !instance?.enabled ||
+        instance.driverKind !== "codex" ||
+        !instance.textGeneration.generateWorkspaceTrial
+      )
+        return yield* unavailable();
+      return yield* installationGate.execute(
+        instanceId,
+        instance.textGeneration.generateWorkspaceTrial(input),
+      );
+    }),
     generateWorkspaceDraft: Effect.fn("TextGeneration.generateWorkspaceDraft")(function* (input) {
       const operation = "generateWorkspaceDraft";
       const { instanceId } = input.modelSelection;

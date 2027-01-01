@@ -1,3 +1,4 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- content hashes pin task proposals across process restarts.
 import * as NodeCrypto from "node:crypto";
 import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -105,6 +106,11 @@ const changesLastMessage = (event: OrchestrationV2DomainEvent) =>
       (event.payload.role === "assistant" || event.payload.createdBy === "user")
     : event.type === "run.updated" &&
       (event.payload.status === "rolled_back" || event.payload.status === "cancelled");
+const decodeDraft = Schema.decodeEffect(DraftOutline);
+const decodeDiscussion = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ methodId: Schema.String, questionId: Schema.String })),
+);
+const encodeBotJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeProjects = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(ProjectId)));
 const decodeMemories = Schema.decodeUnknownEffect(Schema.Array(BotMemory));
 const decodeProposals = Schema.decodeUnknownEffect(Schema.Array(BotMemoryProposal));
@@ -411,7 +417,7 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.timeout("100 seconds"));
       yield* readSource;
-      return yield* Schema.decodeUnknownEffect(DraftOutline)(result);
+      return yield* decodeDraft(result);
     },
     Effect.scoped,
     draftSlots.withPermits(1),
@@ -427,6 +433,13 @@ const make = Effect.gen(function* () {
     yield* makeWorkspaceFiles,
     projects,
     threads,
+    {
+      fs: fileSystem,
+      generate: Option.getOrNull(draftProvider)?.generateWorkspaceTrial,
+      canAttempt: Option.getOrNull(draftProvider)?.canAttemptWorkspaceTrial,
+      uuid: crypto.uuidV4(),
+      path: staffHost?.settingsPath,
+    },
   );
   const recordFirstUse = yield* makeFirstUseRecorder;
   const notices = yield* Effect.serviceOption(BackgroundNotices);
@@ -527,10 +540,7 @@ const make = Effect.gen(function* () {
         ...(row.mandateOffer ? { mandateOffer: true } : {}),
         ...(row.workspaceDiscussion
           ? {
-              workspaceDiscussion: JSON.parse(row.workspaceDiscussion) as {
-                methodId: string;
-                questionId: string;
-              },
+              workspaceDiscussion: yield* decodeDiscussion(row.workspaceDiscussion),
             }
           : {}),
         ...(row.workspaceCaseId ? { workspaceCaseId: row.workspaceCaseId } : {}),
@@ -797,7 +807,7 @@ const make = Effect.gen(function* () {
     const { thread } = yield* threads.getThreadRecords(threadId, []);
     if (thread.deletedAt !== null || thread.projectId === row.projectId) return;
     yield* sql`UPDATE bots SET project_id = ${thread.projectId},
-      allowed_projects_json = ${JSON.stringify([thread.projectId])} WHERE agent_id = ${row.agentId}`;
+      allowed_projects_json = ${yield* encodeBotJson([thread.projectId])} WHERE agent_id = ${row.agentId}`;
     // Saving the agent is what tells clients to reload their bot lists.
     const agent = yield* repository.getAgentById({ id: TaskAgentId.make(row.agentId) });
     if (Option.isSome(agent))
@@ -1134,12 +1144,12 @@ const make = Effect.gen(function* () {
             ...input.appearance,
           };
     // Older clients may still send more projects; a bot works only in its own.
-    const allowed = JSON.stringify([input.projectId]);
-    const appearanceJson = appearance == null ? null : JSON.stringify(appearance);
+    const allowed = yield* encodeBotJson([input.projectId]);
+    const appearanceJson = appearance == null ? null : yield* encodeBotJson(appearance);
     const memoryMode = input.memoryMode ?? (existing ? memoryModeOf(existing) : "upcomputer");
     // Saved with the settings, so a switch the chat cannot take now is not lost.
     const modelPending = modelSettingChanged
-      ? JSON.stringify(
+      ? yield* encodeBotJson(
           chat === null
             ? []
             : [chat.thread, ...chat.runs].map((item) => modelKey(item.modelSelection)),
@@ -1450,6 +1460,7 @@ const make = Effect.gen(function* () {
       workspaces,
       crypto.uuidV4(),
       staffHost?.settingsPath,
+      threads,
     ),
     teamProposal: makeTeamProposal(sql, repository, directions),
     telegram: yield* makeTelegram,

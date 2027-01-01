@@ -1,4 +1,5 @@
 import { useState, useRef, useMemo, useSyncExternalStore, useEffect, useEffectEvent } from "react";
+import { PauseHost } from "./GlobalPause.tsx";
 import { HistoryHost } from "./ScreenHistory.tsx";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -39,13 +40,17 @@ function update(value: Watch | null) {
 }
 const snapshot = () => pin;
 const same = (a: Display, b: Display) =>
-  a.id === b.id && a.thread === b.thread && a.worker?.taskId === b.worker?.taskId;
+  a.id === b.id &&
+  a.thread === b.thread &&
+  a.worker?.taskId === b.worker?.taskId &&
+  a.privacy?.revision === b.privacy?.revision;
 export function PinButton({ environmentId, projectId, display }: Place & { display: Display }) {
   const gt = useGT();
   const current = useSyncExternalStore(subscribe, snapshot, snapshot);
   const session = useEnvironmentSessionId(environmentId);
   const active =
-    current?.environmentId === environmentId &&
+    current?.session === session &&
+    current.environmentId === environmentId &&
     current.projectId === projectId &&
     !!current.display &&
     same(current.display, display);
@@ -159,12 +164,15 @@ export function DesktopFeed({
   onEnd?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const [image, paint] = useState<string | null>();
+  const [frame, paint] = useState<{ key: string; image: string } | null>();
   const host = useRef<HTMLSpanElement>(null);
   const api = useMemo(() => createComputerUseWebRpcClient(environmentId), [environmentId]);
   const ended = useEffectEvent(() => onEnd?.());
   const { id, thread, worker } = display;
   const task = worker?.taskId;
+  const mask = display.privacy?.revision;
+  const key = JSON.stringify([environmentId, id, thread, task, mask]);
+  const image = frame?.key === key ? frame.image : frame === null ? null : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribe to visible frames and drop the subscription on reassignment or navigation.
   useEffect(() => {
     let active = true,
@@ -184,7 +192,12 @@ export function DesktopFeed({
         });
         if (!active) return;
         const match = data.items.find((d) => d.id === id);
-        if (!match || match.thread !== thread || match.worker?.taskId !== task) {
+        if (
+          !match ||
+          match.thread !== thread ||
+          match.worker?.taskId !== task ||
+          match.privacy?.revision !== mask
+        ) {
           active = false;
           paint(null);
           ended();
@@ -192,7 +205,7 @@ export function DesktopFeed({
         }
         if (!data.frame) throw new Error();
         misses = 0;
-        paint("data:image/jpeg;base64," + data.frame);
+        paint({ key, image: "data:image/jpeg;base64," + data.frame });
       } catch {
         if (active) {
           paint(null);
@@ -233,7 +246,7 @@ export function DesktopFeed({
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", show);
     };
-  }, [api, id, thread, task, large]);
+  }, [api, id, thread, task, large, key, mask]);
   return (
     <span ref={host} className="grid size-full place-items-center overflow-hidden bg-muted">
       {image ? (
@@ -256,6 +269,7 @@ export default function DesktopWatch() {
   const watch = useSyncExternalStore(subscribe, snapshot, snapshot);
   return (
     <>
+      <PauseHost />
       <HistoryHost />
       {watch ? (
         <Floating

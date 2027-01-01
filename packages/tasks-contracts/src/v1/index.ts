@@ -9,6 +9,8 @@ export * from "./teamDecisions.ts";
 export * from "./changedSources.ts";
 export * from "./workPreferences.ts";
 export * from "./workspaces.ts";
+export * from "./workspaceLab.ts";
+export * from "./decisionImpact.ts";
 export * from "./automations.ts";
 export * from "./prompts.ts";
 export * from "./rpc.ts";

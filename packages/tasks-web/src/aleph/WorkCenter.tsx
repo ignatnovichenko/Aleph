@@ -4,7 +4,14 @@ import { useNavigate } from "@tanstack/react-router";
 import type { ChatCapture } from "../../../../apps/web/src/lib/alephCapture.ts";
 import { CaptureFromChat } from "../workspaces/CaptureFromChat.tsx";
 import { useGT } from "gt-react";
-import { Columns2Icon, ArrowLeftIcon, SearchIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import {
+  CombineIcon,
+  Columns2Icon,
+  ArrowLeftIcon,
+  SearchIcon,
+  RefreshCwIcon,
+  XIcon,
+} from "lucide-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   BOTS_RPC_METHODS,
@@ -29,11 +36,13 @@ import RequestInbox, { requests, useUrgentRequests } from "./RequestInbox.tsx";
 import WorkBoard from "./WorkBoard.tsx";
 import { Tools, type WorkTool } from "./WorkActions.tsx";
 import { BoardSwitch, BoardTools, useBoardView } from "./BoardControls.tsx";
+import { PauseButton } from "./GlobalPause.tsx";
 import { QuickLook } from "./QuickLook.tsx";
 import ProcessDirectory from "./ProcessDirectory.tsx";
 import { useWorkTabs, type WorkTab } from "./WorkTabs.tsx";
 
 const noBots: readonly Bot[] = [];
+const DecisionMap = lazy(() => import("./DecisionMap.tsx"));
 const Variants = lazy(() => import("./Variants.tsx"));
 const DependencyMap = lazy(() => import("./DependencyMap.tsx"));
 const ScreensPanel = lazy(() => import("./ScreensPanel.tsx"));
@@ -187,8 +196,13 @@ function ForProject({
     environmentId,
     BOTS_RPC_METHODS.changeStaff,
   );
+  const impact =
+    useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.decisionImpact) &&
+    access.canMutateTasks &&
+    access.canMutateAgents;
   const compare = workforce && changeStaff && access.canMutateTasks && access.canMutateAgents;
   const refresh = () => reconcileNow.current();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Maintain the task feed subscription and resync on reconnect while the panel is visible.
   useEffect(() => {
     if (hidden || tab === "screens") return;
     let gone = false,
@@ -416,6 +430,18 @@ function ForProject({
                 {gt`Preview`}
               </span>
             )}
+            {(tab === "analytics" || tab === "board") && impact && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                title={gt`Decision impact`}
+                aria-label={gt`Decision impact`}
+                onClick={() => launch({ kind: "impact" })}
+              >
+                <CombineIcon />
+              </Button>
+            )}
+            <PauseButton environmentId={environmentId} />
             {tab === "board" && compare && (
               <Button
                 size="icon-sm"
@@ -467,7 +493,25 @@ function ForProject({
           <Tools value={{ launch, create: compare }}>
             {tool && (
               <Suspense fallback={null}>
-                {tool.kind === "variants" ? (
+                {tool.kind === "impact" ? (
+                  impact && (
+                    <DecisionMap
+                      environmentId={environmentId}
+                      projectId={project.id}
+                      projectName={project.name}
+                      refresh={refresh}
+                      close={() => launch(null)}
+                      task={(id) => {
+                        launch(null);
+                        tasks.open(environmentId, id);
+                      }}
+                      workspace={(kind, id) => {
+                        launch(null);
+                        setView({ kind, id });
+                      }}
+                    />
+                  )
+                ) : tool.kind === "variants" ? (
                   <Variants
                     row={tool.row}
                     lead={lead}
@@ -514,6 +558,7 @@ function ForProject({
                 projectId={project.id}
                 search={query}
                 items={inbox.filter((r) => matches(r, query))}
+                pending={rows.filter((r) => r.lane === "waiting" || r.lane === "running")}
                 open={open}
               />
             ) : tab === "screens" ? (

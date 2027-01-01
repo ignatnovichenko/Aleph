@@ -70,6 +70,18 @@ const assignment = Schema.Struct({
 export type DutyAssignment = typeof assignment.Type;
 const order = { projectId: ProjectId };
 const item = { taskId: TaskId, revision: Schema.Int };
+export const WorkControl = Schema.Union([
+  Schema.Struct({ kind: Schema.Literals(["status", "pause"]) }),
+  Schema.Struct({ kind: Schema.Literal("resume"), receipt: key }),
+]);
+export type WorkControl = typeof WorkControl.Type;
+export const WorkState = Schema.Struct({
+  receipt: Schema.NullOr(key),
+  active: Schema.Int,
+  unconfirmed: Schema.Int,
+  stopping: Schema.Boolean,
+});
+export type WorkState = typeof WorkState.Type;
 export const StaffQuery = Schema.Struct({
   ...order,
   before: Schema.optional(Schema.Int),

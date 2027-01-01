@@ -12,10 +12,12 @@ import {
 import { DialogPanel } from "../../../../apps/web/src/components/ui/dialog.tsx";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { Choice, type Roster } from "./Fields.tsx";
+import { WorkspaceLab } from "./WorkspaceLab.tsx";
 import { StandingList } from "./StandingWorkspaces.tsx";
 
 export function WorkspaceMethodDetail({
   methodId,
+  lab,
   chat,
   index,
   roster,
@@ -27,6 +29,10 @@ export function WorkspaceMethodDetail({
   send,
 }: {
   readonly methodId: string;
+  readonly lab: Pick<
+    import("react").ComponentProps<typeof WorkspaceLab>,
+    "projectId" | "environmentId" | "refresh"
+  > | null;
   readonly chat: (() => void) | null;
   readonly index: WorkspaceIndex;
   readonly roster: Roster;
@@ -70,7 +76,7 @@ export function WorkspaceMethodDetail({
   return (
     <DialogPanel className="space-y-5 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="me-auto font-medium wrap-anywhere">
+        <h3 className="w-full font-medium wrap-anywhere">
           <bdi>{method.name}</bdi> · v{method.version}
         </h3>
         {chat ? (
@@ -92,11 +98,20 @@ export function WorkspaceMethodDetail({
           </Button>
         ) : null}
       </div>
+      {lab && (
+        <WorkspaceLab
+          key={`${lab.projectId}:${method.id}`}
+          {...lab}
+          roster={roster}
+          disabled={busy}
+          method={method}
+        />
+      )}
       <div>
         <h3 className="font-medium">{gt`Who does the work`}</h3>
         <ol className="divide-y">
           {assignments.map((s, i) => (
-            <li key={i} className="py-2">
+            <li key={`${method.id}:${method.version}:${s.agentId}:${i + 1}`} className="py-2">
               <details>
                 <summary className="cursor-pointer wrap-anywhere">
                   {i + 1}. <bdi>{s.name}</bdi> ·{" "}

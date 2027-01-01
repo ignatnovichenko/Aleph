@@ -1,3 +1,4 @@
+import { workPaused } from "../agentPause.ts";
 import { ServerConfig as LocalDesktopConfig } from "../config.ts";
 import { isDesktopCheck, readDesktopWatch, type WindowCheck } from "./DesktopWatch.ts";
 import {
@@ -708,6 +709,7 @@ export const layer = Layer.effect(
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const localDesktop = yield* Effect.serviceOption(LocalDesktopConfig);
+    const paused = () => workPaused(Option.getOrNull(localDesktop)?.settingsPath);
     const serviceScope = yield* Effect.scope;
     // Every outcome write names its own run, so a newer run's watch replaces the task's last one.
     // A steering task would otherwise leave one watch per occurrence on a turn that never ends.
@@ -1656,6 +1658,7 @@ export const layer = Layer.effect(
       },
       slot?: DateTime.DateTime,
     ) {
+      if (paused()) return yield* taskError("Aleph is paused.", { taskId: task.id });
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
       const startedAtIso = iso(startedAt);
@@ -1783,7 +1786,7 @@ export const layer = Layer.effect(
             provider && active.enabled && !active.gateScript && trigger !== "webhook"
               ? yield* Effect.tryPromise({
                   try: (signal) => provider.sample(active, signal),
-                  catch: () => new Error("Desktop source unavailable."),
+                  catch: () => taskError("Desktop source unavailable.", { taskId: active.id }),
                 }).pipe(
                   Effect.orElseSucceed(
                     () =>
@@ -2239,6 +2242,7 @@ export const layer = Layer.effect(
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
+        if (paused()) return;
         const nowMs = yield* Clock.currentTimeMillis;
         const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
         const zone = DateTime.zoneToString(now.zone);
@@ -3748,7 +3752,7 @@ export const layer = Layer.effect(
       attributes: routineSpan,
     })(function* () {
       const now = yield* Clock.currentTimeMillis;
-      if (yield* pendingWebhooks.isIdle(now)) return;
+      if (paused() || (yield* pendingWebhooks.isIdle(now))) return;
       const readVersion = yield* pendingWebhooks.version;
       yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'dispatching' WHERE state = 'pending' AND due_at <= ${now}`;
       const tasks = yield* sql<{ task_id: ScheduledTaskId }>`

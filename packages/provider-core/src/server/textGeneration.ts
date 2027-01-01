@@ -137,7 +137,22 @@ export interface WorkspaceDraftResult {
     readonly stopWhen: string;
   }[];
 }
+export interface WorkspaceTrialRequest {
+  readonly cwd: string;
+  readonly projectId: ProjectId;
+  readonly modelSelection: ModelSelection;
+  readonly text: string;
+}
+export interface WorkspaceTrialResult {
+  readonly answer: string;
+  readonly tokens: number | null;
+}
+
 export interface ProviderTextGeneration {
+  /** Optional, only for runners with a read-only, tool-free execution mode. */
+  readonly generateWorkspaceTrial?: (
+    input: WorkspaceTrialRequest,
+  ) => Effect.Effect<WorkspaceTrialResult, TextGenerationError>;
   readonly generateWorkspaceDraft?: (
     input: WorkspaceDraftRequest,
   ) => Effect.Effect<WorkspaceDraftResult, TextGenerationError>;

@@ -39,8 +39,10 @@ const invalid = () =>
     code: "workspace_graph",
     message: "Check nested workspaces. This path is missing, recursive or too large.",
   });
+const isTaskError = Schema.is(TaskError);
+const encodeMethod = Schema.encodeEffect(Schema.fromJsonString(WorkspaceMethod));
 export const workspaceError = (error: unknown) =>
-  Schema.is(TaskError)(error)
+  isTaskError(error)
     ? error
     : new TaskError({
         code: "workspace_unavailable",
@@ -148,7 +150,7 @@ export function makeWorkspaceLibrary(
     const at = yield* workspaceNow;
     const rows =
       yield* sql`INSERT INTO aleph_workspaces(project_id,id,version,method_json,updated_at)
-       VALUES(${projectId},${saved.id},${saved.version},${JSON.stringify(saved)},${at})
+       VALUES(${projectId},${saved.id},${saved.version},${yield* encodeMethod(saved)},${at})
        ON CONFLICT(project_id,id) DO UPDATE SET version=excluded.version,method_json=excluded.method_json,
          updated_at=excluded.updated_at WHERE aleph_workspaces.version=${method.version} RETURNING id`;
     if (!rows.length) return yield* changed();
@@ -212,7 +214,7 @@ export function makeWorkspaceLibrary(
     for (const method of all) {
       const rows =
         yield* sql`INSERT INTO aleph_workspaces(project_id,id,version,method_json,updated_at)
-       VALUES(${projectId},${method.id},1,${JSON.stringify({ ...method, version: 1 })},${at})
+       VALUES(${projectId},${method.id},1,${yield* encodeMethod({ ...method, version: 1 })},${at})
        ON CONFLICT DO NOTHING RETURNING id`;
       if (!rows.length) return yield* changed();
     }
@@ -256,5 +258,5 @@ export function makeWorkspaceLibrary(
     if (sources.length !== used.size) return yield* badFiles();
     return stages;
   });
-  return { methods, plan, save, localAgent, importReviewed };
+  return { methods, plan, save, localAgent, importReviewed, persist };
 }

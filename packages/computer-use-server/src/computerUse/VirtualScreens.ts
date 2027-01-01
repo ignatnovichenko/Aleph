@@ -5,15 +5,46 @@ import {
   type DesktopDemand,
   type DesktopLease,
 } from "../../../../apps/server/src/agentDesktops.ts";
-import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
-import { createInterface } from "node:readline";
-import { dirname, join } from "node:path";
-import * as fs from "node:fs";
-import type { ScreenAction, ScreenApp, Screens } from "@t3tools/computer-use-contracts/rpc";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Local screen IDs and atomic temporary filenames are created outside Effect.
+import * as NodeCrypto from "node:crypto";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A duplex helper process is bound to the desktop session.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeReadline from "node:readline";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolve the helper relative to the installed Electron executable.
+import * as NodePath from "node:path";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Publish display names atomically before accepting desktop clients.
+import * as NodeFS from "node:fs";
+import { workPaused } from "../../../../apps/server/src/agentPause.ts";
+import * as Schema from "effect/Schema";
+import { PrivateLayout } from "@t3tools/computer-use-contracts/rpc";
+import type {
+  ScreenAction,
+  ScreenApp,
+  Screens,
+  FieldAddress,
+  RecipeResult,
+} from "@t3tools/computer-use-contracts/rpc";
 import { McpComputerUseClient } from "./McpComputerUseClient.ts";
 import { ComputerUseLanes } from "./ComputerUseLanes.ts";
 import { DesktopActions } from "./OpenSkydive.ts";
+
+type Regions = (typeof PrivateLayout.Type)["regions"];
+const decodeLayouts = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(PrivateLayout)));
+const validRegions = (regions: Regions) =>
+  regions.length <= 12 &&
+  regions.every(
+    (r) => r.width > 0 && r.height > 0 && r.x + r.width <= 1280 && r.y + r.height <= 800,
+  );
+function publishSettings(file: string, data: unknown) {
+  const tmp = file + "." + NodeCrypto.randomUUID();
+  NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true, mode: 0o700 });
+  try {
+    NodeFS.writeFileSync(tmp, JSON.stringify(data), { flag: "wx", mode: 0o600 });
+    NodeFS.renameSync(tmp, file);
+  } finally {
+    NodeFS.rmSync(tmp, { force: true });
+  }
+}
 
 type Packet = {
   ok: boolean;
@@ -21,6 +52,8 @@ type Packet = {
   apps?: ScreenApp[];
   target?: { role: string; label: string };
   frame?: string;
+  address?: FieldAddress;
+  recipe?: RecipeResult;
 };
 const failure = () =>
   new Error(
@@ -28,14 +61,17 @@ const failure = () =>
   );
 const blocked = () =>
   new Error("The separate display is paused or disconnected. No input was sent.");
-const helper = join(dirname(process.execPath), "resources", "virtual-display.py");
+const helper = NodePath.join(NodePath.dirname(process.execPath), "resources", "virtual-display.py");
 const available = () =>
-  process.platform === "linux" && fs.existsSync(helper) && fs.existsSync("/usr/bin/python3");
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Native helper availability is probed before the Effect runtime starts.
+  process.platform === "linux" &&
+  NodeFS.existsSync(helper) &&
+  NodeFS.existsSync("/usr/bin/python3");
 
 // One authenticated local graphics server, one AT-SPI session and one MCP
 // connection per screen. Coordinates and frames never use the parent DISPLAY.
 function startHelper(onClose: () => void) {
-  const child = spawn("/usr/bin/python3", ["-I", "-u", helper], {
+  const child = NodeChildProcess.spawn("/usr/bin/python3", ["-I", "-u", helper], {
     cwd: "/tmp",
     env: {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
@@ -45,7 +81,7 @@ function startHelper(onClose: () => void) {
     stdio: ["pipe", "pipe", "ignore"],
   });
   let closed = false;
-  const lines = createInterface({ input: child.stdout });
+  const lines = NodeReadline.createInterface({ input: child.stdout });
   let pending: ((result: Packet) => void) | undefined;
   const stop = () => {
     if (closed) return;
@@ -53,6 +89,7 @@ function startHelper(onClose: () => void) {
     pending?.({ ok: false });
     child.stdin.end();
     if (child.exitCode === null)
+      // oxlint-disable-next-line effecttsgo/global-timers -- Force-close a child that has ignored stdin EOF without keeping Node alive.
       setTimeout(() => {
         if (child.exitCode === null) child.kill("SIGTERM");
       }, 2300).unref();
@@ -68,12 +105,13 @@ function startHelper(onClose: () => void) {
       stop();
     }
   });
-  const call = (req?: ScreenAction) =>
+  const call = (req?: ScreenAction | { kind: "probe" }) =>
     new Promise<Packet>((resolve, reject) => {
       if (closed || pending) {
         reject(failure());
         return;
       }
+      // oxlint-disable-next-line effecttsgo/global-timers -- A single watchdog covers each pending response on this native pipe.
       const timer = setTimeout(
         () => {
           stop();
@@ -94,7 +132,7 @@ function startHelper(onClose: () => void) {
   return {
     init,
     stop,
-    send(req: ScreenAction) {
+    send(req: ScreenAction | { kind: "probe" }) {
       if (count > 20) return Promise.reject(failure());
       count++;
       const next = tail.then(() => call(req));
@@ -118,6 +156,11 @@ function record(row: Screen, actor: ScreenEvent["actor"], kind: ScreenEvent["kin
   if (tape.events.length > 24) tape.events.shift();
 }
 type Screen = {
+  learning?: boolean;
+  observations?: Array<FieldAddress | null> | undefined;
+  program?: boolean;
+  approval?: string | undefined;
+  privacy?: Screens["items"][number]["privacy"];
   trace?: { token: string; until: number; seq: number; events: ScreenEvent[] } | undefined;
   thread: string;
   name: string;
@@ -138,6 +181,10 @@ export class VirtualScreens {
   private readonly starting = new Set<string>();
   private readonly versions = new Map<string, number>();
   private readonly file: string;
+  // Personal displays can be recreated after a restart. Store only their rectangles
+  // separately so older clients still treat the chat as bound to a separate display.
+  private layouts = new Map<string, Regions>();
+  private readonly settingsPath: string;
   private locked = false;
   private stopped = false;
   private readonly unbind: () => void;
@@ -145,6 +192,7 @@ export class VirtualScreens {
   private readonly transfers = new Set<string>();
   private readonly interrupt: (thread: string) => void;
   constructor(settingsPath: string, interrupt: (thread: string) => void) {
+    this.settingsPath = settingsPath;
     this.interrupt = interrupt;
     this.unbind = provideDesktops(settingsPath, {
       capacity: () => this.capacity(),
@@ -157,12 +205,19 @@ export class VirtualScreens {
         if (live?.worker) live.helper.stop();
       },
     });
-    this.file = join(dirname(settingsPath), "virtual-displays.json");
+    this.file = NodePath.join(NodePath.dirname(settingsPath), "virtual-displays.json");
     try {
-      if (fs.existsSync(this.file)) {
-        const names: unknown = JSON.parse(fs.readFileSync(this.file, "utf8"));
+      if (NodeFS.existsSync(this.file)) {
+        const names: unknown = JSON.parse(NodeFS.readFileSync(this.file, "utf8"));
         if (!Array.isArray(names) || names.some((n) => typeof n !== "string")) throw blocked();
         for (const n of names) this.bound.add(n);
+      }
+      const masks = this.file + ".privacy";
+      if (NodeFS.existsSync(masks)) {
+        for (const layout of decodeLayouts(NodeFS.readFileSync(masks, "utf8"))) {
+          if (!validRegions(layout.regions) || this.layouts.has(layout.thread)) throw blocked();
+          this.layouts.set(layout.thread, layout.regions);
+        }
       }
     } catch {
       this.locked = true;
@@ -178,7 +233,7 @@ export class VirtualScreens {
   // Acquire before claiming a task so a queue for displays cannot occupy
   // any provider, MCP connection, or task-agent turn.
   private reserve(previous: string | null): DesktopLease | undefined {
-    if (!available() || this.stopped || this.locked) return;
+    if (!available() || this.stopped || this.locked || workPaused(this.settingsPath)) return;
     if (previous) {
       if (!this.active.get(previous)?.worker || this.transfers.has(previous)) return;
       this.transfers.add(previous);
@@ -196,13 +251,28 @@ export class VirtualScreens {
     return {
       release,
       open: async (target: DesktopDemand) => {
-        if (!fresh || target.previous !== previous || !workerScreen(target.thread)) throw blocked();
+        if (
+          !fresh ||
+          target.previous !== previous ||
+          !workerScreen(target.thread) ||
+          workPaused(this.settingsPath)
+        ) {
+          release();
+          throw blocked();
+        }
         release();
         const { thread, name, app, taskId, agentId, supervised } = target;
         const worker = { taskId, agentId, supervised };
         if (previous) {
           const row = this.active.get(previous);
-          if (!row?.worker || row.transferring || this.active.has(thread) || this.stopped)
+          if (
+            !row?.worker ||
+            row.transferring ||
+            row.program ||
+            row.privacy?.regions.length ||
+            this.active.has(thread) ||
+            this.stopped
+          )
             throw blocked();
           row.transferring = true;
           try {
@@ -210,11 +280,15 @@ export class VirtualScreens {
             this.bump(previous);
             row.actions.reset();
             await row.client.stop();
-            if (this.active.get(previous) !== row || this.stopped) throw blocked();
+            if (this.active.get(previous) !== row || this.stopped || workPaused(this.settingsPath))
+              throw blocked();
             // The old holder remains permanently barred from all displays.
             this.active.delete(previous);
             this.bump(thread);
             row.trace = undefined;
+            row.learning = false;
+            row.observations = undefined;
+            row.approval = undefined;
             row.thread = thread;
             row.name = name;
             row.worker = worker;
@@ -236,7 +310,12 @@ export class VirtualScreens {
             throw new Error("Requested application is missing on this machine.");
           const version = this.version(thread);
           await row.helper.send({ kind: "launch", id: row.id, app });
-          if (this.active.get(thread) !== row || version !== this.version(thread)) throw blocked();
+          if (
+            this.active.get(thread) !== row ||
+            version !== this.version(thread) ||
+            workPaused(this.settingsPath)
+          )
+            throw blocked();
           row.manual = false;
           this.bump(thread);
         } catch (e) {
@@ -246,15 +325,23 @@ export class VirtualScreens {
       },
     };
   }
+  private saveLayout(thread: string, regions: Regions) {
+    if (!regions.length && !this.layouts.has(thread)) return;
+    const next = new Map(this.layouts);
+    if (regions.length) next.set(thread, regions);
+    else next.delete(thread);
+    publishSettings(
+      this.file + ".privacy",
+      [...next].map(([key, areas]) => ({ thread: key, regions: areas })),
+    );
+    this.layouts = next;
+  }
   private persist(thread: string, bind: boolean) {
     if (this.locked) throw blocked();
     const next = new Set(this.bound);
     if (bind) next.add(thread);
     else next.delete(thread);
-    const tmp = this.file + "." + randomUUID();
-    fs.mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(tmp, JSON.stringify([...next]), { flag: "wx", mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    publishSettings(this.file, [...next]);
     if (bind) this.bound.add(thread);
     else this.bound.delete(thread);
     this.bump(thread);
@@ -270,7 +357,7 @@ export class VirtualScreens {
     if (this.locked || this.stopped || version !== this.version(thread)) throw blocked();
     if (!thread || (!this.bound.has(thread) && !workerScreen(thread))) return undefined;
     const screen = this.active.get(thread);
-    if (!screen || screen.manual) throw blocked();
+    if (!screen || screen.manual || screen.privacy?.regions.length) throw blocked();
     return screen;
   }
   note(thread: string) {
@@ -301,7 +388,7 @@ export class VirtualScreens {
       this.persist(thread, true);
     }
     this.starting.add(thread);
-    const id = randomUUID();
+    const id = NodeCrypto.randomUUID();
     const helper = startHelper(() => {
       // A replacement may own this same helper by the time Xvfb exits.
       const old = [...this.active.values()].find((s) => s.id === id);
@@ -322,7 +409,9 @@ export class VirtualScreens {
           ...(process.env.GI_TYPELIB_PATH ? { GI_TYPELIB_PATH: process.env.GI_TYPELIB_PATH } : {}),
         },
       });
+      const regions = worker ? undefined : this.layouts.get(thread);
       this.active.set(thread, {
+        ...(regions ? { privacy: { revision: 1, regions } } : {}),
         thread,
         name,
         id,
@@ -341,7 +430,22 @@ export class VirtualScreens {
       this.starting.delete(thread);
     }
   }
-  agentEvent(thread: string, version: number, tool: string) {
+  // Learn only during an explicit, visible opt-in. The helper supplies a
+  // structural field address, never the entered value, URL or window title.
+  async probe(thread: string, version: number) {
+    const row = this.active.get(thread);
+    if (!row?.learning || row.privacy?.regions.length || version !== this.version(thread)) return;
+    const packet = await row.helper.send({ kind: "probe" }).catch(() => null);
+    if (this.active.get(thread) !== row || this.version(thread) !== version || !row.learning)
+      throw blocked();
+    return packet?.address ?? null;
+  }
+  private observe(row: Screen, address: FieldAddress | null) {
+    const samples = (row.observations ??= []);
+    samples.push(address);
+    if (samples.length > 96) samples.shift();
+  }
+  agentEvent(thread: string, version: number, tool: string, observed?: FieldAddress | null) {
     const row = this.active.get(thread);
     if (!row || row.manual || version !== this.version(thread)) return;
     const kind =
@@ -352,12 +456,14 @@ export class VirtualScreens {
           : /open|launch/.test(tool)
             ? "launch"
             : "action";
+    if (row.learning && observed !== undefined) this.observe(row, observed);
     record(row, "agent", kind);
   }
   async request(action: ScreenAction): Promise<Screens> {
     let events: ScreenEvent[] | undefined;
     let frame: string | undefined;
     let target: Packet["target"];
+    let observations: Screens["observations"], recipe: RecipeResult | undefined;
     if (action.kind === "create") await this.create(action);
     else if (action.kind === "release") {
       if (
@@ -366,6 +472,7 @@ export class VirtualScreens {
         !this.bound.has(action.thread)
       )
         throw blocked();
+      this.saveLayout(action.thread, []);
       this.persist(action.thread, false);
     } else if (action.kind !== "list") {
       const row = [...this.active.values()].find((s) => s.id === action.id);
@@ -375,8 +482,74 @@ export class VirtualScreens {
         (action.expectedThread && action.expectedThread !== row.thread)
       )
         throw failure();
-      if (action.kind === "close") row.helper.stop();
+      if (row.program && action.kind !== "frame" && action.kind !== "preview") throw blocked();
+      if (action.kind !== "frame" && action.kind !== "preview" && action.kind !== "recipe")
+        row.approval = undefined;
+      if (action.kind === "learn") {
+        if (
+          row.privacy?.regions.length ||
+          (action.mode === "start" && workPaused(this.settingsPath))
+        )
+          throw blocked();
+        if (action.mode === "start" && !row.learning && row.observations?.length)
+          this.observe(row, null);
+        row.learning = action.mode === "start";
+        if (action.mode === "clear") row.observations = undefined;
+      } else if (action.kind === "recipe") {
+        if (
+          !row.manual ||
+          row.worker?.supervised ||
+          row.privacy?.regions.length ||
+          workPaused(this.settingsPath) ||
+          (action.token !== undefined && (!row.approval || action.token !== row.approval))
+        )
+          throw blocked();
+        const generation = this.version(row.thread);
+        row.approval = undefined;
+        row.program = true;
+        try {
+          if (action.token) row.touched = true;
+          const reply = await row.helper.send(action);
+          if (
+            !reply.recipe ||
+            this.active.get(action.expectedThread) !== row ||
+            this.version(row.thread) !== generation
+          )
+            throw blocked();
+          recipe = reply.recipe;
+          if (recipe.status === "ready" && !action.token) {
+            if (
+              !reply.frame ||
+              !recipe.token ||
+              !recipe.boxes ||
+              recipe.boxes.length !== action.steps.length
+            )
+              throw blocked();
+            frame = reply.frame;
+            row.approval = recipe.token;
+          }
+          if (action.token && recipe.written > 0) record(row, "person", "input");
+        } finally {
+          row.program = false;
+        }
+      } else if (action.kind === "privacy") {
+        if (
+          !row.manual ||
+          (row.privacy?.revision ?? 0) !== action.expectedRevision ||
+          !validRegions(action.regions)
+        )
+          throw blocked();
+        // Keep private areas in the capture path itself. An unfiltered AX tree
+        // or app-local screenshot has no safe mapping to screen coordinates.
+        if (!row.worker) this.saveLayout(row.thread, action.regions);
+        row.privacy = { revision: action.expectedRevision + 1, regions: action.regions };
+        row.learning = false;
+        row.observations = undefined;
+        row.trace = undefined;
+        this.bump(row.thread);
+      } else if (action.kind === "close") row.helper.stop();
       else if (action.kind === "resume" || action.kind === "take") {
+        if (action.kind === "resume" && row.privacy?.regions.length) throw blocked();
         record(row, "person", action.kind);
         row.manual = action.kind === "take";
         this.bump(row.thread);
@@ -389,7 +562,16 @@ export class VirtualScreens {
         }
         const holder = row.thread;
         const generation = this.version(holder);
-        const packet = await row.helper.send(action);
+        const probe =
+          action.kind === "paste" && row.learning
+            ? await this.probe(holder, generation)
+            : undefined;
+        if (this.active.get(holder) !== row || this.version(holder) !== generation) throw blocked();
+        const packet = await row.helper.send(
+          (action.kind === "frame" || action.kind === "preview") && row.privacy?.regions.length
+            ? Object.assign({}, action, { regions: row.privacy.regions })
+            : action,
+        );
         if (
           row.thread !== holder ||
           this.active.get(holder) !== row ||
@@ -418,6 +600,8 @@ export class VirtualScreens {
                   : "input",
           );
         }
+        if (probe !== undefined && row.learning) this.observe(row, probe);
+        if (action.kind === "frame" && row.observations) observations = row.observations.slice();
         frame = packet.frame;
         target = packet.target;
       }
@@ -427,16 +611,25 @@ export class VirtualScreens {
       ...(action.kind === "frame" || action.kind === "preview"
         ? {}
         : { capacity: this.capacity() }),
-      items: [...this.active.values()].map(({ id, thread, name, apps, manual, worker }) => ({
-        ...(worker ? { worker } : {}),
-        id,
-        thread,
-        name,
-        apps,
-        manual,
-      })),
+      items: [...this.active.values()].map(
+        ({ id, thread, name, apps, manual, worker, privacy, learning }) => ({
+          ...(learning ? { learning } : {}),
+          ...(privacy ? { privacy } : {}),
+          ...(worker ? { worker } : {}),
+          id,
+          thread,
+          name,
+          apps,
+          manual,
+        }),
+      ),
+      protectedDetached: [...this.layouts.keys()].filter(
+        (t) => this.bound.has(t) && !this.active.has(t) && !this.starting.has(t),
+      ),
       detached: [...this.bound].filter((t) => !this.active.has(t) && !this.starting.has(t)),
       ...(events ? { events } : {}),
+      ...(observations ? { observations } : {}),
+      ...(recipe ? { recipe } : {}),
       ...(frame ? { frame } : {}),
       ...(target ? { target } : {}),
     };
@@ -449,6 +642,8 @@ export class VirtualScreens {
     await Promise.all(
       [...this.active.values()].map(async (row) => {
         row.manual = true;
+        row.approval = undefined;
+        row.learning = false;
         this.bump(row.thread);
         row.actions.reset();
         await row.client.stop().catch(() => undefined);

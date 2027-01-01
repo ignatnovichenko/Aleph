@@ -5,12 +5,79 @@ const id = TrimmedNonEmptyString.check(Schema.isMaxLength(100));
 const thread = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
 const name = TrimmedNonEmptyString.check(Schema.isMaxLength(80));
 const guard = { expectedThread: Schema.optional(thread) };
+const coordinate = (max: number) =>
+  Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: max }));
+export const PrivateRegion = Schema.Struct({
+  x: coordinate(1279),
+  y: coordinate(799),
+  width: coordinate(1280),
+  height: coordinate(800),
+});
+export type PrivateRegion = typeof PrivateRegion.Type;
+export const PrivateLayout = Schema.Struct({
+  thread,
+  regions: Schema.Array(PrivateRegion).check(Schema.isMinLength(1), Schema.isMaxLength(12)),
+});
 const App = Schema.Literals(["browser", "editor", "files", "writer", "calc"]);
 export type ScreenApp = typeof App.Type;
+// A compiled recipe has only one write primitive. No source text, arbitrary
+// selectors, key presses or application commands cross this boundary.
+export const FieldAddress = Schema.Struct({
+  app: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9._-]{1,48}$/)),
+  role: Schema.Literals(["entry", "text", "editable text", "paragraph"]),
+  route: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4096 }))).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(32),
+  ),
+  signature: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+});
+export type FieldAddress = typeof FieldAddress.Type;
+export const RecipeStep = Schema.Struct({
+  op: Schema.Literal("fill-empty"),
+  target: FieldAddress,
+  value: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2000)),
+});
+export const RecipeResult = Schema.Struct({
+  status: Schema.Literals([
+    "ready",
+    "done",
+    "wrong-window",
+    "not-empty",
+    "unsupported",
+    "stale",
+    "unverified",
+    "partial",
+  ]),
+  written: Schema.Int,
+  position: Schema.Int,
+  boxes: Schema.optional(Schema.Array(PrivateRegion).check(Schema.isMaxLength(8))),
+  token: Schema.optional(id),
+});
+export type RecipeResult = typeof RecipeResult.Type;
 export const ScreenAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("list") }),
+  Schema.Struct({
+    kind: Schema.Literal("learn"),
+    id,
+    expectedThread: thread,
+    mode: Schema.Literals(["start", "stop", "clear"]),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("recipe"),
+    id,
+    expectedThread: thread,
+    steps: Schema.Array(RecipeStep).check(Schema.isMinLength(1), Schema.isMaxLength(8)),
+    token: Schema.optional(id),
+  }),
   Schema.Struct({ kind: Schema.Literal("create"), thread, name }),
   Schema.Struct({ kind: Schema.Literal("release"), thread }),
+  Schema.Struct({
+    kind: Schema.Literal("privacy"),
+    id,
+    expectedThread: thread,
+    expectedRevision: Schema.Int,
+    regions: Schema.Array(PrivateRegion).check(Schema.isMaxLength(12)),
+  }),
   Schema.Struct({ kind: Schema.Literal("preview"), id, ...guard }),
   Schema.Struct({
     kind: Schema.Literals(["frame", "take", "resume", "close"]),
@@ -53,6 +120,10 @@ export const Screens = Schema.Struct({
       name,
       thread,
       manual: Schema.Boolean,
+      learning: Schema.optional(Schema.Boolean),
+      privacy: Schema.optional(
+        Schema.Struct({ revision: Schema.Int, regions: Schema.Array(PrivateRegion) }),
+      ),
       apps: Schema.Array(App),
       worker: Schema.optional(
         Schema.Struct({ agentId: thread, taskId: thread, supervised: Schema.Boolean }),
@@ -60,6 +131,9 @@ export const Screens = Schema.Struct({
     }),
   ),
   detached: Schema.Array(thread),
+  protectedDetached: Schema.optional(Schema.Array(thread)),
+  observations: Schema.optional(Schema.Array(Schema.NullOr(FieldAddress))),
+  recipe: Schema.optional(RecipeResult),
   // Events carry only the type of interaction. Typed text and tool arguments
   // never travel with a screen recording.
   events: Schema.optional(

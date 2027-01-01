@@ -32,3 +32,20 @@ export function frameAt<E>(samples: readonly Frame<E>[], at: number) {
   }
   return samples[Math.max(0, lo - 1)];
 }
+
+// Several tool operations can be reported with one frame. Preserve each
+// action as a stop, but never invent intermediate screenshots.
+export function actionStops<E>(frames: readonly Frame<E>[]) {
+  return frames.flatMap((row) => row.events.map((event) => ({ at: row.at, event })));
+}
+export function actionNeighbours<E extends { seq: number }>(
+  steps: readonly { at: number; event: E }[],
+  at: number | null,
+  seq?: number,
+) {
+  const pos = at === null ? -1 : steps.findIndex((s) => s.at === at && s.event.seq === seq);
+  if (pos >= 0) return { previous: steps[pos - 1], next: steps[pos + 1], pos };
+  const firstLater = at === null ? -1 : steps.findIndex((s) => s.at > at);
+  const previous = steps[(firstLater < 0 ? steps.length : firstLater) - 1];
+  return { previous, next: firstLater < 0 ? undefined : steps[firstLater], pos };
+}

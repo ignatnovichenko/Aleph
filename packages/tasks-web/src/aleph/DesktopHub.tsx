@@ -1,3 +1,4 @@
+import { DesktopGrid } from "./DesktopGrid.tsx";
 import { quickLook } from "./QuickLook.tsx";
 import { useState, useRef, useEffect } from "react";
 import { DesktopFeed, PinButton } from "./DesktopWatch.tsx";
@@ -11,6 +12,7 @@ import {
   MonitorIcon,
   PlusIcon,
   Maximize2Icon,
+  Grid2x2Icon,
   UsersRoundIcon,
   RefreshCwIcon,
 } from "lucide-react";
@@ -268,6 +270,7 @@ export function DesktopHub(p: HubProps) {
   const { lead, bots, capacity, staff, live, environmentId, projectId } = p;
   const place = { environmentId, projectId };
   const [page, go] = useState<Page>({ tab: p.initial });
+  const [multiview, grid] = useState(false);
   const [last, select] = useState("");
   const [group, reveal] = useState("");
   const { data, send } = staff;
@@ -348,6 +351,12 @@ export function DesktopHub(p: HubProps) {
           ))}
         </nav>
         {page.tab === "home" && live.length > 0 && (
+          <Button size="sm" variant="ghost" onClick={() => grid(true)}>
+            <Grid2x2Icon />
+            {gt`Multiview`}
+          </Button>
+        )}
+        {page.tab === "home" && live.length > 0 && (
           <Button size="sm" variant="outline" onClick={() => p.create(false)}>
             <PlusIcon />
             {gt`New desktop`}
@@ -417,7 +426,9 @@ export function DesktopHub(p: HubProps) {
               <ArrowRightIcon className="size-4" />
             </button>
           )}
-          {live.length > 0 ? (
+          {multiview ? (
+            <DesktopGrid ctx={p} close={() => grid(false)} />
+          ) : live.length > 0 ? (
             <div className="grid gap-x-4 gap-y-3 @xl:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-4">
               {live.map((item) => (
                 <Tile

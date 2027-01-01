@@ -1260,6 +1260,7 @@ export interface DesktopBridge {
     windows: ReadonlyArray<{ app: string; title: string }>;
   }>;
   setAlephBar?: (setup: AlephBarSetup | null) => Promise<boolean | "launcher">;
+  onAlephStopWork?: (listener: () => void) => () => void;
   onAlephBar?: (listener: (command: AlephBarCommand) => void) => () => void;
   finishAlephBar?: (
     result:

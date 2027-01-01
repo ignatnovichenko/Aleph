@@ -1,5 +1,12 @@
+import {
+  readDeferrals,
+  isAsleep,
+  wakeBy,
+  type Deferral,
+} from "@t3tools/client-runtime/request-deferral";
 import { quickLook } from "./QuickLook.tsx";
 import { useState, useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useDraftScope } from "../workspaces/drafts.ts";
 import { useNowMinute } from "../../../../apps/web/src/hooks/useNowMinute.ts";
 import { useGT, useMessages } from "gt-react";
 import { REASONS } from "./stopMessages.ts";
@@ -7,6 +14,7 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowUpRightIcon,
   InboxIcon,
+  AlarmClockIcon,
   MessageCirclePlusIcon,
   MessagesSquareIcon,
   ShieldCheckIcon,
@@ -33,7 +41,12 @@ type Shared = {
   projectId: ProjectId;
   open: (row: Row) => void;
 };
-type Props = Shared & { items: readonly Row[]; search: string; ready: boolean };
+type Props = Shared & {
+  pending: readonly Row[];
+  items: readonly Row[];
+  search: string;
+  ready: boolean;
+};
 const read = (key: string) => {
   try {
     return localStorage.getItem(key);
@@ -204,11 +217,17 @@ function revision(row: Row) {
     row.task?.latestRunStatus,
     row.bot?.agent.id,
     row.process?.current,
+    row.request,
+    row.duty?.status,
+    row.variants?.revision,
+    row.team?.brief.deadline,
   ]);
 }
 function useRequestGuidance(row: Row) {
   const gt = useGT();
   const run = row.team?.run;
+  if (row.variants)
+    return gt`Compare the drafts together. Check any failed attempts in the comparison before picking a result.`;
   if (row.request === "approval")
     return gt`Check the requested access and the exact action before allowing it in the original conversation.`;
   if (row.request === "plan") return gt`Review the proposed steps before the agent starts.`;
@@ -240,18 +259,194 @@ function loadMarkers(key: string): Record<string, string> {
   }
   return {};
 }
-export default function RequestInbox({ items, search, ready, ...props }: Props) {
+type Reminder = {
+  snoozed: Deferral | undefined;
+  choices: readonly Row[];
+  change: (until: number | null, event?: string) => void;
+};
+function Snooze({ reminder, deadline }: { reminder: Reminder; deadline: string | undefined }) {
+  const gt = useGT();
+  const [stamp, setStamp] = useState("");
+  const [dependency, setEvent] = useState("");
+  const now = Date.parse(useNowMinute() + "Z");
+  const until = wakeBy(deadline);
+  const end = (at: number) => Math.min(until, at);
+  const time = (at: number) =>
+    new Date(at).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(9, 0, 0, 0);
+  const date = Date.parse(stamp);
+  const { snoozed, choices, change } = reminder;
+  const target = choices.find((c) => c.key === dependency) ?? choices[0];
+  const waiting = choices.find((c) => c.key === snoozed?.event);
+  if (snoozed)
+    return (
+      <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs">
+        <AlarmClockIcon className="size-4" />
+        <span className="min-w-0 flex-1 wrap-anywhere">
+          {waiting ? gt`Waiting for progress on` + " " + waiting.title + " · " : ""}
+          {gt`Remind me by` + " " + time(end(snoozed.until))}
+        </span>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => change(null)}
+        >{gt`Return to Inbox`}</Button>
+      </div>
+    );
+  if (until <= now) return null;
+  return (
+    <details className="rounded-lg border text-[13px]">
+      <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 font-medium hover:bg-muted/50">
+        <AlarmClockIcon className="size-4" />
+        {gt`Snooze request`}
+      </summary>
+      <div className="space-y-2 border-t p-3">
+        <div className="flex flex-wrap gap-1">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => change(end(now + 3600_000))}
+          >{gt`In an hour`}</Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => change(end(tomorrow.getTime()))}
+          >{gt`Tomorrow at 09:00`}</Button>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          <input
+            type="datetime-local"
+            value={stamp}
+            aria-label={gt`Reminder time`}
+            className="min-w-0 rounded-md border bg-background px-2 text-xs"
+            onChange={(e) => setStamp(e.currentTarget.value)}
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!Number.isFinite(date) || date <= now || date > until}
+            onClick={() => change(date)}
+          >{gt`Set time`}</Button>
+        </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => change(end(now + 7 * 86400_000))}
+        >{gt`Until this request changes (up to 7 days)`}</Button>
+        {target && (
+          <div className="flex flex-wrap gap-1">
+            <select
+              aria-label={gt`Wait for another task`}
+              className="min-w-0 flex-1 truncate rounded-md border bg-background px-2 py-1 text-xs"
+              value={target.key}
+              onChange={(e) => setEvent(e.currentTarget.value)}
+            >
+              {choices.map((c) => (
+                <option key={c.key} value={c.key}>
+                  {c.title}
+                </option>
+              ))}
+            </select>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => change(end(now + 86400_000), target.key)}
+            >{gt`When it stops or needs review`}</Button>
+          </div>
+        )}
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {gt`On this device only. Changes or more waiting agents bring it back sooner. Waiting on another task lasts at most one day.`}
+          {Number.isFinite(until) && " " + gt`Remind me by` + " " + time(until)}
+        </p>
+      </div>
+    </details>
+  );
+}
+export default function RequestInbox(props: Props) {
+  const session = useEnvironmentSessionId(props.environmentId);
+  return (
+    <ScopedInbox key={JSON.stringify([session, props.environmentId, props.projectId])} {...props} />
+  );
+}
+function ScopedInbox({ items, search, ready, pending, ...props }: Props) {
   const gt = useGT(),
     origin = useOrigin(),
     lanes = useLanes();
   const session = useEnvironmentSessionId(props.environmentId);
+  const cache = useDraftScope(props.environmentId, props.projectId);
   const key = JSON.stringify(["aleph-read", props.environmentId, session, props.projectId]);
   const [marks, remember] = useState(() => loadMarkers(key));
   const [unread, setUnread] = useState(false);
   const [selected, select] = useState<Row | null>(null);
-  const visible = items.filter(
-    (item) => !unread || item.key === selected?.key || marks[item.key] !== item.stamp,
+  const storage = "snooze-" + (cache ?? key);
+  const [later, setLater] = useState(() => readDeferrals(read(storage)));
+  const [folder, chooseFolder] = useState(false);
+  const minute = useNowMinute();
+  const now = Date.parse(minute + "Z");
+  const pendingIds = new Set(pending.map((r) => r.key));
+  const prefs = new Map(later.map((i) => [i.key, i]));
+  const asleep = new Set(
+    items
+      .filter((r) =>
+        isAsleep(
+          prefs.get(r.key),
+          {
+            revision: revision(r),
+            urgent: r.request === "approval" || !!urgent(r, now),
+            waiting: r.wait?.count ?? 0,
+            deadline: r.team?.brief.deadline,
+          },
+          pendingIds,
+          now,
+        ),
+      )
+      .map((r) => r.key),
   );
+  const snoozed = folder && asleep.size > 0;
+  // A permission request remains visible even in the unread and snoozed views.
+  const visible = items.filter(
+    (r) =>
+      r.request === "approval" ||
+      (asleep.has(r.key) === snoozed &&
+        (!unread || snoozed || r.key === selected?.key || marks[r.key] !== r.stamp)),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- local reminders reflect updates from a second window of the same profile.
+  useEffect(() => {
+    const sync = (e: StorageEvent) => {
+      if (!e.key || e.key === storage) setLater(readDeferrals(read(storage)));
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [storage]);
+  function update(row: Row, until: number | null, event?: string) {
+    // Match the resolution of the shared minute clock. Otherwise a reminder
+    // created at xx:xx:59 would be hidden for nearly a full extra minute.
+    const stamp = now;
+    if (!items.some((item) => item.key === row.key && revision(item) === revision(row))) return;
+    if (until !== null && (until <= stamp || row.request === "approval" || urgent(row, stamp)))
+      return;
+    const saved = later.filter((d) => d.key !== row.key && d.until > stamp).slice(-299);
+    if (until !== null)
+      saved.push({
+        key: row.key,
+        revision: revision(row),
+        until,
+        event: event ?? null,
+        waiting: row.wait?.count ?? 0,
+      });
+    setLater(saved);
+    save(storage, JSON.stringify(saved));
+    const updated = { ...marks };
+    delete updated[row.key];
+    remember(updated);
+    save(key, JSON.stringify(updated));
+    select(null);
+    hidePreview(false);
+    chooseFolder(false);
+    setUnread(false);
+  }
   // Keep the first preview stable while work streams in. Opening the preview
   // never acknowledges a request or sends an approval.
   const [preview, setPreview] = useState<Row | null>(null);
@@ -261,10 +456,15 @@ export default function RequestInbox({ items, search, ready, ...props }: Props) 
   const first = ready ? visible[0] : undefined;
   const previewKey = preview?.key;
   const hasPreview = previewKey !== undefined && visible.some((v) => v.key === previewKey);
-  useEffect(() => {
-    if (!hasPreview) setPreview(first ?? null);
-  }, [hasPreview, first?.key]);
-  const candidate = selected ?? (previewClosed ? null : preview);
+  if (!hasPreview && (preview || first)) setPreview(first ?? null);
+  const candidate =
+    selected && visible.some((r) => r.key === selected.key)
+      ? selected
+      : previewClosed
+        ? null
+        : hasPreview
+          ? preview
+          : first;
   const latest = visible.find((x) => x.key === candidate?.key);
   const current = latest ? candidate : null;
   const choose = (row: Row) => {
@@ -287,10 +487,41 @@ export default function RequestInbox({ items, search, ready, ...props }: Props) 
           (current && selected ? "hidden @2xl:flex @2xl:w-[36%]" : "flex w-full @2xl:w-[36%]")
         }
       >
-        <div className="sticky top-0 z-[1] mb-1 flex items-center justify-between gap-2 border-b bg-background px-4 py-2.5 text-xs text-muted-foreground">
-          <span>
-            {gt`Decisions`} · {items.length}
-          </span>
+        <div className="sticky top-0 z-[1] mb-1 flex flex-wrap items-center gap-1 border-b bg-background px-2 py-2 text-xs text-muted-foreground">
+          <button
+            type="button"
+            className={
+              "me-auto rounded-lg px-2 py-1 " +
+              (!snoozed && !unread ? "bg-muted text-foreground" : "hover:bg-muted")
+            }
+            onClick={() => {
+              chooseFolder(false);
+              setUnread(false);
+              select(null);
+              hidePreview(false);
+            }}
+          >
+            {gt`Decisions`} · {items.length - asleep.size}
+          </button>
+          {asleep.size > 0 && (
+            <button
+              type="button"
+              aria-pressed={snoozed}
+              className={
+                "inline-flex items-center gap-1 rounded-full border px-2 py-1 " +
+                (snoozed ? "bg-primary text-primary-foreground" : "hover:bg-muted")
+              }
+              onClick={() => {
+                chooseFolder(!snoozed);
+                setUnread(false);
+                select(null);
+                hidePreview(false);
+              }}
+            >
+              <AlarmClockIcon className="size-3.5" />
+              {gt`Snoozed`} · {asleep.size}
+            </button>
+          )}
           <button
             className={
               "rounded-full border px-2.5 py-1 hover:bg-muted " +
@@ -299,6 +530,7 @@ export default function RequestInbox({ items, search, ready, ...props }: Props) 
             aria-pressed={unread}
             onClick={() => {
               setUnread(!unread);
+              chooseFolder(false);
               select(null);
               hidePreview(false);
             }}
@@ -376,6 +608,15 @@ export default function RequestInbox({ items, search, ready, ...props }: Props) 
               latest && revision(latest) !== revision(current) ? () => choose(latest) : undefined
             }
             row={current}
+            reminder={
+              current.request === "approval" || urgent(current, now)
+                ? undefined
+                : {
+                    choices: pending.filter((r) => r.key !== current.key),
+                    snoozed: asleep.has(current.key) ? prefs.get(current.key) : undefined,
+                    change: (until, event) => update(current, until, event),
+                  }
+            }
             {...props}
             back={() => {
               select(null);
@@ -402,7 +643,13 @@ function Message({
   open,
   back,
   showLatest,
-}: Shared & { row: Row; back: () => void; showLatest: (() => void) | undefined }) {
+  reminder,
+}: Shared & {
+  reminder: Reminder | undefined;
+  row: Row;
+  back: () => void;
+  showLatest: (() => void) | undefined;
+}) {
   const gt = useGT(),
     origin = useOrigin();
   const session = useEnvironmentSessionId(environmentId);
@@ -420,9 +667,10 @@ function Message({
   const thread = useThreadShell(id ? scopeThreadRef(environmentId, ThreadId.make(id)) : null);
   const existing =
     thread && !thread.deletedAt && !thread.archivedAt && thread.projectId === projectId;
-  const draft = id ? useComposerDraftStore.getState().getDraftSession(DraftId.make(id)) : null;
+  const draft = useComposerDraftStore((s) => (id ? s.getDraftSession(DraftId.make(id)) : null));
   const validDraft =
     !!draft && draft.environmentId === environmentId && draft.projectId === projectId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- verify the selected task against the live server before allowing a discussion.
   useEffect(() => {
     if (!task || !access.canReadTasks) return;
     let current = true;
@@ -450,20 +698,14 @@ function Message({
     return () => {
       current = false;
     };
-  }, [
-    task?.id,
-    task?.updatedAt,
-    task?.assigneeAgentRunId,
-    task?.latestRunStatus,
-    environmentId,
-    projectId,
-    access.canReadTasks,
-  ]);
+  }, [task, environmentId, projectId, access.canReadTasks]);
   const stop = row.lane === "blocked" ? (item?.latestStop ?? task?.latestStop)?.reason : null;
   const reason = stop ? m(REASONS[stop]) : "";
-  const rawResult = item?.output?.trim();
+  const rawResult = row.variants ? undefined : item?.output?.trim();
   const result = rawResult?.includes("(run task-agent-run-") ? "" : rawResult;
-  const excerpt = result || row.team?.brief.outcome || item?.description?.trim() || "";
+  const excerpt = row.variants
+    ? ""
+    : result || row.team?.brief.outcome || (row.duty ? row.step : item?.description?.trim()) || "";
   const version = new Date(row.stamp).toLocaleString();
   const discuss = () => {
     const drafts = useComposerDraftStore.getState();
@@ -512,7 +754,7 @@ function Message({
   };
   const e = row.team?.brief;
   return (
-    <section className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
+    <section className="min-w-0 flex-1 overflow-y-auto px-6 py-5 [scrollbar-gutter:stable_both-edges]">
       <div className="mx-auto max-w-[65ch] space-y-4">
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <RowFace row={row} />
@@ -552,6 +794,9 @@ function Message({
               onClick={showLatest}
             >{gt`Show latest version`}</Button>
           </div>
+        )}
+        {reminder && !showLatest && !stale && !failed && (
+          <Snooze reminder={reminder} deadline={row.team?.brief.deadline ?? undefined} />
         )}
         {reason && <p className="text-sm font-medium">{reason}</p>}
         <p className="text-sm leading-6 text-muted-foreground">{guidance}</p>

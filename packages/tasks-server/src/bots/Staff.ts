@@ -1,10 +1,18 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- match BotService's stable IDs for idempotent proposals.
 import * as NodeCrypto from "node:crypto";
-import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  holdWork,
+  pauseReceipt,
+  releaseWork,
+  stopDesktopAccess,
+} from "../../../../apps/server/src/agentPause.ts";
+import type { ThreadManagementService } from "../../../../apps/server/src/orchestration-v2/ThreadManagementService.ts";
+import { CommandId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   type DutyNote,
   type StaffAction,
+  type WorkControl,
   type VariantSet,
   type StaffDesign,
   type StaffSnapshot,
@@ -45,10 +53,11 @@ type Writer = {
 export function makeStaff(
   sql: SqlClient.SqlClient,
   repo: TaskRepositoryShape,
-  agents: Pick<TaskAgentServiceShape, "stopRun">,
+  agents: Pick<TaskAgentServiceShape, "stopRun" | "recover">,
   workspaces: Pick<ReturnType<typeof makeWorkspaces>, "replaceDuty">,
   uuid: Effect.Effect<string>,
   settingsPath?: string,
+  threads?: Pick<ThreadManagementService["Service"], "dispatch" | "resumeQueuedRuns">,
 ) {
   const store = makeDutyStore(sql, repo, uuid, settingsPath);
   const propose = (lead: ActiveLead, design: StaffDesign) =>
@@ -434,5 +443,96 @@ export function makeStaff(
       yield* agents.stopRun({ id: result.stop }).pipe(Effect.mapError(error));
     }
   }, Effect.mapError(error));
-  return { list, change, propose, checkpoint };
+  let stopping = false,
+    unconfirmed = 0;
+  const control = Effect.fn("Staff.control")(function* (input: WorkControl) {
+    if (!settingsPath || !threads)
+      return yield* invalidDuty("This environment has no work controls.");
+    const path = settingsPath;
+    const changeReceipt = <A>(op: () => A) =>
+      Effect.try({
+        try: op,
+        catch: () =>
+          invalidDuty("Cannot confirm the current pause. Check the environment before resuming."),
+      });
+    const active = () => sql<{
+      thread_id: ThreadId;
+    }>`SELECT DISTINCT thread_id FROM orchestration_v2_projection_runs
+        WHERE status IN ('preparing','starting','running')`;
+    if (input.kind === "pause" && !stopping) {
+      // A new stop invalidates *all* old resume confirmations, even during
+      // reconnection. A second stop can retry an unacknowledged interruption.
+      stopping = true;
+      unconfirmed = 0;
+      yield* Effect.gen(function* () {
+        yield* changeReceipt(() => holdWork(path));
+        const countFailed = () =>
+          Effect.sync(() => {
+            unconfirmed++;
+          });
+        yield* Effect.tryPromise({
+          try: () => stopDesktopAccess(path),
+          catch: () => invalidDuty(),
+        }).pipe(Effect.catch(countFailed));
+        const runs = yield* repo.listAllActiveAgentRuns();
+        yield* sql`UPDATE aleph_duty SET phase='stopping',reason='stopped',revision=revision+1,updated=${yield* dutyNow}
+          WHERE phase='active' AND run_id IN (SELECT id FROM task_agent_runs WHERE completed_at IS NULL)`;
+        yield* Effect.forEach(
+          runs,
+          (run) =>
+            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- count any upstream interruption error as an unconfirmed stop.
+            agents.stopRun({ id: run.id }).pipe(Effect.mapError(error), Effect.catch(countFailed)),
+          { concurrency: 8, discard: true },
+        );
+        // Include direct chats, lead turns and app-owned delegates. Re-read
+        // after stopping task workers so we don't double-send their stop.
+        yield* Effect.forEach(
+          yield* active(),
+          ({ thread_id }) =>
+            threads
+              .dispatch({
+                type: "thread.stop",
+                threadId: thread_id,
+                reason: "Aleph paused by the operator.",
+                commandId: CommandId.make("pause-" + NodeCrypto.randomUUID()),
+              })
+              .pipe(Effect.catch(countFailed)),
+          { concurrency: 8, discard: true },
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            stopping = false;
+          }),
+        ),
+        Effect.uninterruptible,
+      );
+    } else if (input.kind === "resume") {
+      if (
+        stopping ||
+        unconfirmed ||
+        (yield* active()).length > 0 ||
+        (yield* repo.listRemoteStops()).length ||
+        (yield* repo.listAllActiveAgentRuns()).length
+      )
+        return yield* invalidDuty("Some workers are still stopping.");
+      yield* changeReceipt(() => releaseWork(path, input.receipt));
+      unconfirmed = 0;
+      // Use Up's own eligibility checks. Never replay a manually interrupted
+      // task or external operation as a new assignment.
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- TaskAgentService.recover has an unknown failure. Convert it at this boundary.
+      yield* agents.recover.pipe(Effect.mapError(error));
+      if (threads.resumeQueuedRuns) yield* threads.resumeQueuedRuns.pipe(Effect.mapError(error));
+    }
+    const receipt = yield* changeReceipt(() => pauseReceipt(path));
+    const remaining = receipt
+      ? new Set([
+          ...(yield* active()).map((t) => t.thread_id),
+          ...(yield* repo.listAllActiveAgentRuns()).map((r) => r.threadId),
+        ]).size
+      : 0;
+    const remote = receipt ? (yield* repo.listRemoteStops()).length : 0;
+    return { receipt, stopping, unconfirmed: unconfirmed + remote, active: remaining };
+  }, Effect.mapError(error));
+  return { list, change, propose, checkpoint, control };
 }

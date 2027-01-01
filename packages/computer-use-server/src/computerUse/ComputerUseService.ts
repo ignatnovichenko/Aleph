@@ -28,6 +28,7 @@ import type {
 import { DesktopWatches } from "./DesktopWatches.ts";
 import { DesktopRequests, type DesktopGuard } from "./DesktopRequests.ts";
 import type { ScreenAction, Screens } from "@t3tools/computer-use-contracts/rpc";
+import { provideEmergencyStop, workPaused } from "../../../../apps/server/src/agentPause.ts";
 import { VirtualScreens } from "./VirtualScreens.ts";
 import { DesktopActions, OPEN_SKYDIVE_URL, desktopBackendName } from "./OpenSkydive.ts";
 import { ComputerUseLanes } from "./ComputerUseLanes.ts";
@@ -420,8 +421,14 @@ export function createComputerUseService(
     assignmentNote: (thread, message) =>
       [screens.note(thread), desk.assignmentNote(thread, message)].filter(Boolean).join("\n") ||
       undefined,
-    screen: (request) => screens.request(request),
-    closeScreens: () => screens.close(),
+    screen: (request) =>
+      request.kind === "resume" && workPaused(serverConfig.settingsPath)
+        ? Promise.reject(new Error("Work is paused."))
+        : screens.request(request),
+    closeScreens: () => {
+      unregister();
+      screens.close();
+    },
     desktopBoard: (cursor, signal) => desk.board(cursor, signal),
     desktopDecide: async (decision, guard) => {
       const current = desk.decide(decision, await readSettings(), guard);
@@ -552,6 +559,7 @@ export function createComputerUseService(
               "This desktop operation requires a live thread and support from the selected engine.",
             args: decision.sanitizedArgs,
           });
+        if (workPaused(serverConfig.settingsPath)) throw new Error("Aleph is paused.");
         const screen = screens.route(input.thread, screenVersion);
         if (
           screen &&
@@ -570,6 +578,14 @@ export function createComputerUseService(
         if (sky && !lastBackendToolNames.has("observe"))
           rememberTools(await client.listTools(resolvedSettings), settings);
         input.signal?.throwIfAborted();
+        const observed =
+          screen?.learning &&
+          input.thread &&
+          (tool.backendName === "type_text" || tool.backendName === "paste")
+            ? await screens.probe(input.thread, screenVersion ?? 0)
+            : undefined;
+        if (screen) screens.route(input.thread, screenVersion);
+        input.signal?.throwIfAborted();
         const result =
           sky || (input.actor && tool.backendName !== "list_apps")
             ? await targetActions.call({
@@ -587,8 +603,12 @@ export function createComputerUseService(
                 args: normalizeComputerUseBackendArgs(tool.backendName, input.args),
                 ...(input.signal ? { signal: input.signal } : {}),
               });
+        // The owner may have reclaimed the desktop or applied a private mask
+        // while the executor was collecting pixels or accessibility text.
+        if (screen) screens.route(input.thread, screenVersion);
+        if (workPaused(serverConfig.settingsPath)) throw new Error("Aleph is paused.");
         if (screen && input.thread && tool.mode === "action" && !result.isError)
-          screens.agentEvent(input.thread, screenVersion, tool.backendName);
+          screens.agentEvent(input.thread, screenVersion, tool.backendName, observed);
         if (input.signal?.aborted) {
           return resultFromMcp({
             toolName: input.toolName,
@@ -658,6 +678,10 @@ export function createComputerUseService(
       return screens.pauseAll().then(() => lanes.reset(service.restart));
     },
     callTool: (request) => {
+      if (workPaused(serverConfig.settingsPath))
+        return Promise.resolve(
+          blockedResult({ toolName: request.toolName, reason: "Aleph is paused.", args: {} }),
+        );
       const tool = getComputerUseToolDefinition(request.toolName);
       if (!tool) return service.callTool(request);
       const input = { ...request, args: structuredClone(request.args) };
@@ -695,6 +719,12 @@ export function createComputerUseService(
         );
     },
   };
+  const unregister = provideEmergencyStop(serverConfig.settingsPath, async () => {
+    desk.reset();
+    watches.pause();
+    desktopActions.reset();
+    await Promise.all([screens.pauseAll(), lanes.reset(() => client.stop())]);
+  });
   return live;
 }
 

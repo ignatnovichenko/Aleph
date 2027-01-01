@@ -1,4 +1,6 @@
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
+import { ServerConfig as AlephServer } from "../config.ts";
+import { workPaused } from "../agentPause.ts";
 import { makeAgentPlanPublisher } from "./AlephPlanPublisher.ts";
 
 import {
@@ -2041,6 +2043,7 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
   );
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
+  const pausePath = Option.getOrNull(yield* Effect.serviceOption(AlephServer))?.settingsPath;
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
   const contextHandoffService = yield* ContextHandoffServiceV2;
@@ -3081,7 +3084,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly userStarted?: boolean;
       },
     ) {
-      if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
+      if (workPaused(pausePath) || !(yield* projectionStore.canStartQueuedRun(threadId))) return;
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
@@ -20214,6 +20217,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (Option.isSome(existingReceipt)) {
       return yield* replayCommandReceipt(command, existingReceipt.value);
+    }
+
+    // Reading or interrupting existing work is still possible while paused.
+    if (
+      (command.type === "message.dispatch" ||
+        command.type === "queued-message.promote-to-steer" ||
+        command.type === "queued-run.start" ||
+        command.type === "delegated_task.request" ||
+        command.type === "delegated_task.remote.request" ||
+        command.type === "delegated_task.remote.start") &&
+      workPaused(pausePath)
+    ) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Aleph is paused. Resume work before starting another turn.",
+      });
     }
 
     // Recheck under the lock; the user may have raised modes since sender preflight.

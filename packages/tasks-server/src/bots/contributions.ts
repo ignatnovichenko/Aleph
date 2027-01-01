@@ -67,6 +67,9 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     [M.raiseTeamBudget]: AuthOrchestrationOperateScope,
     [M.reviewResult]: AuthOrchestrationOperateScope,
     [M.staff]: AuthOrchestrationOperateScope,
+    [M.workControl]: AuthOrchestrationOperateScope,
+    [M.workspaceLab]: AuthOrchestrationOperateScope,
+    [M.decisionImpact]: AuthOrchestrationOperateScope,
     [M.changeStaff]: AuthOrchestrationOperateScope,
     [M.teamPermits]: AuthOrchestrationReadScope,
     [M.grantTeam]: AuthOrchestrationOperateScope,
@@ -124,6 +127,11 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
           Effect.flatMap(BotService, (bots) => bots.raiseTeamBudget(input)),
         [M.reviewResult]: (input) => Effect.flatMap(BotService, (bots) => bots.reviewResult(input)),
         [M.staff]: (input) => Effect.flatMap(BotService, (bots) => bots.staff.list(input)),
+        [M.workControl]: (input) => Effect.flatMap(BotService, (bots) => bots.staff.control(input)),
+        [M.workspaceLab]: (input) =>
+          Effect.flatMap(BotService, (bots) => bots.workspaces.lab(input)),
+        [M.decisionImpact]: (input) =>
+          Effect.flatMap(BotService, (bots) => bots.workspaces.impact(input, currentSessionId)),
         [M.changeStaff]: (input) => Effect.flatMap(BotService, (bots) => bots.staff.change(input)),
         [M.teamPermits]: (input) =>
           Effect.flatMap(BotService, (bots) => bots.teamPermits.list(input)),

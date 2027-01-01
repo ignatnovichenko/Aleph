@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { TaskRepositoryShape } from "../persistence/TaskRepository.ts";
 import type { TaskAgentServiceShape } from "./TaskAgentService.ts";
+import { workPaused } from "../../../../apps/server/src/agentPause.ts";
 import { workspaceRunAllowed } from "../workspaces/WorkspaceGuard.ts";
 import { agentRunModes } from "./runModes.ts";
 import {
@@ -173,6 +174,7 @@ export function makeDutyRuntime(
     // No unattended retries after an operator stop, blocked turn, tool use,
     // a changed task or role, loss of a display, or a previous failover.
     if (
+      !workPaused(settingsPath) &&
       !row.workspace &&
       row.phase === "active" &&
       a.automatic &&
@@ -233,6 +235,7 @@ export function makeDutyRuntime(
           Effect.logWarning("Could not reconcile a staff assignment", { taskId: row.task_id }),
         ),
       );
+    if (workPaused(settingsPath)) return;
     const pool = store.pool();
     const capacity = pool?.capacity();
     let remaining = capacity?.remaining ?? 0;

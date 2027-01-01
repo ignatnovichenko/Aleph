@@ -322,7 +322,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.removeListener(IpcChannels.MENU_ACTION_CHANNEL, wrappedListener);
     };
   },
-  ...(process.platform === "win32"
+  ...(clientPlatform === "win32"
     ? {
         readExcelSelection: (language: "ru" | "en") =>
           ipcRenderer.invoke(IpcChannels.EXCEL_READ, language),
@@ -338,6 +338,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   alephLocalWindows: (includeTitles) =>
     ipcRenderer.invoke(IpcChannels.ALEPH_LOCAL_WINDOWS, includeTitles),
   setAlephBar: (setup) => ipcRenderer.invoke(IpcChannels.ALEPH_BAR_SETUP, setup),
+  onAlephStopWork: (listener) => {
+    const stop = () => listener();
+    ipcRenderer.on(IpcChannels.ALEPH_STOP_WORK, stop);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.ALEPH_STOP_WORK, stop);
+    };
+  },
   onAlephBar: (listener) => {
     const invoke = (_event: Electron.IpcRendererEvent, command: Parameters<typeof listener>[0]) =>
       listener(command);

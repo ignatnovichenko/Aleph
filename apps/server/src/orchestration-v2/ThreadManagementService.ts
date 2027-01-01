@@ -466,6 +466,7 @@ export interface ThreadManagementServiceShape {
   readonly ensureLegacyTranscript: (
     threadId: ThreadId,
   ) => Effect.Effect<void, LegacyV1ThreadImporter.LegacyV1ThreadImportError>;
+  readonly resumeQueuedRuns?: Orchestrator.OrchestratorV2["Service"]["resumeQueuedRuns"];
   readonly dispatch: (
     command: OrchestrationV2ServerCommand,
   ) => Effect.Effect<
@@ -2543,6 +2544,7 @@ const make = Effect.gen(function* () {
   });
 
   return ThreadManagementService.of({
+    resumeQueuedRuns: orchestrator.resumeQueuedRuns,
     ensureLegacyTranscript,
     searchThreadStream: (input) =>
       Stream.unwrap(

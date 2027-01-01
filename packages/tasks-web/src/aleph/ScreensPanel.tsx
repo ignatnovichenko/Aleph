@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo, type KeyboardEvent, type MouseEvent } from "react";
 import { useDesktopEntrance } from "./WorkMotion.tsx";
+import { Routines } from "./Routines.tsx";
 import { TimeShift } from "./TimeShift.tsx";
 import { addFrame, useRecording, matchesScreen, RecordingNotice } from "./ScreenHistory.tsx";
 import { useEnvironmentSessionId } from "../../../../apps/web/src/state/session.ts";
@@ -95,10 +96,20 @@ export default function ScreensPanel({
   const [chosen, pick] = useState("");
   const [title, rename] = useState("");
   const [form, creating] = useState(false);
+  const [trail, remember] = useState<{
+    id: string;
+    thread: string;
+    observations: Screens["observations"];
+  }>();
   const [problem, warn] = useState("");
   const [busy, wait] = useState(false);
   const [draft, type] = useState("");
-  const [preview, setPreview] = useState<{ id: string; thread: string; image: string }>();
+  const [preview, setPreview] = useState<{
+    id: string;
+    thread: string;
+    mask?: number | undefined;
+    image: string;
+  }>();
   const [confirm, check] = useState("");
   const [copied, markCopied] = useState(false);
   const [offline, setOffline] = useState(false);
@@ -144,7 +155,13 @@ export default function ScreensPanel({
       ? recording.token
       : undefined;
   const holder = current?.thread;
-  const image = preview && preview.id === id && preview.thread === holder ? preview.image : "";
+  const image =
+    preview &&
+    preview.id === id &&
+    preview.thread === holder &&
+    preview.mask === current?.privacy?.revision
+      ? preview.image
+      : "";
   function guarded(action: ScreenAction): ScreenAction {
     if (!("id" in action)) return action;
     const expectedThread = live.find((s) => s.id === action.id)?.thread;
@@ -174,6 +191,7 @@ export default function ScreensPanel({
           const { frame, ...next } = response;
           if (active && seq.current === version) {
             if (trace && !document.hidden) addFrame(trace, response, stamp);
+            if (id && holder) remember({ id, thread: holder, observations: response.observations });
             setData((prev) =>
               next.capacity
                 ? next
@@ -181,7 +199,12 @@ export default function ScreensPanel({
             );
             setOffline(false);
             if (frame && holder)
-              setPreview({ id, thread: holder, image: "data:image/jpeg;base64," + frame });
+              setPreview({
+                id,
+                thread: holder,
+                mask: next.items.find((d) => d.id === id)?.privacy?.revision,
+                image: "data:image/jpeg;base64," + frame,
+              });
           }
         } catch {
           if (active && seq.current === version) {
@@ -232,6 +255,9 @@ export default function ScreensPanel({
     check("");
     try {
       const next = await api.screen(guarded(action));
+      if (action.kind === "privacy") setPreview(undefined);
+      if (action.kind === "privacy" || (action.kind === "learn" && action.mode === "clear"))
+        remember(undefined);
       lesson.capture(action, next);
       if (action.kind === "create") {
         select(next.items.find((s) => s.thread === action.thread)?.id ?? "");
@@ -532,6 +558,9 @@ export default function ScreensPanel({
               <p className="text-xs">
                 {b.agent.name} ·{" "}
                 {gt`Desktop disconnected. This chat is still blocked from the main screen.`}
+                {data?.protectedDetached?.includes(b.threadId) && (
+                  <span className="block mt-1 text-muted-foreground">{gt`Private areas will return on a new desktop for this chat. Switching back to your main display removes those areas.`}</span>
+                )}
               </p>
               <Button
                 size="sm"
@@ -592,7 +621,14 @@ export default function ScreensPanel({
               </Button>
               <Button
                 size="sm"
-                disabled={busy || !!lesson.session || lesson.ready}
+                disabled={
+                  busy || !!lesson.session || lesson.ready || !!current.privacy?.regions.length
+                }
+                title={
+                  current.privacy?.regions.length
+                    ? gt`Remove private areas before giving live access`
+                    : undefined
+                }
                 onClick={() => void act({ kind: manual ? "resume" : "take", id })}
               >
                 {manual ? (
@@ -648,6 +684,7 @@ export default function ScreensPanel({
                     id,
                     current.thread,
                     current.worker?.taskId,
+                    current.privacy?.revision,
                   ])}
                   environmentId={environmentId}
                   projectId={projectId}
@@ -656,6 +693,15 @@ export default function ScreensPanel({
                   disabled={busy || offline}
                   hidden={!!lesson.session || lesson.ready}
                   interrupt={() => act({ kind: "take", id })}
+                  protect={(regions) =>
+                    act({
+                      kind: "privacy",
+                      id,
+                      expectedThread: current.thread,
+                      expectedRevision: current.privacy?.revision ?? 0,
+                      regions,
+                    })
+                  }
                 >
                   {manual && (
                     <div className="@container/tools flex flex-wrap items-center gap-1 rounded-lg bg-muted/60 p-1">
@@ -765,6 +811,21 @@ export default function ScreensPanel({
                     </form>
                   ) : (
                     <p className="text-xs text-muted-foreground">{gt`Use this agent’s chat with built-in Computer Use. Approvals still apply. Shell commands and other chats do not use this display.`}</p>
+                  )}
+                  {!lesson.session && !lesson.ready && (
+                    <Routines
+                      key={ownerKey}
+                      display={current}
+                      disabled={busy || offline}
+                      samples={
+                        trail?.id === id && trail.thread === current.thread
+                          ? trail.observations
+                          : undefined
+                      }
+                      environmentId={environmentId}
+                      projectId={projectId}
+                      act={act}
+                    />
                   )}
                 </TimeShift>
               </div>

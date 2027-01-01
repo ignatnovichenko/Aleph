@@ -196,7 +196,9 @@ export function WorkspaceCaseView({
         ? next
           ? next.receivePrevious
             ? gt`The next bot receives this result and your decision.`
-            : gt`The next bot starts without this result or your decision.`
+            : record.corrections?.length
+              ? gt`The next agent receives the shared changes to the case, without this result or your approval note.`
+              : gt`The next bot starts without this result or your decision.`
           : gt`This records your approval and completes the case.`
         : gt`A new task goes to the same bot with its last result and your instructions. The previous attempt stays in the history.`;
   return (
@@ -209,6 +211,16 @@ export function WorkspaceCaseView({
           <p className="text-xs text-muted-foreground">
             <bdi>{record.method.name}</bdi> · v{record.method.version} · {label(record.phase)}
           </p>
+          {record.corrections?.length ? (
+            <div className="space-y-1 rounded-lg bg-muted/50 p-2 text-xs">
+              <p className="font-medium">{gt`Changes shared with the remaining steps`}</p>
+              {record.corrections.map((c) => (
+                <p key={c.at} className="wrap-anywhere">
+                  {c.from + 1}. <del className="text-muted-foreground">{c.previous}</del> → {c.next}
+                </p>
+              ))}
+            </div>
+          ) : null}
           {record.instructions ? (
             <details className="text-xs">
               <summary className="cursor-pointer">{gt`Case brief`}</summary>
@@ -520,7 +532,7 @@ export function WorkspaceCaseView({
             </summary>
             <ol className="mt-1 divide-y">
               {record.stages.slice(record.current + 1).map((s, i) => (
-                <li className="py-2" key={i}>
+                <li className="py-2" key={`${record.id}:${s.agentId}:${record.current + i + 1}`}>
                   <p className="wrap-anywhere">
                     {record.current + i + 2}. <bdi>{s.name}</bdi> · <bdi>{s.agentName}</bdi>
                   </p>

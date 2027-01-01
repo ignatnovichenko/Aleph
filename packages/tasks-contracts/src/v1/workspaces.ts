@@ -246,6 +246,17 @@ export const CaseHeader = Schema.Struct({
 });
 export type CaseHeader = typeof CaseHeader.Type;
 export const WorkspaceCase = Schema.Struct({
+  // Only an explicit whole-case correction is shared with the remaining steps.
+  corrections: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        from: NonNegativeInt,
+        previous: TrimmedNonEmptyString.check(Schema.isMaxLength(220)),
+        next: TrimmedNonEmptyString.check(Schema.isMaxLength(1200)),
+        at: IsoDateTime,
+      }),
+    ).check(Schema.isMaxLength(12)),
+  ),
   ...CaseHeader.fields,
   // An active group owns a separate native task per specialist. Only its coordinator
   // is allowed to deliver the final step result or hand work to the next step.

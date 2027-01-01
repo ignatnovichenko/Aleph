@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from "react";
 import { useGT } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowUpRightIcon, PencilIcon } from "lucide-react";
+import { PrivateAreas, redact } from "./PrivateAreas.tsx";
+import { ArrowUpRightIcon, PencilIcon, ShieldCheckIcon } from "lucide-react";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -31,6 +32,7 @@ export function FrameInstruction({
   const gt = useGT();
   const navigate = useNavigate();
   const { display, environmentId, projectId } = binding;
+  const [masking, protect] = useState(false);
   const [drawing, draw] = useState(true);
   const [note, write] = useState("");
   const [pending, wait] = useState(false);
@@ -55,7 +57,7 @@ export function FrameInstruction({
     });
   const [occupied, busy] = useState(false);
   const compose = async () => {
-    if (lock.current || drawing) return;
+    if (lock.current || drawing || masking) return;
     lock.current = true;
     wait(true);
     warn("");
@@ -111,7 +113,7 @@ export function FrameInstruction({
         return;
       }
       store.setPrompt(target, prompt);
-      void store
+      const persisted = await store
         .appendPersistedAttachments(
           target,
           [image],
@@ -125,7 +127,15 @@ export function FrameInstruction({
             },
           ],
         )
-        .catch(() => {});
+        .catch(() => false);
+      if (!root.current) return;
+      if (!persisted) {
+        busy(true);
+        warn(
+          gt`The draft is in the chat, but the image has not been saved to disk. Check it before closing Aleph.`,
+        );
+        return;
+      }
       go();
     } catch {
       warn(gt`Could not prepare your message. Your marks are still here.`);
@@ -134,6 +144,23 @@ export function FrameInstruction({
       wait(false);
     }
   };
+  if (masking)
+    return (
+      <PrivateAreas
+        image={src}
+        apply={async (boxes) => {
+          const flattened = await redact(file, boxes);
+          change(flattened);
+          protect(false);
+          draw(false);
+          ask(false);
+          warn("");
+          setDirty(false);
+          return true;
+        }}
+        cancel={() => protect(false)}
+      />
+    );
   return (
     <div ref={root} className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
@@ -143,13 +170,25 @@ export function FrameInstruction({
             · {time} · {moment.correction ? gt`Desktop control paused` : gt`Snapshot only`}
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={pending || saving || (dirty && drawing)}
+            title={dirty && drawing ? gt`Save your marks first` : undefined}
+            onClick={() => protect(true)}
+          >
+            <ShieldCheckIcon />
+            {gt`Hide private areas`}
+          </Button>
           {!drawing && (
             <Button
               size="sm"
               variant="ghost"
+              disabled={pending}
               onClick={() => {
                 draw(true);
+                setDirty(false);
                 ask(false);
               }}
             >

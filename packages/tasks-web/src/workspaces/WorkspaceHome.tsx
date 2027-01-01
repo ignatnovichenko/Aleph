@@ -171,6 +171,8 @@ export function WorkspaceHome({
   const canSave =
     useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.saveWorkspace) &&
     access.canMutateAgents;
+  const canStudy =
+    useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.workspaceLab) && canSave;
   const canStart =
     useExperimentalFeatureRpcPermission(environmentId, BOTS_RPC_METHODS.startWorkspace) &&
     access.canMutateAgents &&
@@ -217,17 +219,17 @@ export function WorkspaceHome({
   const ruleId = view.kind === "process" ? view.id : null;
   const client = readTasksWebClient(environmentId);
 
-  // Keep a pending upload bound to the session that chose the files.
+  const libraryLoaded = index !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bind pending external file uploads to the session that chose them.
   useEffect(() => {
     live.current = true;
     return () => {
       live.current = false;
     };
   }, []);
-  // Up's task stream drives this view. A form retains its own reviewed snapshot
-  // while open, and the server rechecks all versions on save or start.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to Up’s task stream while keeping an open form on its reviewed snapshot.
   useEffect(() => {
-    if (!canRead || (editing && !(view.kind === "edit" && !index))) return;
+    if (!canRead || (editing && !(view.kind === "edit" && !libraryLoaded))) return;
     let disposed = false,
       loading = false,
       again = false;
@@ -297,7 +299,19 @@ export function WorkspaceHome({
       clearTimeout(timer);
       unsubscribe();
     };
-  }, [caseId, ruleId, editing, canRead, canStand, projectId, client, refresh, view.kind, !!index]);
+  }, [
+    caseId,
+    ruleId,
+    editing,
+    canRead,
+    canStand,
+    projectId,
+    client,
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A manual refresh invalidates the subscription snapshot even with the same project and view.
+    refresh,
+    view.kind,
+    libraryLoaded,
+  ]);
 
   const go = (next: View) => {
     setError(null);
@@ -598,6 +612,9 @@ export function WorkspaceHome({
         <WorkspaceMethodDetail
           index={index}
           methodId={view.id}
+          lab={
+            canStudy ? { projectId, environmentId, refresh: () => setRefresh((r) => r + 1) } : null
+          }
           roster={roster}
           chat={canChat ? () => go({ kind: "chat", id: view.id }) : null}
           busy={busy || readError}
