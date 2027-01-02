@@ -65,6 +65,9 @@ export function SidebarThreadHeader({
     ? gt`New thread (${{ shortcut: newThreadShortcutLabel }})`
     : gt`New thread`;
 
+  // Aleph uses All conversations as its entry point; keep the upstream search row in other builds.
+  if (import.meta.env.VITE_ALEPH_DISTRIBUTION === "1") return null;
+
   return (
     <>
       <div className="isolate flex items-center gap-1">

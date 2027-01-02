@@ -284,7 +284,7 @@ export default function BrowserPane({ visible, toggle }: { visible: boolean; tog
         panel.current?.contains(document.activeElement)
       ) {
         document
-          .querySelector<HTMLElement>("[data-aleph-browser-toggle]")
+          .querySelector<HTMLElement>("[data-local-open]")
           ?.focus({ preventScroll: true });
       }
       return;

@@ -20,6 +20,7 @@
   --aleph-head-height: 3.75rem;
   --aleph-rail-inset: 0.6875rem;
   --aleph-gap: 7px;
+  --aleph-right-gap: calc(var(--aleph-gap) / 1.5);
   --aleph-edge: 5px;
   --aleph-radius: 1.125rem;
   --aleph-composer-radius: 0.9375rem;
@@ -838,14 +839,54 @@
     [data-app-sidebar] [data-sidebar="menu-button"]:not([data-size^="icon"]) {
       color: var(--sidebar-foreground);
     }
-    [data-app-sidebar] .bg-sidebar-row-active:not([data-aleph-lead]) {
-      background: color-mix(in srgb, var(--aleph-selection) 80%, transparent);
-      color: var(--sidebar-foreground);
-      box-shadow: var(--aleph-tab-shadow);
+    /* The sidebar is navigation, not a row of raised controls. Hover reveals
+       the existing row actions; only the current route gets a flat fill. */
+    [data-app-sidebar] {
+      --aleph-nav-current: rgb(0 0 0 / 8%);
+      --sidebar-row-hover: transparent;
+      --sidebar-row-active: var(--aleph-nav-current);
+      --sidebar-row-selected: var(--aleph-nav-current);
+      --color-sidebar-row-hover: transparent;
+      --color-sidebar-row-active: var(--aleph-nav-current);
+      --color-sidebar-row-selected: var(--aleph-nav-current);
     }
-    [data-app-sidebar] [data-sidebar="menu-button"][data-active="true"] {
-      background: color-mix(in srgb, var(--aleph-selection) 62%, transparent);
-      box-shadow: var(--aleph-tab-shadow);
+    &.dark [data-app-sidebar] {
+      --aleph-nav-current: rgb(255 255 255 / 8%);
+    }
+    [data-app-sidebar] :is(
+      .group\/sidebar-row,
+      [data-sidebar="menu-button"],
+      [data-sidebar="menu-sub-button"],
+      [data-topic-row],
+      [data-aleph-activity] button[aria-label]
+    ):not([data-aleph-lead]) {
+      border-radius: 0.625rem;
+      &:is(.bg-sidebar-row-active, .bg-sidebar-row-selected, [data-active="true"], [aria-current="page"], [aria-current="true"], [aria-pressed="true"], [data-selected]) {
+        background: var(--aleph-nav-current);
+        color: var(--sidebar-foreground);
+        /* Maintain the keyboard and drop-target rings, not the decorative
+           selected-row ring or shadow. */
+        &:not(:focus-visible):not([class*="ring-primary"]):not([class*="shadow-lg"]) {
+          box-shadow: none;
+        }
+      }
+      &:not(.bg-sidebar-row-active, .bg-sidebar-row-selected, [data-active="true"], [aria-current="page"], [aria-current="true"], [aria-pressed="true"], [data-selected]):is(:hover, :active) {
+        background-color: transparent;
+      }
+    }
+    /* A small, even inset for the existing footer controls. No lens, rim,
+       scale effect, or extra selection layer. */
+    [data-sidebar-compact="false"] [data-app-sidebar] [data-sidebar="footer"] [data-sidebar="menu"] {
+      padding: 3px;
+      gap: 3px;
+      [data-sidebar="menu-item"] > [data-sidebar="menu-button"][data-size="icon"] {
+        height: 2rem;
+        border-radius: 0.625rem;
+        &:is([data-state="open"], [aria-expanded="true"]) {
+          background: var(--aleph-nav-current);
+          &:not(:focus-visible) { box-shadow: none; }
+        }
+      }
     }
     /* Leave the wordmark unboxed, even when it is the active page.
        Preserve the keyboard ring and the actions' independent hover. */
@@ -888,8 +929,8 @@
         translate: none;
       }
       [data-aleph-chat-layout] > [data-preview-panel-mode="inline"] > [role="separator"] {
-        left: calc(-1 * var(--aleph-gap) - 1px);
-        width: calc(var(--aleph-gap) + 3px);
+        left: calc(-1 * var(--aleph-right-gap) - 1px);
+        width: calc(var(--aleph-right-gap) + 3px);
       }
       [data-aleph-chat-layout] > [data-preview-panel-mode="inline"] > [role="separator"] > span {
         left: 50%;
@@ -920,7 +961,7 @@
       [data-slot="sidebar-inset"] {
         height: calc(100dvh - 2 * var(--aleph-edge));
         margin-block: var(--aleph-edge);
-        margin-inline-end: var(--aleph-gap);
+        margin-inline-end: var(--aleph-right-gap);
         border-radius: var(--aleph-radius);
         box-shadow: var(--aleph-pane-light);
         overflow: clip;
@@ -1084,7 +1125,7 @@
           [data-workspace-unavailable="true"],
           [data-preview-panel-maximized="true"]
         ) {
-        margin-inline-start: var(--aleph-gap);
+        margin-inline-start: var(--aleph-right-gap);
       }
       [data-aleph-reader]::after,
       [data-aleph-chat-layout] > [data-preview-panel-mode="inline"] > [data-panel-frame] {

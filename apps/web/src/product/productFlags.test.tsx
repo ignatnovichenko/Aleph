@@ -57,6 +57,7 @@ vi.mock("./productEntry", async () => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   product.hidden = false;
   setPullRequestsOptedIn(false);
 });
@@ -352,6 +353,15 @@ describe("replaceable surfaces in the web app", () => {
     // Upstream's Add project lives in the project scope menu.
     expect(html).toContain("project-scope-menu");
     expect(html).toContain('aria-label="New thread"');
+  });
+
+  it("omits the search row in Aleph while leaving UpComputer unchanged", () => {
+    product.hidden = true;
+    vi.stubEnv("VITE_ALEPH_DISTRIBUTION", "1");
+    const html = renderSidebarHeader();
+    expect(html).not.toContain("Search threads");
+    expect(html).not.toContain("data-sidebar-search-row");
+    expect(html).not.toContain("data-sidebar-compact-search");
   });
 
   it("leaves only search in the row for the UpComputer sidebar sections", () => {
