@@ -47,6 +47,8 @@ try {
 
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Electron exposes the client platform in its sandboxed preload process.
 const clientPlatform = process.platform;
+// oxlint-disable-next-line t3code/no-global-process-runtime -- sandboxed preload exposes only the helper bundled for the client CPU.
+const clientArch = process.arch;
 
 if (clientPlatform === "darwin") {
   // Native buttons ignore Chromium zoom; reserve native points even after reload.
@@ -414,6 +416,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   ...(process.isMainFrame && process.argv.includes(IpcChannels.ALEPH_LOCAL_ARGUMENT)
     ? {
         alephLocal: {
+          ...(clientPlatform === "linux" && clientArch === "x64"
+            ? {
+                dot: (input: import("@t3tools/contracts/ipc").DotCommand) =>
+                  ipcRenderer.invoke(IpcChannels.ALEPH_LOCAL_CHANNEL, "dot", input),
+                pool: (input: import("@t3tools/contracts/ipc").PoolRequest) =>
+                  ipcRenderer.invoke(IpcChannels.ALEPH_LOCAL_CHANNEL, "pool", input),
+              }
+            : {}),
           listTools: () => ipcRenderer.invoke(IpcChannels.ALEPH_LOCAL_CHANNEL, "tools"),
           saveTool: (input) => ipcRenderer.invoke(IpcChannels.ALEPH_LOCAL_CHANNEL, "save", input),
           listChats: () => ipcRenderer.invoke(IpcChannels.ALEPH_LOCAL_CHANNEL, "chats"),

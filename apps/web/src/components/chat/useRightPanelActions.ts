@@ -1,4 +1,5 @@
 import { useMessages, msg } from "gt-react";
+import { minimizeBrowser } from "../../alephBrowser/visibility";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
@@ -279,6 +280,12 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const activateRightPanelSurfaceStable = useStableCallback(activateRightPanelSurface);
   const toggleRightPanel = () => {
     if (!activeThreadRef) return;
+    if (
+      view === window &&
+      minimizeBrowser() &&
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, activeThreadRef).isOpen
+    )
+      return;
     if (rightPanelOpen) {
       closePreviewPanel();
       return;

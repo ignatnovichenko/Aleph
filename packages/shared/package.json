@@ -141,6 +141,7 @@
     "./terminalLabels": "./src/terminalLabels.ts",
     "./relayClient": "./src/relayClient.ts",
     "./relayTracing": "./src/relayTracing.ts",
+    "./aleph-browser-keys": "./src/alephBrowserKeys.ts",
     "./preview": "./src/preview.ts",
     "./previewViewport": "./src/previewViewport.ts",
     "./mediaPreview": "./src/mediaPreview.ts",

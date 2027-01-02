@@ -1331,6 +1331,8 @@ export type BrowserCommand =
     };
 
 export type * from "./alephLocal.ts";
+export type * from "./alephPool.ts";
+export type * from "./alephDot.ts";
 
 export interface DesktopBridge {
   readonly alephLocal?: import("./alephLocal.ts").AlephLocalBridge;

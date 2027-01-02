@@ -13,6 +13,7 @@ import type {
   LocalChat,
   LocalChatList,
   LocalTranscript,
+  PoolProject,
 } from "@t3tools/contracts/ipc";
 import { readChatBot } from "@t3tools/tasks-web/feature";
 import { useNavigate } from "@tanstack/react-router";
@@ -44,6 +45,9 @@ import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments"
 import { buildThreadRouteParams } from "../threadRoutes";
 import { isThreadPoppedOut } from "../threadPopoutStore";
 import "./local.css";
+import { poolKey, poolMachineKey, usePool, type Located } from "./poolIndex";
+import { PoolTranscript, type PoolDraft } from "./PoolTranscript";
+import { PoolPanel } from "./PoolPanel";
 
 type Item = {
   key: string;
@@ -54,6 +58,7 @@ type Item = {
   active: boolean;
   updated: number;
   external?: LocalChat;
+  pooled?: Located;
   ref?: ScopedThreadRef;
   private?: boolean;
   agent?: ReturnType<typeof readChatBot>;
@@ -109,7 +114,7 @@ function Mark({ item }: { item: Item }) {
   if (item.private) return <LockKeyholeIcon />;
   if (item.agent) return <AgentFace bot={item.agent} size={19} />;
   if (item.external?.driver === "claude") return <ClaudeAI className="text-queued" />;
-  if (item.external?.driver === "codex") return <OpenAI />;
+  if (item.pooled || item.external?.driver === "codex") return <OpenAI />;
   return item.external ? <TerminalIcon /> : <MessageSquareIcon />;
 }
 
@@ -277,9 +282,27 @@ export default function Conversations({ close }: { close: () => void }) {
   const bridge = window.desktopBridge?.alephLocal;
   const { external, busy, error, refresh, connect } = useExternal(bridge);
   const [chosen, select] = useState<string | null>(null);
+  const pool = usePool(bridge?.pool);
+  const [panel, showPool] = useState(false);
+  const [activePool, choosePool] = useState<Located>();
+  const [access, manage] = useState<PoolProject>();
+  const [stash] = useState(() => new Map<string, PoolDraft>());
+  const machines = pool.state.machines ?? [];
+  const enabled = pool.state.phase === "ready";
+  const available = machines.filter((m) => m.owner || pool.pages.has(m.id));
+  const resetDetail = () => {
+    choosePool(undefined);
+    showPool(false);
+    manage(undefined);
+    select(null);
+  };
+  const showComputers = () => {
+    resetDetail();
+    showPool(!panel);
+  };
   const [query, filter] = useState("");
-  const [computer, scope] = useState("");
-  const [source, pick] = useState("");
+  const [selectedComputer, scope] = useState("");
+  const [selectedSource, pick] = useState("");
   const [limit, more] = useState(60);
   const threads = useQuietThreadShells();
   const projects = new Map(
@@ -342,6 +365,34 @@ export default function Conversations({ close }: { close: () => void }) {
       active: isThreadWorking(thread),
     });
   }
+  for (const machine of available) {
+    const machineKey = poolMachineKey(machine, home);
+    if (!machine.local) computers.set(machineKey, machine.name);
+    const page = pool.pages.get(machine.id);
+    for (const row of page?.rows ?? []) {
+      if (machine.local && !pool.archived && sessions.has(row.thread)) continue;
+      if (machine.local) sessions.add(row.thread);
+      const pooled = { machine, row, archived: pool.archived };
+      rows.push({
+        key: poolKey(pooled),
+        pooled,
+        source: "codex",
+        computer: machineKey,
+        title: row.title || gt`Codex conversation`,
+        active: !!row.active,
+        updated: row.updated * 1000,
+        note: [
+          "Codex",
+          machine.name,
+          row.profileName !== "Codex" && row.profileName,
+          row.folder,
+          ...(row.groups ?? []),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      });
+    }
+  }
   for (const chat of external?.chats ?? []) {
     if (sessions.has(chat.session)) continue;
     const note = [
@@ -362,20 +413,39 @@ export default function Conversations({ close }: { close: () => void }) {
       updated: chat.updated,
     });
   }
+  // Never apply filters that the user can no longer see or clear.
+  const computer = computers.size > 1 && computers.has(selectedComputer) ? selectedComputer : "";
+  const source =
+    (external?.enabled || enabled) && (!selectedComputer || computer) ? selectedSource : "";
   const q = query.toLocaleLowerCase().trim();
   const filtered = rows
     .filter(
       (r) =>
+        (!enabled || !pool.archived || !!r.pooled) &&
         (!source || r.source === source) &&
         (!computer || r.computer === computer) &&
         (!q || (r.title + " " + r.note).toLocaleLowerCase().includes(q)),
     )
     .sort((a, b) => b.updated - a.updated);
+  const olderHosts = available.filter(
+    (m) => (!computer || poolMachineKey(m, home) === computer) && pool.pages.get(m.id)?.more,
+  );
+  const selectedPool =
+    enabled && activePool && machines.find((m) => m.id === activePool.machine.id)?.online
+      ? activePool
+      : null;
   const preview = chosen ? rows.find((row) => row.key === chosen)?.external : null;
   const included = new Set(layout?.keys ?? (here ? [scopedThreadKey(here)] : []));
   const canSplit = here && !isThreadPoppedOut(here) && included.size < MOST;
   const open = (row: Item, beside = false) => {
+    if (row.pooled) {
+      resetDetail();
+      choosePool(row.pooled);
+      select(row.key);
+      return;
+    }
     if (row.external) {
+      resetDetail();
       select(row.key);
       return;
     }
@@ -413,9 +483,18 @@ export default function Conversations({ close }: { close: () => void }) {
   const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
   const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
   return (
-    <div data-local-history="" data-expanded={preview ? "yes" : "no"}>
+    <div data-local-history="" data-expanded={preview || panel || selectedPool ? "yes" : "no"}>
       <section data-local-search="" onKeyDown={keyboard}>
-        <header>{gt`All conversations`}</header>
+        <header>
+          {gt`All conversations`}
+          {bridge?.pool && (
+            <button type="button" data-pool-open="" aria-expanded={panel} onClick={showComputers}>
+              <MonitorIcon />
+              {gt`Computers`}
+              {enabled && <small>{available.filter((m) => m.online).length}</small>}
+            </button>
+          )}
+        </header>
         <div data-local-filter="">
           <label>
             <SearchIcon />
@@ -454,12 +533,13 @@ export default function Conversations({ close }: { close: () => void }) {
               <ChevronDownIcon />
             </label>
           )}
-          {external?.enabled && (
+          {(external?.enabled || enabled) && (
             <label data-local-choose="">
               <select
                 aria-label={gt`Source`}
                 value={source}
                 onChange={(e) => {
+                  if (!computer && selectedComputer) scope("");
                   pick(e.target.value);
                   more(60);
                 }}
@@ -476,6 +556,41 @@ export default function Conversations({ close }: { close: () => void }) {
             </label>
           )}
         </div>
+        {enabled && (
+          <div data-pool-switch="">
+            <button
+              type="button"
+              aria-pressed={!pool.archived}
+              onClick={() => {
+                if (pool.archived) {
+                  resetDetail();
+                  pool.index.toggleArchive();
+                  pick("");
+                  scope("");
+                  more(60);
+                }
+              }}
+            >{gt`Recent`}</button>
+            <button
+              type="button"
+              aria-pressed={pool.archived}
+              onClick={() => {
+                if (!pool.archived) {
+                  resetDetail();
+                  pool.index.toggleArchive();
+                  pick("");
+                  scope("");
+                  more(60);
+                }
+              }}
+            >{gt`Codex archive`}</button>
+            {pool.issues.size > 0 && (
+              <button type="button" onClick={showComputers}>
+                {gt`Unavailable`} · {pool.issues.size}
+              </button>
+            )}
+          </div>
+        )}
         <div data-local-matches="">
           {filtered.slice(0, limit).map((row) => {
             const instant = new Date(row.updated);
@@ -503,7 +618,7 @@ export default function Conversations({ close }: { close: () => void }) {
                   <time dateTime={instant.toISOString()} aria-label={instant.toLocaleString()}>
                     {(instant.toDateString() === today ? clock : date).format(instant)}
                   </time>
-                  {row.external ? <ChevronRightIcon /> : <ArrowUpRightIcon />}
+                  {row.external || row.pooled ? <ChevronRightIcon /> : <ArrowUpRightIcon />}
                 </button>
                 {split && (
                   <SharedTooltipTrigger
@@ -531,9 +646,20 @@ export default function Conversations({ close }: { close: () => void }) {
               onClick={() => more(limit + 60)}
             >{gt`Show more`}</button>
           )}
-          {!filtered.length && <p>{gt`No conversations found`}</p>}
+          {pool.loading && <p>{gt`Loading…`}</p>}
+          {!pool.loading &&
+            (!source || source === "codex") &&
+            olderHosts.length > 0 &&
+            filtered.length <= limit && (
+              <button
+                type="button"
+                data-local-more=""
+                onClick={() => void pool.index.load("more", new Set(olderHosts.map((m) => m.id)))}
+              >{gt`Load older Codex chats`}</button>
+            )}
+          {!filtered.length && !pool.loading && <p>{gt`No conversations found`}</p>}
         </div>
-        {bridge && (
+        {bridge && (!enabled || !pool.archived) && (
           <footer>
             {error ? (
               <Button variant="ghost" size="sm" onClick={() => void refresh()}>{gt`Retry`}</Button>
@@ -541,8 +667,12 @@ export default function Conversations({ close }: { close: () => void }) {
               <>
                 <span>
                   {external.enabled
-                    ? gt`Local chats update live`
-                    : gt`Show local Codex, Claude Code and Grok histories here. They stay on this computer.`}
+                    ? enabled
+                      ? gt`Local history is also visible.`
+                      : gt`Local chats update live`
+                    : enabled
+                      ? gt`Include local Claude Code and Grok chats.`
+                      : gt`Show local Codex, Claude Code and Grok histories here. They stay on this computer.`}
                   {external.enabled && external.limited && (
                     <small>{gt`Only recent conversations are shown.`}</small>
                   )}
@@ -571,6 +701,41 @@ export default function Conversations({ close }: { close: () => void }) {
           </footer>
         )}
       </section>
+      {panel && (
+        <PoolPanel
+          pool={pool}
+          project={access}
+          back={resetDetail}
+          select={(m) => {
+            resetDetail();
+            scope(poolMachineKey(m, home));
+            filter("");
+            pick("codex");
+            more(60);
+          }}
+        />
+      )}
+      {selectedPool && bridge?.pool && (
+        <PoolTranscript
+          key={poolKey(selectedPool)}
+          chat={selectedPool}
+          bridge={bridge.pool}
+          stash={stash}
+          back={resetDetail}
+          share={() => {
+            const row = selectedPool.row;
+            if (!row.localFolder) return;
+            resetDetail();
+            manage({
+              id: row.project,
+              folder: row.localFolder,
+              profile: row.profile,
+              profileName: row.profileName,
+            });
+            showPool(true);
+          }}
+        />
+      )}
       {preview && bridge && (
         <Transcript
           key={preview.id}

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./aleph-browser": "./src/alephBrowser.ts",
     "./request-deferral": "./src/requestDeferral.ts",
     "./draft-review": "./src/draftReview.ts",
     "./desktop-routines": "./src/desktopRoutines.ts",

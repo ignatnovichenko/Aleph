@@ -12,6 +12,7 @@ import { useLocation, useMatches, useRouter, type AnyRouter } from "@tanstack/re
 
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
+import { BrowserDock } from "../alephBrowser/BrowserEntry";
 import { isElectron } from "../env";
 import {
   releaseThreadUndoShortcut,
@@ -539,6 +540,7 @@ export function AppSidebarLayout({
           </>
         ) : null}
         {children}
+        {separateRail && isElectron ? <BrowserDock /> : null}
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
         <SidebarControl showSidebar={showSidebar} />

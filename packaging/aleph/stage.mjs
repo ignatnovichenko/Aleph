@@ -67,6 +67,7 @@ const extension = "apps/desktop/gnome-extension";
 for (const file of readJson(path.join(root, extension, "bundle.json")).files) {
   copy(path.join(root, extension, file), path.join(output, "resources/gnome-extension", file));
 }
+copyBinary(path.join(native, "aleph-pool"), path.join(output, "resources/aleph-pool/aleph-pool"));
 copyBinary(
   path.join(native, "t3-resource-monitor"),
   path.join(output, "resources/resource-monitor/t3-resource-monitor"),

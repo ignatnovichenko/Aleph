@@ -26,6 +26,7 @@ import {
 import type { PreviewForwardedShortcut } from "@t3tools/contracts/keybindings";
 import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { handlePersonalBrowserKey } from "./AlephBrowserKeys.ts";
 import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindings";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import {
@@ -1673,6 +1674,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       matchForwardedShortcut(keys, false) ??
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
+      if (handlePersonalBrowserKey(tabId, wc, input, MENU_ACTION_CHANNEL, hostPlatform)) {
+        event.preventDefault();
+        return;
+      }
       syncMenuShortcuts(wc, input);
       const host = wc.hostWebContents;
       const forwarded =

@@ -11,7 +11,7 @@ export type Server =
   | { kind: "program"; command: string; args: string[]; env: Values }
   | { kind: "address"; url: string; transport?: "sse" | "ws"; headers: Values };
 
-export const AGENT: Record<Dialect, string> = {
+const AGENT: Record<Dialect, string> = {
   claude: "Claude",
   codex: "Codex",
   grok: "Grok",
@@ -90,7 +90,7 @@ const READ: Record<Dialect, string[]> = {
 };
 /** What an agent only notes down for itself. */
 const NOTES = new Set(["discoveryCache"]);
-export const alsoIn = (raw: Json, dialect: Dialect) =>
+const alsoIn = (raw: Json, dialect: Dialect) =>
   Object.keys(raw).filter((name) => !READ[dialect].includes(name) && !NOTES.has(name));
 
 const filled = (all: Json) => {
@@ -106,7 +106,7 @@ const group = (all: Values) => {
 };
 
 /** In the words of this agent. `before` is what it has now: its own other settings stay, and so does their order. */
-export function toRaw(server: Server, dialect: Dialect, before: Json = {}): Json {
+function toRaw(server: Server, dialect: Dialect, before: Json = {}): Json {
   if (same(server, toServer(before, dialect))) return before;
   const next = inWords(server, dialect, before);
   return filled(

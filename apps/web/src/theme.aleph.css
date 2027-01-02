@@ -22,7 +22,7 @@
   --aleph-gap: 7px;
   --aleph-edge: 5px;
   --aleph-radius: 1.125rem;
-  --aleph-composer-radius: 1rem;
+  --aleph-composer-radius: 0.9375rem;
 
   body {
     font-weight: 440;
@@ -607,38 +607,65 @@
   [data-chat-composer-surface] {
     border: 1px solid var(--input);
   }
+  /* Keep the native text metrics, IME, chip and popover coordinates in the
+     same CSS pixel space. Narrow splits keep their full editing width. */
   [data-chat-composer-body] {
-    padding: 0.8125rem 1.0625rem 0.25rem;
+    padding: 0.6875rem 1rem 0.1875rem;
+    min-height: 2.625rem;
+  }
+  [data-chat-composer-body] [data-composer-writing-area] {
+    font-size: calc(var(--font-size-prompt, 1rem) * 0.90625);
   }
   [data-composer-footer-surface="upcomputer"] {
-    padding: 0.125rem 0.75rem 0.625rem;
-    gap: 0.45rem;
+    padding: 0.125rem 0.6875rem 0.5rem;
+    gap: 0.375rem;
+    --aleph-action-size: 1.8125rem;
   }
-  @media (min-width: 48rem) and (min-height: 44rem) {
-    [data-chat-column] [data-chat-composer-body] {
-      padding: 0.8125rem 1.125rem 0.25rem;
-      min-height: 2.9375rem;
-    }
-    [data-chat-column] [data-composer-footer-surface="upcomputer"] {
-      padding: 0.125rem 0.8125rem 0.625rem;
-    }
-  }
-  [data-composer-footer-attach],
-  [data-composer-footer-access],
-  [data-chat-provider-model-picker] {
-    border-radius: 0.48rem;
+  [data-chat-composer-footer]
+    :is(
+      [data-composer-footer-attach],
+      [data-composer-footer-access],
+      [data-track="composer.more"],
+      [data-swarm-trigger],
+      [data-chat-provider-model-picker]
+    ) {
+    height: var(--aleph-action-size);
+    padding-block: 0;
+    padding-inline: 0.4375rem;
+    font-size: 0.8125rem;
+    border-radius: 0.4375rem;
     cursor: pointer;
     outline-offset: -2px;
   }
+  [data-chat-composer-footer]
+    :is(
+      [data-composer-footer-attach],
+      [data-composer-footer-access],
+      [data-track="composer.more"]
+    ) {
+    width: var(--aleph-action-size);
+    padding-inline: 0;
+    justify-content: center;
+  }
+  [data-chat-composer-footer] [data-composer-footer-attach] svg {
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+  [data-chat-composer-footer]
+    :is(
+      [data-composer-footer-access],
+      [data-track="dictation.toggle"],
+      [data-track="composer.more"],
+      [data-swarm-trigger]
+    )
+    svg {
+    width: 0.9375rem;
+    height: 0.9375rem;
+  }
   [data-chat-composer-footer] [data-chat-provider-model-picker] {
     margin-inline-start: auto;
-    font-size: 0.875rem;
     font-weight: 500;
-    padding-inline: 0.5rem;
     letter-spacing: -0.012em;
-  }
-  [data-chat-composer-footer] [data-composer-footer-attach] {
-    padding: 0.375rem;
   }
   [data-chat-composer-actions]
     :is(
@@ -646,20 +673,28 @@
       [data-track="composer.resume"],
       [data-track="composer.stop"]
     ) {
-    border-radius: 0.5rem;
-    width: 2rem;
-    height: 2rem;
+    border-radius: 0.4375rem;
+    width: var(--aleph-action-size);
+    height: var(--aleph-action-size);
     box-shadow: none;
+
+    svg {
+      width: 1rem;
+      height: 1rem;
+    }
   }
-  /* Leave the message gutter untouched. The overlay measures its own
-     height, including the shortcuts, when reserving space for the last turn. */
   @container aleph-chat (min-width: 40rem) {
     .chat-composer-lane {
       --chat-lane-padding: 2.25rem;
     }
+    .chat-composer-lane > [data-chat-composer-stack],
+    [data-composer-backdrop-fade] > div {
+      width: clamp(35rem, 90%, 100%);
+      max-width: calc(var(--chat-composer-max-width) * 0.9);
+    }
   }
   [data-aleph-shortcuts] {
-    margin-top: 0.25rem;
+    margin-top: 0.125rem;
   }
   [data-aleph-shortcuts] [data-control] {
     border-radius: 0.5rem;
@@ -698,7 +733,7 @@
   }
   @media (max-width: 48rem) {
     [data-chat-composer-body] {
-      padding: 0.875rem 0.9375rem 0.25rem;
+      padding: 0.6875rem 0.875rem 0.1875rem;
     }
     [data-composer-footer-surface="upcomputer"] {
       padding: 0.125rem 0.5rem 0.5rem;
@@ -709,7 +744,7 @@
 
 @media (forced-colors: none) {
   :root[data-aleph="1"][data-theme-id="upcomputer"] {
-    /* Opaque workspace, even when the OS composites the underlying desktop. */
+    /* Keep panel mixes independent of the continuous glass below the navigation. */
     --aleph-base: #f1ebe6;
     --aleph-wash: #dedeea;
     --aleph-line: rgb(78 50 42 / 9%);
@@ -769,6 +804,19 @@
 
     [data-slot="sidebar-wrapper"] {
       background: var(--aleph-base);
+    }
+
+    /* The light workspace uses one flat, opaque backing under the whole sheet.
+       No wallpaper, pane borders or display capture. */
+    @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
+      &:not(.dark) #root {
+        background-color: rgb(225 203 205);
+      }
+      &:not(.dark) [data-slot="sidebar-wrapper"] {
+        background: rgb(255 255 255 / 8%);
+        -webkit-backdrop-filter: blur(14px);
+        backdrop-filter: blur(14px);
+      }
     }
     [data-app-sidebar] {
       --sidebar-foreground: var(--app-theme-sidebar-foreground);
@@ -1133,7 +1181,9 @@
         var(--aleph-prompt-cool)
       );
       border: 1px solid transparent;
-      background: linear-gradient(var(--composer-surface) 0 0) padding-box, var(--prompt-light) border-box;
+      background:
+        linear-gradient(var(--composer-surface) 0 0) padding-box,
+        var(--prompt-light) border-box;
       box-shadow: var(--composer-shadow);
     }
     [data-chat-composer-surface]:focus-within {

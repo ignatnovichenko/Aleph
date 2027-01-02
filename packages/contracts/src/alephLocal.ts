@@ -79,6 +79,8 @@ export type LocalTranscript = {
   resume: string | null;
 };
 export type AlephLocalBridge = {
+  pool?: import("./alephPool.ts").PoolBridge;
+  dot?: import("./alephDot.ts").DotBridge;
   listTools: () => Promise<LocalCatalog>;
   saveTool: (input: LocalChange) => Promise<LocalChangeReport>;
   listChats: () => Promise<LocalChatList>;

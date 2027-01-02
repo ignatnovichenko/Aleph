@@ -35,7 +35,14 @@ import {
   onWorkIntake,
   type WorkIntake,
 } from "../../../../apps/web/src/lib/alephDesktop.ts";
-import { ArchiveIcon, PlusIcon, SettingsIcon, StarIcon, MonitorIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  PlusIcon,
+  SettingsIcon,
+  StarIcon,
+  MonitorIcon,
+  OrbitIcon,
+} from "lucide-react";
 import { useWorkTabs, workPage } from "../aleph/WorkTabs.tsx";
 import { useGT, useMessages } from "gt-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -263,6 +270,7 @@ function openBotChat(
   });
 }
 
+const DotPanel = lazy(() => import("../aleph/dot/DotPanel.tsx"));
 const AlephIntake = lazy(() => import("../aleph/AlephIntake.tsx"));
 export function SidebarBots(slots: SidebarSectionSlots) {
   const { lists, rememberedCount } = useBotLists();
@@ -483,6 +491,34 @@ export function BotsSection({
     if (lead) openBotChat(navigate, createOn, lead);
     else void navigate(workPage(createOn, "setup", project));
   };
+  const [dotOpen, setDotOpen] = useState(false);
+  const [dotLink, setDotLink] = useState(-1);
+  const dotBridge = primary ? window.desktopBridge?.alephLocal?.dot : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconnect the session indicator after a sidebar remount, without loading mail or the pairing code.
+  useEffect(() => {
+    if (!dotBridge || dotOpen) return;
+    let live = true;
+    let timer = 0;
+    async function readBadge() {
+      if (!live || document.hidden || !dotBridge) return;
+      const r = await dotBridge({ op: "badge" }).catch(() => undefined);
+      if (!live) return;
+      window.clearTimeout(timer);
+      if (r?.badge !== undefined) setDotLink(r.badge);
+      if (r?.badge !== -1) timer = window.setTimeout(() => void readBadge(), 9000);
+    }
+    const resume = () => {
+      window.clearTimeout(timer);
+      if (!document.hidden) void readBadge();
+    };
+    void readBadge();
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [dotBridge, dotOpen]);
   const [intake, setIntake] = useState<WorkIntake | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one owner for the active intake listener.
   useEffect(() => {
@@ -648,6 +684,40 @@ export function BotsSection({
               </SortableContext>
             </DndContext>
 
+            {primary && window.desktopBridge?.alephLocal?.dot && (
+              <SidebarMenuItem>
+                <SidebarCompactTooltip label="ChatGPT Dot">
+                  <button
+                    type="button"
+                    data-dot-open=""
+                    aria-haspopup="dialog"
+                    aria-expanded={dotOpen}
+                    className={cn(
+                      SIDEBAR_LIST_ROW,
+                      dotOpen ? SIDEBAR_LIST_ROW_ACTIVE : SIDEBAR_LIST_ROW_REST,
+                    )}
+                    onClick={() => setDotOpen(true)}
+                  >
+                    <span className={SIDEBAR_BOT_FACE_SLOT}>
+                      <OrbitIcon className="size-[17px] stroke-[1.65]" />
+                    </span>
+                    <span className="truncate [[data-sidebar-compact=true]_&]:hidden">
+                      ChatGPT Dot
+                    </span>
+                    {dotLink > 0 ? (
+                      <span className="ml-auto shrink-0 text-xs tabular-nums">{dotLink}</span>
+                    ) : (
+                      dotLink === 0 && (
+                        <span
+                          className="ml-auto size-1.5 shrink-0 rounded-full bg-emerald-500"
+                          aria-label={gt`Sharing is on`}
+                        />
+                      )
+                    )}
+                  </button>
+                </SidebarCompactTooltip>
+              </SidebarMenuItem>
+            )}
             {/* The section always shows; the Projects filter only picks its rows. */}
             {shown.length > 0 ? null : scopedBots.length === 0 &&
               lists.some((list) => activeBots(list.bots).length > 0) ? (
@@ -670,6 +740,16 @@ export function BotsSection({
           </SidebarMenu>
         </div>
       </CollapsiblePanel>
+      {dotOpen && window.desktopBridge?.alephLocal?.dot && (
+        <Suspense fallback={null}>
+          <DotPanel
+            environmentId={createOn}
+            bridge={window.desktopBridge.alephLocal.dot}
+            onClose={() => setDotOpen(false)}
+            onSharing={setDotLink}
+          />
+        </Suspense>
+      )}
       {intake && (
         <Suspense fallback={null}>
           <AlephIntake input={intake} onClose={() => setIntake(null)} />

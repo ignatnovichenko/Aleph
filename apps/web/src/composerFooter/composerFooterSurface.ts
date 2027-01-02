@@ -69,14 +69,8 @@ export function composerLookClass(part: keyof typeof COMPOSER_LOOK_CLASSES): str
     : undefined;
 }
 
-/**
- * The composer's width, V1's amount wider than the messages. Upstream sizes
- * the timeline and every composer piece from `--chat-content-max-width` (the
- * chat width setting). The overlay derives `--chat-composer-max-width` from
- * it, and the lane inside sets `--chat-content-max-width` to that, so
- * upstream's composer, the row under it and the fade all follow. Two
- * elements, because a custom property cannot refer to itself.
- */
+// Derive the composer width from the timeline setting on the overlay, then
+// apply it to the inner lane to avoid a self-referencing CSS property.
 export function composerWidthStyle(element: "overlay" | "lane"): CSSProperties | undefined {
   if (productSurface("composerFooter") !== "upcomputer") return undefined;
   const extraWidth =
@@ -93,8 +87,10 @@ export function composerWidthStyle(element: "overlay" | "lane"): CSSProperties |
 /** V1's space under the composer stack; null keeps upstream's. */
 export function composerBottomSpaceClass(hasContextRow: boolean): string | null {
   if (productSurface("composerFooter") !== "upcomputer") return null;
-  if (!hasContextRow && import.meta.env.VITE_ALEPH_DISTRIBUTION === "1") {
-    return "h-[calc(env(safe-area-inset-bottom)+0.5rem)]";
+  if (import.meta.env.VITE_ALEPH_DISTRIBUTION === "1") {
+    return hasContextRow
+      ? "h-[calc(env(safe-area-inset-bottom)+0.125rem)]"
+      : "h-[calc(env(safe-area-inset-bottom)+0.25rem)]";
   }
   return hasContextRow ? COMPOSER_BOTTOM_SPACE_WITH_ROW_CLASS : COMPOSER_BOTTOM_SPACE_CLASS;
 }

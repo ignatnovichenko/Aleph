@@ -1069,34 +1069,38 @@ describe("DesktopWindow", () => {
   );
 
   it.effect.each([
-    { platform: "linux" as const, expectedHeight: 52 },
+    { platform: "linux" as const, expectedHeight: false as const },
     { platform: "win32" as const, expectedHeight: 40 },
-  ])(
-    "sets titleBarOverlay height to $expectedHeight on $platform",
-    ({ platform, expectedHeight }) =>
-      Effect.gen(function* () {
-        const fakeWindow = makeFakeBrowserWindow();
-        const createdWindowOptions: Array<Electron.BrowserWindowConstructorOptions> = [];
-        const layer = layerTest({
-          window: fakeWindow.window,
-          createCount: yield* Ref.make(0),
-          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
-          platform,
-          createdWindowOptions,
-        });
+  ])("uses the main window caption policy for $platform", ({ platform, expectedHeight }) =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createdWindowOptions: Array<Electron.BrowserWindowConstructorOptions> = [];
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        platform,
+        createdWindowOptions,
+      });
 
-        yield* Effect.gen(function* () {
-          const desktopWindow = yield* DesktopWindow.DesktopWindow;
-          yield* desktopWindow.createMain;
-        }).pipe(Effect.provide(layer));
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.createMain;
+      }).pipe(Effect.provide(layer));
 
-        assert.equal(createdWindowOptions.length, 1);
-        const overlay = createdWindowOptions[0]?.titleBarOverlay;
-        assert.isObject(overlay);
-        if (typeof overlay === "object") {
-          assert.equal(overlay.height, expectedHeight);
-        }
-      }),
+      assert.equal(createdWindowOptions.length, 1);
+      const overlay = createdWindowOptions[0]?.titleBarOverlay;
+      if (expectedHeight === false) {
+        // Aleph on Linux leaves the main window controls to the window manager.
+        assert.equal(createdWindowOptions[0]?.titleBarStyle, "hidden");
+        assert.equal(overlay, false);
+        return;
+      }
+      assert.isObject(overlay);
+      if (typeof overlay === "object") {
+        assert.equal(overlay.height, expectedHeight);
+      }
+    }),
   );
 
   it.effect("conceals pop-out windows with the main window during hold-to-quit", () =>

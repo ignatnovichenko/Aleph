@@ -432,7 +432,11 @@
       margin: 0.6rem 0.85rem;
       color: var(--muted-foreground);
     }
-    :is([data-local-beside], [data-local-transcript] button:not([data-slot="button"])) {
+    :is(
+      [data-local-beside],
+      [data-local-transcript]:where(:not([data-pool-panel], [data-pool-thread]))
+        button:not([data-slot="button"])
+    ) {
       border-radius: 0.5rem;
       width: 1.7rem;
       height: 1.7rem;

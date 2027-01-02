@@ -44,21 +44,7 @@ import {
   planWebviewCrashRecovery,
   type WebviewCrashRecoveryState,
 } from "./webviewCrashRecovery";
-
-interface ElectronWebview extends HTMLElement {
-  src: string;
-  partition: string;
-  preload?: string;
-  webpreferences?: string;
-  getWebContentsId: () => number;
-  executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>;
-}
-
-declare global {
-  interface HTMLElementTagNameMap {
-    webview: ElectronWebview;
-  }
-}
+import type { ElectronWebview } from "./electronWebview";
 
 export function HostedBrowserWebview(props: {
   readonly threadRef: ScopedThreadRef;

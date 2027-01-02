@@ -39,7 +39,7 @@ export class Refused extends Schema.TaggedError<Refused>()("LocalProfileRefused"
 export const missing = (e: unknown) => isJson(e) && e.code === "ENOENT";
 export const isRefused = Schema.is(Refused);
 export const issueOf = (e: unknown): LocalIssue => (isRefused(e) ? e.issue : "unreadable");
-export const under = (base: string, path: string) => {
+const under = (base: string, path: string) => {
   const part = NodePath.relative(base, path);
   return (
     !!part && !NodePath.isAbsolute(part) && part !== ".." && !part.startsWith(".." + NodePath.sep)
@@ -48,7 +48,7 @@ export const under = (base: string, path: string) => {
 
 // Never follow a profile's file into a symlink, pipe or device. A config
 // is allowed to be absent but not unreadable, malformed or oversized.
-export async function inspectBytes(path: string, max = 4194304) {
+export async function inspectBytes(path: string, max = 4194304, ownerOnly = false) {
   const info = await NodeFSP.lstat(path).catch((e: unknown) => {
     if (!missing(e)) throw e;
   });
@@ -64,6 +64,11 @@ export async function inspectBytes(path: string, max = 4194304) {
     const stat = await file.stat();
     if (!stat.isFile() || stat.size > max || stat.ino !== info.ino || stat.dev !== info.dev)
       throw new Refused({ issue: "changed" });
+    if (
+      ownerOnly &&
+      ((stat.mode & 0o077) !== 0 || stat.nlink !== 1 || stat.uid !== process.getuid?.())
+    )
+      throw new Refused({ issue: "unreadable" });
     const buffer = Buffer.alloc(stat.size + 1);
     let at = 0;
     while (at < buffer.length) {
@@ -72,14 +77,18 @@ export async function inspectBytes(path: string, max = 4194304) {
       at += read.bytesRead;
     }
     if (at !== stat.size) throw new Refused({ issue: "changed" });
-    return { bytes: buffer.subarray(0, at), mode: info.mode & 0o700 };
+    return { bytes: buffer.subarray(0, at), mode: stat.mode & 0o700 };
   } finally {
     await file.close();
   }
 }
 
-export async function inspectFile(path: string, max = 4194304): Promise<FileState> {
-  const file = await inspectBytes(path, max);
+export async function inspectFile(
+  path: string,
+  max = 4194304,
+  ownerOnly = false,
+): Promise<FileState> {
+  const file = await inspectBytes(path, max, ownerOnly);
   if (!file) return { text: "", mode: 0o600, exists: false };
   const text = file.bytes.toString("utf8");
   if (!Buffer.from(text).equals(file.bytes)) throw new Refused({ issue: "unreadable" });
@@ -105,7 +114,7 @@ export async function ensureDirectory(dir: string): Promise<void> {
 
 // Check for simultaneous edits immediately before the atomic rename.
 // Never back up a whole account config into Aleph: it may hold secrets.
-export async function replaceFile(path: string, before: FileState, after: string) {
+export async function replaceFile(path: string, before: FileState, after: string, max?: number) {
   const dir = NodePath.dirname(path);
   await ensureDirectory(dir);
   const tmp = NodePath.join(dir, ".aleph-" + NodeCrypto.randomUUID());
@@ -117,7 +126,7 @@ export async function replaceFile(path: string, before: FileState, after: string
     } finally {
       await file.close();
     }
-    const now = await inspectFile(path);
+    const now = await inspectFile(path, max);
     if (now.text !== before.text || now.exists !== before.exists || now.mode !== before.mode)
       throw new Refused({ issue: "changed" });
     await NodeFSP.rename(tmp, path);

@@ -118,6 +118,8 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
   const doc = eventDocument(event);
   if (doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
   if (doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
+  // Even a key or paste targeting the body must not reach a covered editor.
+  if (doc.getElementById("aleph-browser-expanded")) return false;
   return true;
 }
 

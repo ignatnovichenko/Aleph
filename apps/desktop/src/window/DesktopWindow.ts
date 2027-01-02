@@ -562,6 +562,7 @@ function bindFirstRevealTrigger(
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const env = yield* HostProcess.Environment;
+  const clock = yield* Clock.Clock;
   const isWsl = environment.platform === "linux" && (env.WSL_DISTRO_NAME || env.WSL_INTEROP);
   const desktopState = yield* DesktopState.DesktopState;
   const assets = yield* DesktopAssets.DesktopAssets;
@@ -713,6 +714,8 @@ export const make = Effect.gen(function* () {
           home: environment.homeDirectory,
           state: environment.stateDir,
           settings: environment.serverSettingsPath,
+          nativeAvailable: environment.platform === "linux" && environment.processArch === "x64",
+          now: () => clock.currentTimeMillisUnsafe(),
           env,
         },
         (navigationUrl) => isSameOriginRendererNavigation({ applicationUrl, navigationUrl }),

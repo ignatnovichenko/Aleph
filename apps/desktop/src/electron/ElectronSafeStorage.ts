@@ -63,7 +63,7 @@ export class ElectronSafeStorage extends Context.Service<
 // names the collection differently. Both providers read the same keyring item ("v11").
 const LINUX_KEYRING_TAG = "v11";
 
-const isLinuxKeyringEncryptionAvailable = async (): Promise<boolean> => {
+export const isLinuxKeyringEncryptionAvailable = async (): Promise<boolean> => {
   if (!(await Electron.safeStorage.isAsyncEncryptionAvailable())) return false;
   // Without a keyring key the async provider silently falls back to a fixed "v10" key.
   const probe = await Electron.safeStorage.encryptStringAsync("probe");

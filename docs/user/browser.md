@@ -2,6 +2,14 @@
 
 Up.computer includes a built-in preview browser beside your conversation so you and your agents can inspect local dev servers, annotate UI issues, record flows, and test web apps without leaving the thread.
 
+## Personal tabs in Aleph desktop
+
+Choose **Browser** in the sidebar or press `Ctrl+Shift+U`. The browser shares the space to the right of your chat. Drag the divider to adjust its width. Expand it to read full width, or minimize it to return to the panel you had open. Switching chats leaves the page and its form fields in place.
+
+- Use `Ctrl+L` for the address bar, `Ctrl+T` for a new tab, `Ctrl+F` to find text and `Ctrl+D` to bookmark. The browser menu contains history, zoom, pins and browsing data. After restarting Aleph, open the browser to resume your ordinary tabs. Background tabs load when selected.
+- Choose **Share with a chat** on the page. Select a link, a passage you highlighted, or a screenshot of the visible area. Pick the target conversation and add the material to its draft. Review it before sending. **Open in chat browser** instead opens that URL directly in the chat's own browser, with that profile's accounts and permissions. Your personal cookies stay separate.
+- Use `Ctrl+Shift+N` for a private tab. Private tabs share a temporary session until the last one closes. They stay out of Aleph's history, bookmarks, suggestions, sharing and session restore. Sites, your network and tools with desktop access may still see activity.
+
 ## Open and navigate
 
 - Open the right panel in a thread and choose **Browser** (or click a running dev server in the thread's **Servers** list).

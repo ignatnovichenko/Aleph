@@ -309,12 +309,12 @@
             : alephDefault && theme === DEFAULT_THEME_ID
               ? "dark"
               : storedFollowSystem === "true"
-              ? "system"
-              : storedFollowSystem === "false"
-                ? preferenceMode
-                : theme === "system" || theme === DEFAULT_THEME_ID
-                  ? "system"
-                  : preferenceMode;
+                ? "system"
+                : storedFollowSystem === "false"
+                  ? preferenceMode
+                  : theme === "system" || theme === DEFAULT_THEME_ID
+                    ? "system"
+                    : preferenceMode;
           // A valid mix half for the wanted appearance takes over: it decides
           // light vs dark even when the base theme cannot render that mode.
           // Mirrors the runtime's halves-aware resolveThemeAppearance.
@@ -404,7 +404,8 @@
           }
           // A resolved half is a selection even when the base theme is gone
           // (deleting the base leaves the mix pointing at a real theme).
-          const hasSelection = alephDefault || halfThemeId !== null || (isKnownTheme && storedTheme !== null);
+          const hasSelection =
+            alephDefault || halfThemeId !== null || (isKnownTheme && storedTheme !== null);
           if (hasSelection) {
             document.documentElement.dataset.themeSelected = "true";
           } else {
@@ -485,6 +486,12 @@
       html[data-theme-selected="true"] #boot-shell {
         background: var(--boot-background);
         color: var(--boot-foreground);
+      }
+
+      @media (forced-colors: none) and (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
+        html[data-aleph="1"][data-theme-id="upcomputer"]:not(.dark) #boot-shell {
+          background: #e3cfd0;
+        }
       }
 
       #boot-shell-card {

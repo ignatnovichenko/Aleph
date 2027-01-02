@@ -505,6 +505,8 @@ import {
   hasCompactableConversation,
 } from "./ChatView.logic";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { usePersonalBrowserPane } from "../alephBrowser/visibility";
+import { useBrowserTarget } from "../alephBrowser/targets";
 import { useComposerHandleContext } from "../composerHandleContext";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
@@ -1380,7 +1382,13 @@ export default function ChatView(props: ChatViewProps) {
   };
   const rightPanelState = shownRightPanelState(storedRightPanelState);
   const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
-  const activeRightPanelSurface = rightPanelState.isOpen
+  const backgroundThread = use(BackgroundThreadContext);
+  const personalBrowser = usePersonalBrowserPane(
+    activeThreadRef,
+    embedded || poppedOut || backgroundThread,
+  );
+  const rightPanelOpen = rightPanelState.isOpen && !personalBrowser;
+  const activeRightPanelSurface = rightPanelOpen
     ? (rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
       null)
     : null;
@@ -1395,7 +1403,6 @@ export default function ChatView(props: ChatViewProps) {
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelSurface?.kind === "preview" && browserAvailable;
-  const rightPanelOpen = rightPanelState.isOpen;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   // `usePanelPresence` keeps the last open value and compares it by identity, so it takes the
@@ -1403,7 +1410,7 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelPresence = usePanelPresence(
     rightPanelOpen && activeThreadRef !== null,
     storedRightPanelState,
-    panelAnimationsActive,
+    panelAnimationsActive && !personalBrowser,
     activeThreadKey,
     panelAnimationDurationMs,
   );
@@ -2132,10 +2139,9 @@ export default function ChatView(props: ChatViewProps) {
   // Git's HEAD commit, or on its branch from a server that does not send the commit.
   const filesHead = gitStatusQuery.data?.headSha ?? gitStatusQuery.data?.refName ?? null;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const backgroundThread = use(BackgroundThreadContext);
   const principal = useAlephHome(
     isServerThread ? activeThreadRef : null,
-    embedded || poppedOut || backgroundThread ? null : !prefersPlanSidebarSheet,
+    embedded || poppedOut || backgroundThread || personalBrowser ? null : !prefersPlanSidebarSheet,
   );
   const ownerDocument = view.document;
   const scriptKeybindings =
@@ -3239,6 +3245,13 @@ export default function ChatView(props: ChatViewProps) {
   const freshSessionCommandAvailable = freshSessionAvailable && canRunThreadCommand;
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const composerSendHeld = useComposerSendHeld(composerDraftTargetKey);
+  useBrowserTarget(
+    canOperateThread && canRunThreadCommand && !composerSendHeld ? activeThreadRef : null,
+    activeThread?.title ?? "",
+    composerOverlayElement,
+    composerRef,
+    canOperatePreview && isServerThread && !embedded,
+  );
   const cancelHeldSendStable = useStableCallback(() => {
     cancelHeldComposerSend(composerDraftTargetKey);
     focusComposerStable();
