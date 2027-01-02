@@ -1,5 +1,5 @@
 import { SharedTooltipTrigger } from "../../../../apps/web/src/components/ui/shared-tooltip.tsx";
-import { useLayoutEffect, useState, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useState, useRef } from "react";
 import { useEnvironmentSessionId } from "../../../../apps/web/src/state/session.ts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -20,7 +20,14 @@ import {
 } from "../../../../apps/web/src/components/settings/settingsLayout.tsx";
 import { WorkspaceViewLayout } from "../ui/WorkspaceViewLayout.tsx";
 import { Choice } from "../workspaces/Fields.tsx";
-import { ArrowLeftIcon, PencilIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  FolderIcon,
+  PencilIcon,
+  ShieldCheckIcon,
+  UserRoundIcon,
+} from "lucide-react";
 import { pickerProjects, taskProjectsOf } from "../ui/taskProjects.ts";
 import { useSidebarProjectSnapshots } from "../ui/useWorkspaceData.ts";
 import { readTasksWebClient } from "../environmentApi.ts";
@@ -56,6 +63,49 @@ let providerReturn: {
   readonly names: Record<Role, string>;
   readonly enabled: Record<Role, boolean>;
 } | null = null;
+
+// Keep the full label and hint in one column, even with multiple lines,
+// a renamed bot or a wide switch. Up's original chooser uses SettingsRow.
+function StarterMember({
+  aleph,
+  avatar,
+  name,
+  purpose,
+  toggle,
+}: {
+  readonly aleph: boolean;
+  readonly avatar: ReactNode;
+  readonly name: ReactNode;
+  readonly purpose: string;
+  readonly toggle: ReactNode;
+}) {
+  if (!aleph) {
+    return (
+      <SettingsRow
+        title={
+          <span className="group/name flex min-w-0 items-center gap-3">
+            {avatar}
+            {name}
+          </span>
+        }
+        description={<span className="block ps-[34px]">{purpose}</span>}
+        control={toggle}
+      />
+    );
+  }
+  return (
+    <div data-setup-member="">
+      <span data-setup-portrait="" aria-hidden>
+        {avatar}
+      </span>
+      <div className="min-w-0">
+        <h3 className="flex items-center">{name}</h3>
+        <p>{purpose}</p>
+      </div>
+      {toggle}
+    </div>
+  );
+}
 
 export function AlephStarter({
   environmentId,
@@ -233,20 +283,26 @@ export function AlephStarter({
       locked.current = false;
     }
   };
+  const title = gt`Set up a lead agent`;
   return (
     <WorkspaceViewLayout
-      title={gt`Set up a lead agent`}
+      title={aleph ? "" : title}
       onNavigateBack={onClose}
       navigateOnEscape={false}
       inset={false}
       leadingAction={{
         icon: <ArrowLeftIcon className="size-4" />,
         ariaLabel: gt`Back`,
+        ...(aleph ? { label: gt`Back` } : {}),
         onClick: onClose,
         disabled: busy,
       }}
     >
-      <WorkspacePageContainer className="aleph-surface max-w-2xl pt-7">
+      <WorkspacePageContainer
+        data-aleph-setup={aleph ? "" : undefined}
+        className="aleph-surface max-w-2xl pt-7"
+      >
+        {aleph && <h1>{title}</h1>}
         {appointed && !busy && (
           <div className="flex flex-wrap items-center gap-3 px-3 py-4">
             <BotAvatar
@@ -292,13 +348,27 @@ export function AlephStarter({
               ))}
           </div>
         )}
-        <p className="px-3 text-sm text-muted-foreground leading-relaxed">
+        <p data-setup-intro="" className="px-3 text-sm text-muted-foreground leading-relaxed">
           {gt`Choose who you work with directly. Add only the specialists you need. You can change the team for each assignment.`}
         </p>
         <fieldset disabled={busy || failure || hasLead} className="space-y-5">
-          <SettingsSection title={gt`Working project`} hideTitle>
+          <SettingsSection
+            data-setup-location=""
+            title={gt`Working project`}
+            hideTitle
+            variant={aleph ? "plain" : "grouped"}
+          >
             <SettingsRow
-              title={gt`Working project`}
+              title={
+                aleph ? (
+                  <span className="flex items-center gap-2">
+                    <FolderIcon aria-hidden className="size-4" />
+                    {gt`Working project`}
+                  </span>
+                ) : (
+                  gt`Working project`
+                )
+              }
               control={
                 <Choice
                   quiet
@@ -317,7 +387,16 @@ export function AlephStarter({
             />
             {existing.length > 0 && (
               <SettingsRow
-                title={gt`Lead agent`}
+                title={
+                  aleph ? (
+                    <span className="flex items-center gap-2">
+                      <UserRoundIcon aria-hidden className="size-4" />
+                      {gt`Lead agent`}
+                    </span>
+                  ) : (
+                    gt`Lead agent`
+                  )
+                }
                 control={
                   <Choice
                     quiet
@@ -333,62 +412,67 @@ export function AlephStarter({
               />
             )}
           </SettingsSection>
-          <SettingsSection title={gt`Agents`} hideTitle>
+          <SettingsSection
+            data-setup-roster=""
+            title={gt`Agents`}
+            hideTitle
+            variant={aleph ? "plain" : "grouped"}
+          >
             {roles.map((role) =>
               role === "lead" && lead ? null : (
-                <SettingsRow
+                <StarterMember
                   key={role}
-                  title={
-                    <span className="group/name flex min-w-0 items-center gap-3">
-                      {aleph && role === "lead" ? (
-                        <span className="flex size-[22px] shrink-0 items-center justify-center">
-                          <span data-aleph-agent-mark="idle" aria-hidden />
-                        </span>
-                      ) : (
-                        <BotAvatar
-                          id={role}
-                          appearance={{ ...looks[role], accessory: "none" }}
-                          state="idle"
-                          size={22}
-                        />
-                      )}
-                      {editing === role ? (
-                        <input
-                          autoFocus
-                          aria-label={labels[role]}
-                          maxLength={54}
-                          value={names[role]}
-                          placeholder={labels[role]}
-                          className="min-w-0 flex-1 border-b bg-transparent text-sm outline-none"
-                          onFocus={(e) => e.target.select()}
-                          onBlur={() => rename(null)}
-                          onKeyDown={(e) => {
-                            if (e.nativeEvent.isComposing) return;
-                            if (e.key === "Escape") {
-                              e.stopPropagation();
-                              setNames({ ...names, [role]: beforeRename });
-                            }
-                            if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
-                          }}
-                          onChange={(e) => setNames({ ...names, [role]: e.target.value })}
-                        />
-                      ) : (
-                        <button
-                          className="flex min-w-0 items-center gap-2 text-start hover:text-foreground"
-                          aria-label={labels[role]}
-                          onClick={() => {
-                            rememberName(names[role]);
-                            rename(role);
-                          }}
-                        >
-                          <span className="truncate">{names[role] || labels[role]}</span>
-                          <PencilIcon className="size-3 shrink-0 text-muted-foreground" />
-                        </button>
-                      )}
-                    </span>
+                  aleph={aleph}
+                  avatar={
+                    aleph && role === "lead" ? (
+                      <span data-aleph-agent-mark="idle" aria-hidden />
+                    ) : (
+                      <BotAvatar
+                        id={role}
+                        appearance={{ ...looks[role], accessory: "none" }}
+                        state="idle"
+                        size={aleph ? 28 : 22}
+                      />
+                    )
                   }
-                  description={<span className="block ps-[34px]">{purpose[role]}</span>}
-                  control={
+                  name={
+                    editing === role ? (
+                      <input
+                        autoFocus
+                        aria-label={labels[role]}
+                        maxLength={54}
+                        value={names[role]}
+                        placeholder={labels[role]}
+                        className="min-w-0 flex-1 border-b bg-transparent text-sm outline-none"
+                        onFocus={(e) => e.target.select()}
+                        onBlur={() => rename(null)}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing) return;
+                          if (e.key === "Escape") {
+                            e.stopPropagation();
+                            setNames({ ...names, [role]: beforeRename });
+                          }
+                          if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+                        }}
+                        onChange={(e) => setNames({ ...names, [role]: e.target.value })}
+                      />
+                    ) : (
+                      <button
+                        className="flex min-w-0 items-center gap-2 text-start hover:text-foreground"
+                        aria-label={names[role] || labels[role]}
+                        type="button"
+                        onClick={() => {
+                          rememberName(names[role]);
+                          rename(role);
+                        }}
+                      >
+                        <span className="truncate">{names[role] || labels[role]}</span>
+                        <PencilIcon className="size-3 shrink-0 text-muted-foreground" />
+                      </button>
+                    )
+                  }
+                  purpose={purpose[role]}
+                  toggle={
                     role !== "lead" && (
                       <Switch
                         aria-label={gt`Add ${{ name: labels[role] }}`}
@@ -402,17 +486,20 @@ export function AlephStarter({
             )}
           </SettingsSection>
         </fieldset>
-        <div className="flex flex-col gap-3 px-3">
+        <div data-setup-actions="" className="flex flex-col gap-3 px-3">
           {!!included.length && (
-            <p className="text-xs text-muted-foreground">
-              {selection ? (
-                <>
-                  {selection.model} ·{" "}
-                  {gt`New bots use approval mode. Nothing runs until you ask. Existing permissions stay unchanged.`}
-                </>
-              ) : (
-                gt`Connect a model to add bots. You can still appoint an existing bot.`
-              )}
+            <p data-setup-policy="" className="text-xs text-muted-foreground">
+              {aleph && <ShieldCheckIcon aria-hidden className="size-4" />}
+              <span>
+                {selection ? (
+                  <>
+                    <span data-setup-model="">{selection.model}</span> ·{" "}
+                    {gt`New bots use approval mode. Nothing runs until you ask. Existing permissions stay unchanged.`}
+                  </>
+                ) : (
+                  gt`Connect a model to add bots. You can still appoint an existing bot.`
+                )}
+              </span>
             </p>
           )}
           {duplicate && !busy && !failure && (
@@ -438,12 +525,14 @@ export function AlephStarter({
                 }}
               >
                 {gt`Open provider settings`}
+                {aleph && <ArrowRightIcon aria-hidden className="size-4" />}
               </Button>
             ) : (
               <Button className="self-end" disabled={busy || !allowed} onClick={() => void save()}>
                 {busy
                   ? gt`Setting up…` + " " + created + "/" + included.length
                   : gt`Set up and open chat`}
+                {aleph && !busy && <ArrowRightIcon aria-hidden className="size-4" />}
               </Button>
             ))}
         </div>

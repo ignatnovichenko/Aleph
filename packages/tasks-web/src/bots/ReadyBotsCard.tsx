@@ -117,7 +117,11 @@ export function ReadyBotsCard({
                 </span>
               ))}
             </span>
-            <span className={SIDEBAR_CARD_TITLE}>{gt`Pick bots to start with`}</span>
+            <span className={SIDEBAR_CARD_TITLE}>
+              {import.meta.env.VITE_ALEPH_DISTRIBUTION === "1"
+                ? gt`Choose agents`
+                : gt`Pick bots to start with`}
+            </span>
           </PopoverTrigger>
           {checklist}
         </Popover>

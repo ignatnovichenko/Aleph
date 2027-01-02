@@ -2,6 +2,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { Bot, OpenConversation } from "@t3tools/tasks-contracts/v1";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, type M } from "gt-react";
 import { randomUUID } from "../../../../apps/web/src/lib/utils.ts";
 import { errorToastDescription } from "../../../../apps/web/src/components/errors/ErrorDetails.tsx";
@@ -16,6 +17,7 @@ export type TopicOptions = {
   bot: Bot;
   mode: OpenConversation["mode"];
   branch?: OpenConversation["branch"];
+  openBeside?: (thread: ScopedThreadRef) => void;
 };
 
 const pending = new Map<string, Promise<void>>();
@@ -40,7 +42,8 @@ export function openAgentConversation(router: AnyRouter, m: M, options: TopicOpt
       const ref = scopeThreadRef(environmentId, threadId);
       if (!(await waitForThreadShell(ref)))
         throw new Error(m(msg("The conversation is saved. Reconnect to open it.")));
-      if (router.latestLocation.pathname === origin)
+      if (router.latestLocation.pathname === origin && options.openBeside) options.openBeside(ref);
+      else if (router.latestLocation.pathname === origin)
         await router.navigate({
           to: "/$environmentId/$threadId",
           params: buildThreadRouteParams(ref),

@@ -19,7 +19,7 @@ function Arc({ total, first, second }: { total: number; first: Gauge; second: Ga
         cx="30"
         cy="30"
         r="25"
-        strokeWidth="6"
+        strokeWidth="4"
         stroke="currentColor"
         pathLength={100}
         strokeDasharray={`${(g.count * 100) / total} 100`}
@@ -57,7 +57,7 @@ function Arc({ total, first, second }: { total: number; first: Gauge; second: Ga
             cy="30"
             r="25"
             stroke="currentColor"
-            strokeWidth="6"
+            strokeWidth="4"
             className="text-foreground/[.18]"
           />
           {part(first, 0)}

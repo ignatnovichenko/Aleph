@@ -334,7 +334,14 @@ import { observeResize } from "~/lib/observeResize";
 
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
-import { ArrowRightIcon, BuildingIcon, PlayIcon, RefreshCwIcon, ReplyIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  BuildingIcon,
+  ArrowUpIcon,
+  PlayIcon,
+  RefreshCwIcon,
+  ReplyIcon,
+} from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { openAssistantCitation, sideChatParentId } from "../../lib/assistantCitationNavigation";
@@ -358,6 +365,7 @@ import {
 import { useComposerIdlePlaceholder } from "../../composerFooter/useComposerIdlePlaceholder";
 import { NewYearComposerSnow } from "../../newYearTheme/NewYearStage";
 import { composerShortcutScope } from "../../composerContextRow/composerContextRowSurface";
+import type { SwarmHandle, SwarmSend } from "@t3tools/tasks-web/feature";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { isVideoAttachment, type SessionPhase, type Thread } from "../../types";
@@ -539,6 +547,8 @@ export interface ChatComposerHandle {
   }) => void;
   addTerminalContext: (selection: TerminalContextSelection) => void;
   getSendContext: () => {
+    swarm?: SwarmSend | null;
+    consumedSingle?: (() => void) | undefined;
     answeringPendingUserInput: boolean;
     prompt: string;
     images: ComposerImageAttachment[];
@@ -803,6 +813,7 @@ function createComposerCitationVoiceDraft(input: {
 
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
+  const swarmHandle = useRef<SwarmHandle | null>(null);
   const m = useMessages();
   const {
     composerDraftTarget,
@@ -5118,6 +5129,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       },
       getSendContext: () => ({
+        swarm: swarmHandle.current?.send ?? null,
+        consumedSingle: swarmHandle.current?.consumedSingle,
         answeringPendingUserInput: activePendingProgress !== null,
         shownPendingApprovalIds: pendingApprovals
           .map((approval) => approval.requestId)
@@ -5616,6 +5629,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     disabled={collapsedComposerPrimaryActionDisabled}
                     aria-label={collapsedComposerPrimaryActionLabel}
                     data-track="composer.send_collapsed"
+                    data-aleph-compact-submit={
+                      import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" && !showResumeAction
+                        ? ""
+                        : undefined
+                    }
                     aria-busy={composerSendHeld || isSendBusy || undefined}
                     onPointerDown={(event) => event.preventDefault()}
                     onClick={(event) => {
@@ -5630,6 +5648,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       <Spinner size="sm" aria-hidden="true" />
                     ) : showResumeAction ? (
                       <PlayIcon className="size-4 fill-current" aria-hidden="true" />
+                    ) : import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" ? (
+                      <ArrowUpIcon
+                        className="size-[1.125rem]"
+                        strokeWidth={2.2}
+                        aria-hidden="true"
+                      />
                     ) : (
                       <svg
                         width="16"
@@ -5918,6 +5942,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
                 {cloneElement(composerControlsBar, {
                   upComputerFooter: {
+                    ...(import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" &&
+                    routeKind === "server" &&
+                    activeThread &&
+                    !activeThread.sidebarHidden &&
+                    !activeThread.worktreePath &&
+                    !activeThread.archivedAt &&
+                    !activeThread.deletedAt &&
+                    !activeThread.delegatedFrom &&
+                    !activeThread.workflowRun &&
+                    !activeThread.linkOrigin
+                      ? {
+                          swarm: {
+                            threadId: activeThread.id,
+                            projectId: activeThread.projectId,
+                            handle: swarmHandle,
+                          },
+                        }
+                      : {}),
                     attach: showComposerAttachAction
                       ? {
                           input: composerAttachmentInput,

@@ -1111,6 +1111,64 @@ export function useComposerSend(input: ComposerSendInput) {
       writeToEditor("");
       return;
     }
+    // A swarm is an alternative delivery of this particular turn. Keep the
+    // normal composer draft until the durable receipt is visible. Never
+    // fall through to a single provider, including a rejected request.
+    const swarm = sendCtx.swarm;
+    if (swarm) {
+      if (
+        swarm.threadId !== activeThread.id ||
+        swarm.environmentId !== environmentId ||
+        isLocalDraftThread
+      ) {
+        sendFailed("not_ready");
+        return;
+      }
+      if (!composerHoldsOnlyText || directAnnotation || expiredTerminalContextCount > 0) {
+        sendFailed("attachment");
+        setThreadError(
+          activeThread.id,
+          m(
+            msg(
+              "Swarms take a written question. Remove attachments and references or choose Single model.",
+            ),
+          ),
+        );
+        return;
+      }
+      if (!trimmed || repeatsPress || sendInFlightRef.current) return;
+      if (pendingApprovalsRef.current.length > 0 || phase === "running") {
+        sendFailed("needs_choice");
+        setThreadError(
+          activeThread.id,
+          m(msg("Wait for this turn or resolve its pending approval before asking the swarm.")),
+        );
+        return;
+      }
+      sendInFlightRef.current = true;
+      const before = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+      setThreadError(activeThread.id, null);
+      try {
+        await swarm.submit(trimmed);
+        const after = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+        if (
+          !composerDraftContentChanged(before, after) &&
+          (!isCurrentRouteThread() || promptRef.current === promptAtSend)
+        ) {
+          clearComposerDraftContent(composerDraftTarget);
+          if (isCurrentRouteThread()) writeToEditor("");
+        }
+      } catch (error) {
+        sendFailed("other");
+        setThreadError(
+          activeThread.id,
+          error instanceof Error ? error.message : m(msg("Could not ask the swarm.")),
+        );
+      } finally {
+        sendInFlightRef.current = false;
+      }
+      return;
+    }
     // Read once: an arm made while this send is in flight belongs to the next message.
     const freshArm = freshSessionAvailable ? readFreshSessionArm(routeThreadKey) : undefined;
     if (!hasSendableContent) {
@@ -1894,6 +1952,9 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        // A rejected send must not silently switch back to a multi-model
+        // submission. Clear this exact one-turn opt-out only on acceptance.
+        sendCtx.consumedSingle?.();
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

@@ -42,6 +42,14 @@ import {
   AnswerTeam,
   AnswerTeamResult,
 } from "./teamDecisions.ts";
+import {
+  AskSwarm,
+  SaveSwarm,
+  SwarmAddress,
+  SwarmPreferences,
+  SwarmResult,
+  SwarmScope,
+} from "./swarm.ts";
 import { TaskError, TaskResponse } from "./tasks.ts";
 import { TelegramRequest, TelegramView } from "./telegram.ts";
 import { WorkspaceChat, WorkspaceChatRequest } from "./workspaceChat.ts";
@@ -443,6 +451,17 @@ export const Bot = Schema.Struct({
    * by any agent; their approvals and questions show as the bot's. Absent from older servers.
    */
   activeTaskRunThreadIds: Schema.optional(Schema.Array(ThreadId)),
+  /** Presence only. Request text and answers stay in the originating conversation. */
+  swarmActivity: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        origin: ThreadId,
+        worker: ThreadId,
+        waiting: Schema.Boolean,
+        participant: Schema.Boolean,
+      }),
+    ),
+  ),
   /**
    * Whether the bot's chat has tasks, the ones its tasks menu lists (`threadTasks`), so the
    * sidebar can offer that menu once no run counts show. Absent from older servers.
@@ -463,6 +482,13 @@ export const Bot = Schema.Struct({
   order: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 export type Bot = typeof Bot.Type;
+
+/** Before the lead was branded, starter profiles persisted these default
+ * names in either supported language. Never rewrite a person's own name. */
+export function alephAgentName(bot: Bot) {
+  const { name } = bot.agent;
+  return bot.lead?.selected && (name === "Lead agent" || name === "Главный агент") ? "Aleph" : name;
+}
 
 export const BotWriteInput = Schema.Struct({
   id: TaskAgentId,
@@ -661,6 +687,11 @@ export const BOTS_RPC_METHODS = {
   changeStaff: `${BOTS_RPC_NAMESPACE}.changeStaff`,
   setLead: `${BOTS_RPC_NAMESPACE}.setLead`,
   conversationOrigin: `${BOTS_RPC_NAMESPACE}.conversationOrigin`,
+  swarmPreferences: `${BOTS_RPC_NAMESPACE}.swarmPreferences`,
+  saveSwarm: `${BOTS_RPC_NAMESPACE}.saveSwarm`,
+  askSwarm: `${BOTS_RPC_NAMESPACE}.askSwarm`,
+  swarmResult: `${BOTS_RPC_NAMESPACE}.swarmResult`,
+  stopSwarm: `${BOTS_RPC_NAMESPACE}.stopSwarm`,
   openConversation: `${BOTS_RPC_NAMESPACE}.openConversation`,
   setOrder: `${BOTS_RPC_NAMESPACE}.setOrder`,
 } as const;
@@ -841,6 +872,31 @@ export const BotsRpcGroup = RpcGroup.make(
   Rpc.make(BOTS_RPC_METHODS.conversationOrigin, {
     payload: Schema.Struct({ threadId: ThreadId }),
     success: Schema.NullOr(Schema.String),
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.swarmPreferences, {
+    payload: SwarmScope,
+    success: SwarmPreferences,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.saveSwarm, {
+    payload: SaveSwarm,
+    success: SwarmPreferences,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.askSwarm, {
+    payload: AskSwarm,
+    success: SwarmResult,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.swarmResult, {
+    payload: SwarmAddress,
+    success: SwarmResult,
+    error: TaskError,
+  }),
+  Rpc.make(BOTS_RPC_METHODS.stopSwarm, {
+    payload: SwarmAddress,
+    success: SwarmResult,
     error: TaskError,
   }),
   Rpc.make(BOTS_RPC_METHODS.openConversation, {

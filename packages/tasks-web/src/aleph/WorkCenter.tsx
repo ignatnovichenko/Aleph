@@ -42,6 +42,7 @@ import {
 } from "@t3tools/tasks-contracts/v1";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { WorkspaceViewLayout } from "../ui/WorkspaceViewLayout.tsx";
+import { AlephPrincipalId } from "../bots/botData.tsx";
 import { Choice } from "../workspaces/Fields.tsx";
 import { useSidebarProjectScope } from "../../../../apps/web/src/sidebarProjects/sidebarProjectScope.ts";
 import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/extensionApi.ts";
@@ -150,24 +151,28 @@ export default function WorkCenter(props: Props) {
       </WorkspaceViewLayout>
     );
   return (
-    <ScopedProject
-      key={JSON.stringify([
-        tab,
-        session,
-        environmentId,
-        project.id,
-        lead?.agent.id,
-        lead?.lead?.revision,
-      ])}
-      {...props}
-      changeTab={(key) => props.changeTab(key, project.id)}
-      bots={bots.filter((b) => b.projectId === project.id && !b.agent.archivedAt)}
-      project={project}
-      projects={projects}
-      lead={lead}
-      select={select}
-      tab={tab}
-    />
+    <AlephPrincipalId
+      value={import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" ? (lead?.agent.id ?? null) : null}
+    >
+      <ScopedProject
+        key={JSON.stringify([
+          tab,
+          session,
+          environmentId,
+          project.id,
+          lead?.agent.id,
+          lead?.lead?.revision,
+        ])}
+        {...props}
+        changeTab={(key) => props.changeTab(key, project.id)}
+        bots={bots.filter((b) => b.projectId === project.id && !b.agent.archivedAt)}
+        project={project}
+        projects={projects}
+        lead={lead}
+        select={select}
+        tab={tab}
+      />
+    </AlephPrincipalId>
   );
 }
 function workKey(
@@ -476,6 +481,16 @@ function ForProject({
           ? { switches: <MonitorSwitch view={monitor} /> }
           : { title: auth ? gt`Team permissions` : (chosen?.title ?? gt`Work center`) })}
       onNavigateBack={auth ? () => setAuth(null) : close}
+      {...(!auth
+        ? {
+            leadingAction: {
+              icon: <ArrowLeftIcon />,
+              ariaLabel: gt`Back`,
+              title: gt`Back`,
+              onClick: close,
+            },
+          }
+        : {})}
       navigateOnEscape={false}
       toolbar={
         !auth && (
@@ -570,15 +585,6 @@ function ForProject({
                 </MenuItem>
               </MenuPopup>
             </Menu>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              className="@max-[37rem]/tasks-header:hidden"
-              aria-label={gt`Close`}
-              onClick={close}
-            >
-              <XIcon />
-            </Button>
           </div>
         )
       }
@@ -600,7 +606,10 @@ function ForProject({
           />
         </div>
       ) : (
-        <div className="aleph-surface flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
+        <div
+          data-aleph-work={tab}
+          className="aleph-surface flex min-h-0 min-w-0 flex-1 flex-col overflow-auto"
+        >
           <Tools value={{ launch, create: compare, impact }}>
             {tool && (
               <Suspense fallback={null}>

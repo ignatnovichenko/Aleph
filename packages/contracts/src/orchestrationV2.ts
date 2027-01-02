@@ -1829,6 +1829,12 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
     // A change to an agent's memory, shown to the user. The model learns memory changes from
     // its turn context, so these are not repeated to it as notifications.
     Schema.Struct({ kind: Schema.Literal("memory") }),
+    // The parent timeline has one live receipt. A reply is never a prompt to its owner.
+    Schema.Struct({
+      kind: Schema.Literal("aleph_swarm"),
+      threadId: ThreadId,
+      requestId: TrimmedNonEmptyString,
+    }),
     // A bot the person addressed with `@` from this thread: their message, a question the bot
     // asks in its own chat, and its reply. Recording these starts no turn here.
     Schema.Struct({

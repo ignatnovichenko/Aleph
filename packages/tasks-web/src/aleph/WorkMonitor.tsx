@@ -89,7 +89,7 @@ function Activity({ row, onOpen }: { row: Row; onOpen: () => void }) {
     .filter((s, i, a) => s && s !== row.title && a.indexOf(s) === i)
     .join(" · ");
   return (
-    <div className="group/actions relative">
+    <div className="group/actions relative" data-activity-row="">
       <button
         type="button"
         className="aleph-row group flex w-full items-start gap-3 rounded-lg px-2 py-3 text-start hover:bg-foreground/[0.035] focus-visible:bg-muted"

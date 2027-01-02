@@ -57,6 +57,9 @@ function ArtifactTile(props: { readonly artifact: ScopedArtifact; readonly onOpe
             )}
           </span>
           <span className="flex gap-1.5 px-1 text-xs leading-4 text-muted-foreground">
+            {import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" && (
+              <span>{artifact.kind === "markdown" ? "MD" : "HTML"} ·</span>
+            )}
             <span>{formatCompactRelativeTime(artifact.lastChange.createdAt, m)}</span>
             <ArchivedMark artifact={artifact} />
           </span>

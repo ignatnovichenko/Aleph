@@ -1,4 +1,6 @@
 import { useState, useRef, type MouseEvent } from "react";
+import { joinColumn } from "../../../../apps/web/src/alephColumns/layout.ts";
+import { useThreadRouteRef } from "../../../../apps/web/src/hooks/useThreadRouteTarget.ts";
 import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import {
@@ -160,6 +162,7 @@ function ConversationRow({
   const gt = useGT();
   const navigate = useNavigate();
   const threadRef = scopeThreadRef(environmentId, chat.threadId);
+  const currentlyOpen = useThreadRouteRef();
   const shell = useThreadShell(threadRef);
   const status = botChatStatus(shell)?.kind;
   const raw = shell?.title || chat.title;
@@ -225,7 +228,10 @@ function ConversationRow({
               type="button"
               data-topic-thread={chat.threadId}
               aria-current={current ? "page" : undefined}
-              onClick={() => void navigate({ to: "/$environmentId/$threadId", params: threadRef })}
+              onClick={(e) => {
+                if (e.altKey && currentlyOpen && joinColumn(currentlyOpen, threadRef)) return;
+                void navigate({ to: "/$environmentId/$threadId", params: threadRef });
+              }}
             />
           }
         >

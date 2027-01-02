@@ -24,8 +24,10 @@ export function useComposerIdlePlaceholder(
     messageTarget: principal ? gt`Aleph` : activeThread?.title,
     placeholder: principal
       ? gt`Message Aleph…`
-      : empty && bot
-        ? gt`Send ${{ name: bot.agent.name }} a message to start.`
-        : m(composerIdlePlaceholder(isExistingThread && !empty)),
+      : import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" && bot
+        ? gt`Message ${{ name: bot.agent.name }}…`
+        : empty && bot
+          ? gt`Send ${{ name: bot.agent.name }} a message to start.`
+          : m(composerIdlePlaceholder(isExistingThread && !empty)),
   };
 }

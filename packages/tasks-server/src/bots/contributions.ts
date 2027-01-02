@@ -24,8 +24,11 @@ export const BotContextLive = Layer.effectDiscard(
     yield* forkParked(retryOperational(bots.followTeamRuns, { operation: "aleph-team-runs" }));
     yield* forkParked(retryOperational(bots.workspaces.follow, { operation: "aleph-workspaces" }));
     yield* registerTurnContextResolver((input) =>
-      Effect.zipWith(bots.context(input), mentions.note(input), withMentionNote),
+      input.threadId.startsWith("aleph-swarm:")
+        ? bots.swarm.assignment(input)
+        : Effect.zipWith(bots.context(input), mentions.note(input), withMentionNote),
     );
+    yield* forkParked(retryOperational(bots.swarm.follow, { operation: "aleph-swarm" }));
     yield* registerThreadProjectMoveGate(bots.projectMoveRefusal);
     yield* forkParked(
       bots.recover.pipe(
@@ -91,6 +94,11 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
     [M.standingWorkspace]: AuthOrchestrationOperateScope,
     [M.setLead]: AuthOrchestrationOperateScope,
     [M.conversationOrigin]: AuthOrchestrationReadScope,
+    [M.swarmPreferences]: AuthOrchestrationReadScope,
+    [M.saveSwarm]: AuthOrchestrationOperateScope,
+    [M.askSwarm]: AuthOrchestrationOperateScope,
+    [M.swarmResult]: AuthOrchestrationReadScope,
+    [M.stopSwarm]: AuthOrchestrationOperateScope,
     [M.openConversation]: AuthOrchestrationOperateScope,
     [M.setOrder]: AuthOrchestrationOperateScope,
     [M.remember]: AuthOrchestrationOperateScope,
@@ -178,6 +186,12 @@ export const BOTS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
         [M.setLead]: (input) => Effect.flatMap(BotService, (bots) => bots.setLead(input)),
         [M.conversationOrigin]: (input) =>
           Effect.flatMap(BotService, (bots) => bots.conversationOrigin(input.threadId)),
+        [M.swarmPreferences]: (input) =>
+          Effect.flatMap(BotService, (bots) => bots.swarm.preferences(input)),
+        [M.saveSwarm]: (input) => Effect.flatMap(BotService, (bots) => bots.swarm.save(input)),
+        [M.askSwarm]: (input) => Effect.flatMap(BotService, (bots) => bots.swarm.ask(input)),
+        [M.swarmResult]: (input) => Effect.flatMap(BotService, (bots) => bots.swarm.result(input)),
+        [M.stopSwarm]: (input) => Effect.flatMap(BotService, (bots) => bots.swarm.stop(input)),
         [M.openConversation]: (input) =>
           Effect.flatMap(BotService, (bots) => bots.openConversation(input)),
         [M.setOrder]: (input) => Effect.flatMap(BotService, (bots) => bots.setOrder(input)),

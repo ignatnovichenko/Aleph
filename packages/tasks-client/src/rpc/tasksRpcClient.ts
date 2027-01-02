@@ -89,6 +89,11 @@ export interface TasksWebRpcClient {
     readonly standingWorkspace: RpcUnaryMethod<typeof BOTS_RPC_METHODS.standingWorkspace>;
     readonly setLead: RpcUnaryMethod<typeof BOTS_RPC_METHODS.setLead>;
     readonly conversationOrigin: RpcUnaryMethod<typeof BOTS_RPC_METHODS.conversationOrigin>;
+    readonly swarmPreferences: RpcUnaryMethod<typeof BOTS_RPC_METHODS.swarmPreferences>;
+    readonly saveSwarm: RpcUnaryMethod<typeof BOTS_RPC_METHODS.saveSwarm>;
+    readonly askSwarm: RpcUnaryMethod<typeof BOTS_RPC_METHODS.askSwarm>;
+    readonly swarmResult: RpcUnaryMethod<typeof BOTS_RPC_METHODS.swarmResult>;
+    readonly stopSwarm: RpcUnaryMethod<typeof BOTS_RPC_METHODS.stopSwarm>;
     readonly openConversation: RpcUnaryMethod<typeof BOTS_RPC_METHODS.openConversation>;
     readonly setOrder: RpcUnaryMethod<typeof BOTS_RPC_METHODS.setOrder>;
     readonly memory: RpcUnaryMethod<typeof BOTS_RPC_METHODS.memory>;
@@ -393,6 +398,16 @@ export function createTasksWebRpcClient(
           BOTS_RPC_METHODS.conversationOrigin,
           input,
         ),
+      swarmPreferences: (input) =>
+        request("bots.swarmPreferences", "canReadAgents", BOTS_RPC_METHODS.swarmPreferences, input),
+      saveSwarm: (input) =>
+        request("bots.saveSwarm", "canMutateAgents", BOTS_RPC_METHODS.saveSwarm, input),
+      askSwarm: (input) =>
+        request("bots.askSwarm", "canMutateAgents", BOTS_RPC_METHODS.askSwarm, input),
+      swarmResult: (input) =>
+        request("bots.swarmResult", "canReadAgents", BOTS_RPC_METHODS.swarmResult, input),
+      stopSwarm: (input) =>
+        request("bots.stopSwarm", "canMutateAgents", BOTS_RPC_METHODS.stopSwarm, input),
       openConversation: (input) =>
         request(
           "bots.openConversation",

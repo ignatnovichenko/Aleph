@@ -97,6 +97,7 @@ export function workEntryIconName(entry: WorkLogPresentationEntry): WorkEntryIco
       case "subagent":
       case "delegated_task":
       case "task_agent_run":
+      case "aleph_swarm":
       case "bot_mention":
         return "bot";
       case "command":

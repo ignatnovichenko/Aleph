@@ -225,9 +225,17 @@ export function createWorkspaceFocusController(doc: Document) {
     return false;
   };
   const focus = (name: string, restore = true, selector?: string, keepScroll = false) => {
-    const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
+    const visible = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
       isWorkspaceElementVisible,
     );
+    // Several live Aleph columns have a composer. When recovering from
+    // a hidden column, the route-selected one owns the next keystroke.
+    // Leave the actual DOM and the focus traversal order unchanged.
+    const column = doc.querySelector("[data-chat-split-column][data-current-column]");
+    const areas =
+      column && !selector
+        ? visible.toSorted((a, b) => Number(column.contains(b)) - Number(column.contains(a)))
+        : visible;
     const area =
       name === "content"
         ? (areas.find((element) => element.dataset.workspaceArea === "composer") ??

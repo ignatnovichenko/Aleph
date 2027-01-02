@@ -28,7 +28,10 @@ export function pendingRecordedNotifications(input: {
 }): ReadonlyArray<RecordedNotification> {
   const recorded = input.items.filter(
     (item): item is RecordedNotification =>
-      item.type === "notification" && item.runId === null && item.source.kind !== "memory",
+      item.type === "notification" &&
+      item.runId === null &&
+      item.source.kind !== "memory" &&
+      item.source.kind !== "aleph_swarm",
   );
   if (recorded.length === 0) return [];
   const completedAttemptIds = new Set(

@@ -16,6 +16,7 @@ function unconfigured<A extends object>(group: string): A {
 export function mockBotService(overrides: Partial<Service> = {}) {
   return Layer.mock(BotService)({
     teamDecisions: unconfigured<Service["teamDecisions"]>("teamDecisions"),
+    swarm: unconfigured<Service["swarm"]>("swarm"),
     staff: unconfigured<Service["staff"]>("staff"),
     teamPermits: unconfigured<Service["teamPermits"]>("teamPermits"),
     teamProposal: unconfigured<Service["teamProposal"]>("teamProposal"),

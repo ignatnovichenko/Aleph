@@ -411,6 +411,52 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.removeListener(IpcChannels.QUIT_SHORTCUT_CHANNEL, wrappedListener);
     };
   },
+  ...(process.isMainFrame && process.argv.includes(IpcChannels.ALEPH_LOCAL_ARGUMENT)
+    ? {
+        alephLocal: {
+          listTools: () => ipcRenderer.invoke(IpcChannels.ALEPH_LOCAL_CHANNEL, "tools"),
+          saveTool: (input) => ipcRenderer.invoke(IpcChannels.ALEPH_LOCAL_CHANNEL, "save", input),
+          listChats: () => ipcRenderer.invoke(IpcChannels.ALEPH_LOCAL_CHANNEL, "chats"),
+          connectChats: (enabled) =>
+            ipcRenderer.invoke(IpcChannels.ALEPH_LOCAL_CHANNEL, "connect", enabled),
+          messages: (id) => ipcRenderer.invoke(IpcChannels.ALEPH_LOCAL_CHANNEL, "messages", id),
+          onChanges: (notify) => {
+            const signal = () => notify();
+            ipcRenderer.on(IpcChannels.ALEPH_LOCAL_CHANGED, signal);
+            void ipcRenderer
+              .invoke(IpcChannels.ALEPH_LOCAL_CHANNEL, "observe", true)
+              .catch(() => {});
+            return () => {
+              ipcRenderer.off(IpcChannels.ALEPH_LOCAL_CHANGED, signal);
+              if (!ipcRenderer.listenerCount(IpcChannels.ALEPH_LOCAL_CHANGED))
+                void ipcRenderer
+                  .invoke(IpcChannels.ALEPH_LOCAL_CHANNEL, "observe", false)
+                  .catch(() => {});
+            };
+          },
+        } satisfies NonNullable<DesktopBridge["alephLocal"]>,
+      }
+    : {}),
+  ...(clientPlatform === "linux" &&
+  process.argv.includes(IpcChannels.ALEPH_CAPTION_ARGUMENT) &&
+  process.isMainFrame
+    ? {
+        alephCaption: {
+          act: (action) => ipcRenderer.send(IpcChannels.ALEPH_CAPTION_CHANNEL, action),
+          onChange: (listener) => {
+            const onMode = (_: Electron.IpcRendererEvent, mode: unknown) => {
+              if (mode === "normal" || mode === "maximized" || mode === "fullscreen")
+                listener(mode);
+            };
+            ipcRenderer.on(IpcChannels.ALEPH_CAPTION_CHANNEL, onMode);
+            ipcRenderer.send(IpcChannels.ALEPH_CAPTION_CHANNEL, "state");
+            return () => {
+              ipcRenderer.removeListener(IpcChannels.ALEPH_CAPTION_CHANNEL, onMode);
+            };
+          },
+        } satisfies NonNullable<DesktopBridge["alephCaption"]>,
+      }
+    : {}),
   getWindowFullscreenState: () =>
     ipcRenderer.sendSync(IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL) === true,
   getWindowZoomFactor: () => webFrame.getZoomFactor(),

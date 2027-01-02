@@ -16,14 +16,16 @@
   --fold-text: "opsz" 14;
   --fold-label: "opsz" 23;
   --fold-display: "opsz" 29;
-  --control-radius: 0.53rem;
+  --control-radius: 0.5625rem;
+  --aleph-head-height: 3.75rem;
+  --aleph-rail-inset: 0.8125rem;
   --aleph-gap: clamp(7px, 0.72vw, 11px);
-  --aleph-radius: 1.125rem;
+  --aleph-radius: 1.3125rem;
   --aleph-composer-radius: 1.0625rem;
 
   body {
-    font-weight: 425;
-    letter-spacing: -0.015em;
+    font-weight: 440;
+    letter-spacing: -0.011em;
     font-kerning: normal;
     font-optical-sizing: none;
     font-variation-settings: var(--fold-text);
@@ -33,7 +35,7 @@
   ) {
     font-variation-settings: var(--fold-display);
     font-weight: 540;
-    letter-spacing: -0.037em;
+    letter-spacing: -0.026em;
   }
   :where(h3):not(:where(.chat-markdown *, .composer-tiptap *)) {
     font-variation-settings: var(--fold-label);
@@ -54,9 +56,10 @@
   /* The first item is the lead conversation. The strip above is a drag
      target, with room for native window controls where they are present. */
   @media (min-width: 48rem) {
+    --workspace-topbar-height: var(--aleph-head-height);
     &.wco {
       --workspace-topbar-height: max(
-        2.5rem,
+        var(--aleph-head-height),
         calc(env(titlebar-area-height, 52px) - 2 * var(--aleph-gap))
       );
       --workspace-controls-top: calc(env(titlebar-area-y, 0px) + var(--aleph-gap));
@@ -66,10 +69,10 @@
       > [data-slot="sidebar-inner"]:not(:has([data-environment-identification="pill"])) {
       /* Match the centre title, also when the first row scrolls away.
          The macOS traffic lights need their own drag area on the left. */
-      --sidebar-scroll-top: max(0.25rem, calc(env(titlebar-area-x, 0px) * 0.6));
+      --sidebar-scroll-top: 0.1875rem;
     }
     [data-sidebar-compact="false"] [data-app-sidebar] [data-sidebar-chrome-header] {
-      height: var(--sidebar-scroll-top);
+      height: var(--aleph-gap);
       min-height: 0;
       overflow: clip;
     }
@@ -115,7 +118,7 @@
         padding-bottom: var(--sidebar-content-inset);
       }
     }
-    [data-chat-column] [data-workspace-titlebar-controls] {
+    [data-chat-column] [data-workspace-titlebar-controls]:not(.fixed) {
       --workspace-controls-top: 0px;
     }
     [data-aleph-principal-header] [data-thread-title-chevron] {
@@ -198,43 +201,185 @@
   [data-aleph-chat-layout] > [data-chat-column] {
     container: aleph-chat / inline-size;
   }
+  /* One interactive wordmark. Keep the image, text and optional action
+     slots on the same centre line with and without a selected lead. */
   [data-aleph-primary] {
     container: aleph-lead / inline-size;
-    min-block-size: 2.75rem;
     margin-inline: var(--sidebar-content-inset);
-    margin-block: max(var(--sidebar-content-inset), var(--sidebar-scroll-top, 0px)) 0.5rem;
+    margin-block: max(var(--aleph-gap), calc(env(titlebar-area-x, 0px) * 0.6)) 0;
   }
   [data-aleph-primary]:empty {
-    min-block-size: 0;
     margin-block-end: 0;
   }
   [data-app-sidebar] [data-aleph-lead] {
-    --sidebar-icon-size: 1.5rem;
-    height: 2.75rem;
-    padding-inline: 0.6rem;
-    gap: 0.5rem;
+    --sidebar-icon-size: 2.5rem;
+    height: var(--aleph-head-height);
+    padding-inline: 0.125rem 0.375rem;
+    gap: 0.3125rem;
   }
-  [data-app-sidebar] [data-aleph-lead] > span.truncate,
-  [data-aleph-principal-header]
-    [data-track="thread.actions"]
-    [data-slot="workspace-breadcrumb-text"] {
+  [data-app-sidebar] [data-aleph-lead] > span.truncate {
+    font-size: 1.5625rem;
+    line-height: 1.16;
     font-variation-settings: var(--fold-label);
     font-weight: 615;
     letter-spacing: -0.037em;
-  }
-  [data-app-sidebar] [data-aleph-lead] > span.truncate {
-    font-size: 1.0625rem;
-    line-height: 1.25;
     color: var(--sidebar-foreground);
     text-align: start;
+  }
+  [data-app-sidebar] [data-aleph-lead] > :first-child {
+    width: var(--sidebar-icon-size);
+    height: var(--sidebar-icon-size);
+  }
+  [data-aleph-principal-header]
+    [data-track="thread.actions"]
+    [data-slot="workspace-breadcrumb-text"] {
+    font-variation-settings: var(--fold-text);
+    font-weight: 570;
+    font-size: 0.9375rem;
+    letter-spacing: -0.018em;
   }
   [data-aleph-agent-mark] {
     display: block;
     position: relative;
     flex: none;
-    width: 1.875rem;
-    height: 1.875rem;
+    width: var(--aleph-mark-size, 2.625rem);
+    aspect-ratio: 1;
     background: var(--aleph-mark) center / contain no-repeat;
+  }
+  [data-sidebar-compact="false"] [data-app-sidebar] {
+    --sidebar-content-inset: var(--aleph-rail-inset);
+    --sidebar-control-gap: 0.6875rem;
+    [data-sidebar="menu"] {
+      --sidebar-control-gap: 0.6875rem;
+    }
+    [data-sidebar="content"] [data-sidebar="menu"] {
+      gap: 0.1875rem;
+    }
+    [data-sidebar-search-row] > svg {
+      width: 1.125rem;
+      height: 1.125rem;
+    }
+    [data-sidebar="content"] > [data-slot="sidebar-group"]:first-child {
+      margin-top: -0.5rem;
+    }
+    @media (min-width: 48rem) and (min-height: 32rem) {
+      [data-slot="scroll-area-viewport"]:has(> [data-sidebar="content"]) {
+        /* Notices may extend the floating footer. Use the same measurement
+           as the native scroll area, so no project shows through them. */
+        --aleph-footer-edge: calc(100% - var(--sidebar-footer-height, 3.5625rem) + 0.125rem);
+        mask-image: linear-gradient(
+          transparent,
+          black 0.25rem,
+          black calc(var(--aleph-footer-edge) - 1rem),
+          transparent var(--aleph-footer-edge)
+        );
+      }
+    }
+    [data-icon="all-projects"] {
+      fill-opacity: 0.6;
+    }
+    [data-sidebar-search-row] {
+      padding-inline: 0.625rem;
+      gap: var(--sidebar-control-gap);
+      border-radius: 0.625rem;
+      > svg {
+        stroke-width: 1.6;
+      }
+      input {
+        font-weight: 452;
+        font-size: 0.890625rem;
+        letter-spacing: -0.014em;
+      }
+    }
+    [data-topic-parent]:not([data-aleph-lead]) > .truncate {
+      color: var(--sidebar-foreground);
+      font-size: 0.890625rem;
+      font-weight: 452;
+      letter-spacing: -0.014em;
+    }
+    [data-sidebar-section-header] {
+      height: 1.75rem;
+    }
+    [data-sidebar-section-header] > button[aria-expanded] {
+      font-weight: 500;
+      font-size: 0.8125rem;
+      letter-spacing: -0.006em;
+      color: var(--sidebar-muted-foreground);
+      padding-inline-start: 0.625rem;
+    }
+    [data-sidebar-section-header] > button[aria-expanded]:hover {
+      color: var(--sidebar-foreground);
+    }
+    [data-sidebar-section-header] svg {
+      stroke-width: 1.7;
+    }
+    [data-sidebar="menu-button"]:not([data-size^="icon"]),
+    [data-sidebar-list-row][data-topic-parent]:not([data-aleph-lead]),
+    .group\/sidebar-row:not([data-aleph-lead], [data-bot-two-line]) {
+      padding-inline: 0.625rem;
+      gap: var(--sidebar-control-gap);
+      font-size: 0.890625rem;
+      line-height: 1.35;
+      font-weight: 452;
+      letter-spacing: -0.014em;
+      font-variation-settings: var(--fold-text);
+      min-width: 0;
+    }
+    [data-sidebar="menu-button"]:not([data-size^="icon"]) > svg,
+    .group\/sidebar-row:not([data-aleph-lead]) > span:first-child > svg.lucide {
+      color: var(--sidebar-icon-color);
+      stroke-width: 1.6;
+    }
+    [data-sidebar="footer"] {
+      padding-bottom: var(--aleph-rail-inset);
+    }
+    [data-sidebar="footer"] [data-sidebar="menu"] {
+      min-height: 2.5rem;
+      align-items: center;
+      padding-inline: 0;
+    }
+    [data-sidebar="footer"] [data-size="icon"] svg {
+      width: 1.125rem;
+      height: 1.125rem;
+      stroke-width: 1.6;
+    }
+    [data-ready-bots-card] {
+      padding: 0 0.25rem;
+      border: none;
+      box-shadow: none;
+      background: none;
+      gap: 0.125rem;
+    }
+    [data-ready-bots-card] [data-ready-bots-row] {
+      padding-inline: 0.375rem;
+      font-variation-settings: var(--fold-text);
+      > .truncate {
+        font-size: 0.875rem;
+        letter-spacing: -0.012em;
+      }
+    }
+    [data-ready-bots-card] > button:last-child {
+      display: grid;
+      place-items: center;
+      border-radius: 0.4375rem;
+      flex: none;
+      height: 1.5rem;
+      width: 1.5rem;
+    }
+    [data-ready-bots-card] > button:last-child > svg {
+      height: 0.9375rem;
+      width: 0.9375rem;
+      stroke-width: 1.7;
+    }
+  }
+  @container aleph-lead (max-width: 12.5rem) {
+    [data-app-sidebar] [data-aleph-lead] > span.truncate {
+      font-size: 1.3125rem;
+    }
+    [data-app-sidebar] [data-aleph-lead] {
+      --aleph-mark-size: 2.25rem;
+      --sidebar-icon-size: 2rem;
+    }
   }
   [data-sidebar-compact="true"] [data-app-sidebar] [data-aleph-lead] {
     height: 3.375rem;
@@ -248,7 +393,7 @@
     margin-inline: auto;
   }
   [data-sidebar-compact="true"] [data-app-sidebar] [data-aleph-lead] > :first-child {
-    zoom: 1.5;
+    zoom: 1;
   }
   [data-aleph-agent-mark]:not([data-aleph-agent-mark="idle"])::after {
     content: "";
@@ -383,18 +528,44 @@
     font-variation-settings: var(--fold-text);
     letter-spacing: -0.015em;
   }
+  /* The native action row already reserves 28px under messages. */
+  [data-aleph-chat-layout] [data-timeline-row-kind="message"][data-message-role].pb-4 {
+    padding-bottom: 0.375rem;
+  }
+  [data-aleph-chat-layout] [data-user-message-bubble] {
+    padding: 0.65625rem 1rem;
+    border-radius: 1.0625rem 1.0625rem 0.375rem 1.0625rem;
+  }
+  @media (hover: hover) and (forced-colors: none) and (prefers-contrast: no-preference) {
+    [data-aleph-chat-layout]
+      .messages-timeline-scroll:not(:hover, :focus-within)::-webkit-scrollbar-thumb {
+      background-color: transparent;
+    }
+  }
+  [data-aleph-chat-layout] [data-message-role="assistant"] .chat-markdown {
+    color: var(--foreground);
+  }
   [data-aleph-chat-layout] [data-message-role] .chat-markdown {
-    font-size: 1rem;
+    font-size: 1.125rem;
     line-height: 1.55;
+    letter-spacing: -0.014em;
   }
   [data-aleph-chat-layout] [data-message-role="user"] .chat-markdown {
-    font-size: 0.9375rem;
+    font-size: 1rem;
     line-height: 1.5;
   }
+  @container aleph-chat (max-width: 36rem) {
+    [data-aleph-chat-layout] [data-message-role] .chat-markdown {
+      font-size: 1rem;
+    }
+    [data-aleph-chat-layout] [data-message-role="user"] .chat-markdown {
+      font-size: 0.9375rem;
+    }
+  }
   .chat-markdown a[data-aleph-document] {
-    width: min(100%, 22rem);
+    width: min(100%, 21rem);
     color: var(--foreground);
-    gap: 0.625rem;
+    gap: 0.8125rem;
     line-height: 1;
     vertical-align: top;
     border-radius: 0.75rem;
@@ -438,11 +609,11 @@
   }
   @media (min-width: 48rem) and (min-height: 44rem) {
     [data-chat-column] [data-chat-composer-body] {
-      padding: 1.15rem 1.16rem 0.6rem;
-      min-height: 4.15rem;
+      padding: 0.95rem 1.1875rem 0.5rem;
+      min-height: 3.3125rem;
     }
     [data-chat-column] [data-composer-footer-surface="upcomputer"] {
-      padding: 0.125rem 0.875rem 0.875rem;
+      padding: 0.125rem 0.875rem 0.75rem;
     }
   }
   [data-composer-footer-attach],
@@ -521,28 +692,38 @@
 
 @media (forced-colors: none) {
   :root[data-aleph="1"][data-theme-id="upcomputer"] {
-    /* The only material differences between light and dark are ink and tint. */
-    --aleph-line: rgb(62 51 35 / 11%);
-    --aleph-rim: rgb(255 255 255 / 90%);
-    --aleph-shadow-ink: rgb(61 48 30 / 10%);
-    --aleph-cast: rgb(55 44 31 / 14%);
-    --aleph-sheen: rgb(255 255 255 / 22%);
-    --aleph-cool: rgb(131 160 219 / 14%);
-    --aleph-warm: rgb(221 140 95 / 10%);
-    --aleph-sky: rgb(84 171 201 / 10%);
-    --aleph-edge: rgb(110 95 69 / 4%);
-    --aleph-send: #c36242;
-    --aleph-send-hover: #ad5134;
+    /* The rail shares the window substrate. Keep its tint even from
+       top to bottom. Only the gallery and lifted controls catch light. */
+    --aleph-base: #f2e7e0;
+    --aleph-rail-tint: #ffe8d4;
+    --aleph-wash: #dedeea;
+    --aleph-line: rgb(78 50 42 / 9%);
+    --aleph-rim: rgb(255 255 255 / 84%);
+    --aleph-shadow-ink: rgb(70 43 34 / 10%);
+    --aleph-cast: rgb(61 38 29 / 14%);
+    --aleph-sheen: rgb(255 255 255 / 64%);
+    --aleph-cool: #b1caf7;
+    --aleph-warm: #f1d0bc;
+    --aleph-sky: #a9d8f6;
+    --aleph-send: #be5836;
+    --aleph-send-hover: #a84727;
     --aleph-send-ink: #fff;
-    --aleph-send-rest: #e4ad98;
-    --aleph-panel: #faf9f7;
+    --aleph-send-rest: #dc967c;
+    --aleph-panel: #fffdfb;
     --aleph-selection: #ffffff;
+    --aleph-prompt-warm: #e4bda9;
+    --aleph-prompt-cool: #b5cbe4;
+    --aleph-prompt-center: #e3dcd9;
     --aleph-rim-shadow:
-      inset 0 0 0 1px var(--aleph-rim), 0 0 0 1px var(--aleph-line),
-      0 2px 6px -3px var(--aleph-shadow-ink);
+      inset 0 0 0 1px var(--aleph-rim), 0 1px 2px var(--aleph-shadow-ink),
+      0 5px 14px -9px var(--aleph-cast);
     --aleph-tab-shadow:
-      inset 0 1px 0 var(--aleph-rim), 0 0 0 1px var(--aleph-line),
-      0 2px 3px -1px var(--aleph-shadow-ink);
+      inset 0 1px 1px var(--aleph-rim), 0 1px 2px var(--aleph-shadow-ink),
+      0 3px 7px -4px var(--aleph-cast);
+    --aleph-pane-light:
+      inset 0 1.5px 1.5px var(--aleph-rim), inset 1px 0 1px var(--aleph-sheen),
+      inset -1px -1px 1px var(--aleph-sheen), 0 2px 6px -4px var(--aleph-shadow-ink),
+      0 14px 30px -20px var(--aleph-cast);
     --composer-surface: var(--surface-raised);
     --composer-muted: var(--muted-foreground);
     --composer-placeholder: var(--placeholder);
@@ -550,32 +731,38 @@
     --composer-send: var(--aleph-send);
     --composer-send-foreground: var(--aleph-send-ink);
     --composer-send-idle: var(--aleph-send-rest);
-    --composer-shadow: 0 2px 5px -2px var(--aleph-shadow-ink), 0 7px 21px -9px var(--aleph-cast);
+    --composer-shadow: 0 1px 3px -1px var(--aleph-shadow-ink), 0 9px 23px -11px var(--aleph-cast);
     --composer-send-shadow: none;
     --surface-grain: none;
 
     &.dark {
-      --aleph-line: rgb(0 0 0 / 35%);
-      --aleph-rim: rgb(255 255 255 / 9%);
-      --aleph-shadow-ink: rgb(0 0 0 / 24%);
-      --aleph-cast: rgb(0 0 0 / 28%);
-      --aleph-sheen: rgb(255 255 255 / 2.6%);
-      --aleph-cool: rgb(125 152 188 / 8%);
-      --aleph-warm: rgb(198 131 103 / 5.5%);
-      --aleph-sky: rgb(77 147 176 / 6%);
-      --aleph-edge: rgb(0 0 0 / 6%);
-      --aleph-send: #d58363;
-      --aleph-send-hover: #e7997b;
-      --aleph-send-ink: #251e1a;
-      --aleph-send-rest: #91614f;
-      --aleph-panel: #292928;
-      --aleph-selection: #42423f;
+      --aleph-base: #222225;
+      --aleph-rail-tint: #282627;
+      --aleph-wash: #21232a;
+      --aleph-line: rgb(255 255 255 / 8%);
+      --aleph-rim: rgb(255 248 242 / 13%);
+      --aleph-shadow-ink: rgb(8 7 11 / 15%);
+      --aleph-cast: rgb(11 9 16 / 32%);
+      --aleph-sheen: rgb(255 251 247 / 7%);
+      --aleph-cool: #424a61;
+      --aleph-warm: #523e36;
+      --aleph-sky: #34465b;
+      --aleph-send-rest: #95563d;
+      --aleph-panel: #29292c;
+      --aleph-selection: #464347;
+      --aleph-prompt-warm: #80665a;
+      --aleph-prompt-cool: #606b7a;
+      --aleph-prompt-center: #565456;
     }
 
-    /* No wallpaper, temperature gradient or pointer-following highlight.
-       A uniform, lightly transmitting glass rail and a more opaque gallery. */
+    /* Match both built-in themes on a Linux compositor as well as a
+       desktop with native vibrancy. No visible wallpaper is required. */
     [data-slot="sidebar-wrapper"] {
-      background-color: var(--app-chrome-background);
+      background:
+        radial-gradient(ellipse 29% 56% at 79% -3%, var(--aleph-cool), transparent 98%),
+        radial-gradient(ellipse 27% 44% at 84% 61%, var(--aleph-warm), transparent 98%),
+        radial-gradient(ellipse 30% 47% at 98% 103%, var(--aleph-sky), transparent),
+        linear-gradient(90deg, var(--aleph-rail-tint), var(--aleph-wash) 27%, var(--aleph-base) 92%);
     }
     [data-app-sidebar] {
       --sidebar-foreground: var(--app-theme-sidebar-foreground);
@@ -588,54 +775,44 @@
     }
     [data-app-sidebar]
       :is(
-        [data-sidebar-list-row]:where(:not([data-aleph-lead])),
+        .group\/sidebar-row,
         [data-sidebar="menu-button"],
         [data-aleph-activity] button[aria-label]
       ) {
-      border-radius: 0.53rem;
-      font-variation-settings: var(--fold-label);
-      letter-spacing: -0.015em;
+      border-radius: 0.625rem;
     }
     [data-app-sidebar] [data-sidebar="menu-button"]:not([data-size^="icon"]) {
       color: var(--sidebar-foreground);
     }
-    [data-app-sidebar]
-      :is(.bg-sidebar-row-active, [data-sidebar="menu-button"][data-active="true"]) {
-      background-color: var(--sidebar-row-active);
+    [data-app-sidebar] .bg-sidebar-row-active:not([data-aleph-lead]) {
+      background: color-mix(in srgb, var(--aleph-selection) 80%, transparent);
       color: var(--sidebar-foreground);
       box-shadow: var(--aleph-tab-shadow);
     }
-    /* A project filter can be active while the conversation is selected.
-       Keep the raised surface for the primary conversation alone. */
     [data-app-sidebar] [data-sidebar="menu-button"][data-active="true"] {
-      background-color: color-mix(in srgb, var(--foreground) 5%, transparent);
-      box-shadow: none;
+      background: color-mix(in srgb, var(--aleph-selection) 62%, transparent);
+      box-shadow: var(--aleph-tab-shadow);
     }
-    [data-app-sidebar] [data-aleph-primary] [data-sidebar-list-row][data-aleph-lead] {
-      border-radius: 0.775rem;
-      background: color-mix(in srgb, var(--aleph-selection) 42%, transparent);
-      box-shadow:
-        inset 0 0 0 1px var(--aleph-rim),
-        0 1px 3px var(--aleph-shadow-ink);
+    /* Leave the wordmark unboxed, even when it is the active page.
+       Preserve the keyboard ring and the actions' independent hover. */
+    [data-app-sidebar] [data-aleph-lead][data-sidebar-list-row] {
+      background: transparent;
+      color: var(--sidebar-foreground);
+      border: 0;
+      &:not(:focus-visible) {
+        box-shadow: none;
+      }
     }
-    [data-app-sidebar] [data-aleph-primary] [data-aleph-lead]:hover {
-      background: color-mix(in srgb, var(--aleph-selection) 74%, transparent);
+    [data-aleph-primary] [data-aleph-lead]:hover > span.truncate {
+      color: var(--foreground);
     }
-    [data-app-sidebar] [data-aleph-primary] [data-aleph-lead][aria-current="page"] {
-      background:
-        linear-gradient(
-          132deg,
-          color-mix(in srgb, var(--aleph-send-rest) 13%, transparent),
-          transparent 51%
-        ),
-        var(--aleph-selection);
-      box-shadow:
-        var(--aleph-rim-shadow),
-        0 5px 12px -5px var(--aleph-cast);
-    }
-    [data-app-sidebar] [data-slot="sidebar-footer"] > :last-child {
-      border-radius: 0.8rem;
-      background: color-mix(in srgb, var(--sidebar-control-surface) 85%, transparent);
+    [data-app-sidebar] [data-slot="sidebar-footer"] [data-sidebar="menu"] {
+      border-radius: 0.9375rem;
+      background: linear-gradient(
+        118deg,
+        color-mix(in srgb, var(--sidebar-control-surface) 73%, transparent),
+        color-mix(in srgb, var(--sidebar-control-surface) 48%, transparent)
+      );
       box-shadow: var(--aleph-rim-shadow);
       backdrop-filter: blur(18px) saturate(112%);
     }
@@ -643,7 +820,7 @@
     @media (min-width: 48rem) {
       [data-app-sidebar][data-slot="sidebar-container"] {
         border: 0;
-        padding: var(--aleph-gap);
+        padding: 0;
         background: transparent;
       }
       [data-sidebar-compact="true"] [data-app-sidebar][data-slot="sidebar-container"] {
@@ -653,7 +830,7 @@
       /* Drag from the gap between panes, not through the timeline scrollbar. */
       [data-app-sidebar] > [data-slot="sidebar-rail"] {
         width: calc(var(--aleph-rail-gap, var(--aleph-gap)) + 4px);
-        inset: var(--aleph-gap) -2px var(--aleph-gap) auto;
+        inset: var(--aleph-gap) calc(-0.5 * var(--aleph-gap)) var(--aleph-gap) auto;
         translate: none;
       }
       [data-aleph-chat-layout] > [data-preview-panel-mode="inline"] > [role="separator"] {
@@ -681,28 +858,17 @@
         background: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
       }
       [data-app-sidebar] > [data-slot="sidebar-inner"] {
-        border-radius: var(--aleph-radius);
-        background:
-          linear-gradient(
-            90deg,
-            var(--aleph-sheen),
-            transparent 3.25%,
-            transparent 97%,
-            var(--aleph-edge)
-          ),
-          color-mix(in srgb, var(--sidebar) 78%, transparent);
-        backdrop-filter: blur(24px) saturate(112%);
-        box-shadow:
-          var(--aleph-rim-shadow),
-          inset 0 0 1px 1px var(--aleph-sheen),
-          0 5px 16px -12px var(--aleph-cast);
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
       }
       [data-slot="sidebar-inset"] {
         height: calc(100dvh - 2 * var(--aleph-gap));
         margin-block: var(--aleph-gap);
         margin-inline-end: var(--aleph-gap);
         border-radius: var(--aleph-radius);
-        box-shadow: var(--aleph-rim-shadow);
+        box-shadow: var(--aleph-pane-light);
         overflow: clip;
       }
       [data-slot="sidebar-inset"]:not([data-slot="sidebar"] ~ [data-slot="sidebar-inset"]),
@@ -719,9 +885,14 @@
         background: transparent;
       }
       [data-aleph-chat-layout] > [data-chat-column]:not([inert]) {
-        background: var(--background);
+        background: linear-gradient(
+          137deg,
+          color-mix(in srgb, var(--background) 94%, transparent),
+          var(--background) 61%,
+          color-mix(in srgb, var(--background) 95%, transparent)
+        );
         border-radius: var(--aleph-radius);
-        box-shadow: var(--aleph-rim-shadow);
+        box-shadow: var(--aleph-pane-light);
         overflow: clip;
       }
       /* Review a result and inspect its handoffs side by side. Keep the
@@ -732,7 +903,7 @@
       [data-aleph-reader] {
         background: var(--background);
         border-radius: var(--aleph-radius);
-        box-shadow: var(--aleph-rim-shadow);
+        box-shadow: var(--aleph-pane-light);
       }
       @container aleph-case (min-width: 56rem) {
         [data-aleph-reader] {
@@ -754,7 +925,7 @@
         [data-aleph-reader]::before {
           border-radius: var(--aleph-radius);
           background: var(--background);
-          box-shadow: var(--aleph-rim-shadow);
+          box-shadow: var(--aleph-pane-light);
         }
         [data-aleph-reader]::after {
           grid-column: 2;
@@ -870,20 +1041,42 @@
       [data-aleph-chat-layout] > [data-preview-panel-mode="inline"] > [data-panel-frame] {
         border-radius: var(--aleph-radius);
         overflow: clip;
-        background:
-          radial-gradient(ellipse 138% 42% at 15% -3%, var(--aleph-cool), transparent 90%),
-          radial-gradient(ellipse 95% 51% at 0% 64%, var(--aleph-warm), transparent),
-          radial-gradient(ellipse 87% 35% at 93% 106%, var(--aleph-sky), transparent),
-          color-mix(in srgb, var(--aleph-panel) 92%, transparent);
-        backdrop-filter: blur(13px) saturate(104%);
+        background: linear-gradient(
+          144deg,
+          color-mix(in srgb, var(--aleph-panel) 57%, transparent),
+          color-mix(in srgb, var(--aleph-panel) 74%, transparent) 38%,
+          color-mix(in srgb, var(--aleph-panel) 52%, transparent)
+        );
         box-shadow:
-          var(--aleph-rim-shadow),
-          inset 1px 1px 4px var(--aleph-sheen);
+          var(--aleph-pane-light),
+          inset 0 0 0 1px var(--aleph-sheen);
       }
     }
 
     [data-right-panel-tabbar] {
       background: transparent;
+    }
+    [data-aleph-chat-layout]
+      [data-right-panel-tab-list]
+      [data-slot="scroll-area-viewport"]
+      > div:has([data-active-tab]) {
+      height: 2.375rem;
+      width: max-content;
+      min-width: 0;
+      margin-block: calc((var(--workspace-topbar-height) - 2.375rem) / 2);
+      background: color-mix(in srgb, var(--foreground) 5%, transparent);
+      border-radius: 0.8125rem;
+      padding-inline: 0.1875rem;
+      gap: 0.125rem;
+    }
+    [data-right-panel-tab-list] [data-active-tab] {
+      height: 2rem;
+      gap: 0.25rem;
+      padding-inline: 0.3125rem 0.4375rem;
+      border-radius: 0.625rem;
+    }
+    [data-right-panel-tab-list] [data-control-size="icon"] {
+      border-radius: 0.5625rem;
     }
     [data-right-panel-tabbar] [data-active-tab="true"]:not([data-selected-tab]) {
       background-color: var(--aleph-selection);
@@ -892,7 +1085,7 @@
     }
     [data-right-panel-surface-content] [data-artifact-gallery] {
       grid-template-columns: repeat(auto-fill, minmax(min(8.5rem, 100%), 1fr));
-      gap: 1.15rem 0.875rem;
+      gap: 1.25rem 0.875rem;
     }
     [data-right-panel-surface-content] [data-artifact-tile] > span:nth-child(2) {
       margin-top: 0.5rem;
@@ -904,29 +1097,60 @@
       letter-spacing: -0.015em;
     }
     [data-artifact-tile] > span:first-child {
-      background: color-mix(in srgb, var(--surface-raised) 66%, transparent);
-      box-shadow: var(--aleph-rim-shadow);
+      aspect-ratio: 1.36;
+      background: linear-gradient(
+        140deg,
+        color-mix(in srgb, var(--surface-raised) 66%, transparent),
+        color-mix(in srgb, var(--surface-raised) 37%, transparent) 79%,
+        color-mix(in srgb, var(--surface-raised) 55%, transparent)
+      );
+      box-shadow:
+        inset 0 1.5px 1.5px var(--aleph-rim),
+        inset 0 0 0 1px var(--aleph-sheen),
+        0 0.5px 1px var(--aleph-shadow-ink),
+        0 5px 10px -6px var(--aleph-cast);
       border-radius: 0.875rem;
     }
     [data-artifact-tile] > span:first-child > span:first-child {
-      inset: 8% 8% 9.5%;
+      inset: 12% 7% 13%;
       border-radius: 0.5rem;
       box-shadow:
         0 0 0 1px var(--aleph-line),
         0 2px 8px var(--aleph-shadow-ink);
     }
-    [data-artifact-tile]:is(:hover, :focus-within) > span:first-child {
-      outline: 1px solid var(--ring);
-      outline-offset: 1px;
+    [data-artifact-tile]:hover > span:first-child {
+      background-color: color-mix(in srgb, var(--surface-raised) 52%, transparent);
+      box-shadow:
+        var(--aleph-rim-shadow),
+        0 5px 14px -5px var(--aleph-cast);
+    }
+    [data-artifact-tile]:has(:focus-visible) > span:first-child {
+      outline: 2px solid var(--ring);
+      outline-offset: 2px;
     }
 
     [data-chat-composer-surface] {
-      background-color: var(--composer-surface);
-      border-color: color-mix(in srgb, var(--input) 79%, transparent);
+      --prompt-light: linear-gradient(
+        110deg,
+        var(--aleph-prompt-warm),
+        var(--aleph-prompt-center) 48%,
+        var(--aleph-prompt-cool)
+      );
+      border: 1px solid transparent;
+      background:
+        linear-gradient(
+            152deg,
+            var(--composer-surface) 63%,
+            color-mix(in srgb, var(--composer-surface) 89%, var(--aleph-prompt-cool))
+          )
+          padding-box,
+        var(--prompt-light) border-box;
       box-shadow: var(--composer-shadow);
     }
     [data-chat-composer-surface]:focus-within {
-      border-color: color-mix(in srgb, var(--input), var(--foreground) 17%);
+      box-shadow:
+        var(--composer-shadow),
+        0 0 0 0.75px color-mix(in srgb, var(--aleph-prompt-center) 60%, transparent);
     }
     [data-chat-composer-footer] [data-chat-provider-model-picker] {
       color: var(--foreground);
@@ -957,6 +1181,18 @@
     [data-chat-composer-footer]
       :is([data-track="composer.send"], [data-track="composer.resume"]):enabled:hover {
       background-color: var(--aleph-send-hover);
+    }
+    [data-aleph-compact-submit] {
+      border-radius: 0.5rem;
+      background: var(--aleph-send);
+      color: var(--aleph-send-ink);
+      &:disabled {
+        opacity: 1;
+        background: var(--aleph-send-rest);
+      }
+      &:enabled:hover {
+        background: var(--aleph-send-hover);
+      }
     }
     [data-aleph-shortcuts] [data-control="ghost"] {
       color: var(--muted-foreground);
@@ -1011,6 +1247,31 @@
     [data-control="secondary"]:enabled:hover {
       background: var(--accent);
     }
+    /* Keep a visible edge on both sides of the toggle. The off thumb
+       remains light, and "on" also moves it to the other side. */
+    [data-slot="switch"] {
+      background-color: #908986;
+      box-shadow: inset 0 0 0 1px var(--aleph-shadow-ink);
+      &[data-size="default"] {
+        --thumb-size: 1.125rem;
+      }
+      &[data-checked]:not([data-mixed]) {
+        background-color: var(--aleph-send);
+      }
+      [data-slot="switch-thumb"] {
+        background: #fffdfa;
+        box-shadow:
+          0 1px 3px #241a183b,
+          inset 0 -0.5px 1px #270f001a;
+      }
+      &:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+      }
+    }
+    &.dark [data-slot="switch"]:not([data-checked]) {
+      background-color: #716f74;
+    }
     [data-aleph-appearance] {
       background: var(--muted);
       box-shadow: inset 0 0 0 1px var(--border);
@@ -1030,6 +1291,9 @@
         0 6px 14px -5px var(--aleph-shadow-ink);
     }
     @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+      [data-slot="sidebar-wrapper"] {
+        background: var(--app-chrome-background);
+      }
       [data-app-sidebar] > [data-slot="sidebar-inner"],
       [data-app-sidebar] [data-slot="sidebar-footer"] > :last-child {
         background: var(--sidebar);

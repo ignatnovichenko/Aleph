@@ -190,7 +190,7 @@ export function useAdaptiveSidebar(viewportWidth: number) {
         )
       : resolveThreadSidebarMaximumWidth(viewportWidth, SIDEBAR_COMPACT_THRESHOLD);
   const defaultWidth = aleph
-    ? Math.min(284, Math.max(232, Math.round(viewportWidth * 0.195)))
+    ? Math.min(278, Math.max(232, Math.round(viewportWidth * (248 / 1440))))
     : resolveInitialFullSidebarWidth(null);
   const shownFullWidth = Math.min(
     maxWidth,

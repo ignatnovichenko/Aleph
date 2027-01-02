@@ -58,10 +58,16 @@ export default function WorkflowThreadPane({
     });
     return <LinkedThread key={surface.id} panelRef={null} surface={surface} visible />;
   }
-  return <ConnectedWorkflowThreadPane threadRef={threadRef} />;
+  return <EmbeddedThreadPane threadRef={threadRef} />;
 }
 
-function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+export function EmbeddedThreadPane({
+  threadRef,
+  onOpenFull,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onOpenFull?: () => void;
+}) {
   const gt = useGT();
   const openThreadPage = useOpenThreadPage();
   const shell = useQuietThreadShell(threadRef);
@@ -75,7 +81,7 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
     missing ? threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId) : null,
   );
   const poppedOut = useThreadPopout(threadRef) !== undefined;
-  const openFull = () => openThreadPage(threadRef);
+  const openFull = onOpenFull ?? (() => openThreadPage(threadRef));
   // The diff panel and the terminal drawer belong to the full thread view, so both lead there.
   const panel: SideChatParentPanel = {
     hostRef: threadRef,

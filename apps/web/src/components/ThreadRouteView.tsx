@@ -11,7 +11,8 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { useColumns } from "../alephColumns/layout";
 
 import ChatView from "./ChatView";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
@@ -38,6 +39,8 @@ import {
   type ThreadRouteRenderState,
   type ThreadRouteTarget,
 } from "../threadRoutes";
+
+const Columns = lazy(() => import("../alephColumns/Columns"));
 
 /**
  * Keeps the family of an open thread the shell leaves out (an older settled thread) in the shell
@@ -293,6 +296,22 @@ export function ThreadRouteView({
     );
   }
 
+  const columns = useColumns(target.kind === "server" ? target.threadRef : null);
+  if (
+    columns &&
+    target.kind === "server" &&
+    !poppedOut &&
+    !redirect &&
+    (renderState === "ready" || renderState === "loading") &&
+    !offShellBlocked &&
+    !hiddenByTagFilter
+  ) {
+    view = (
+      <Suspense fallback={null}>
+        <Columns origin={target.threadRef} layout={columns} />
+      </Suspense>
+    );
+  }
   return (
     <SidebarInset
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"

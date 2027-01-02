@@ -70,6 +70,7 @@ export function SidebarThreadHeader({
       <div className="isolate flex items-center gap-1">
         <SidebarCompactSearch />
         <div
+          data-sidebar-search-row=""
           className={cn(
             "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground",
             productSurface("sidebarProjects") === "upcomputer" && SIDEBAR_SEARCH_ROW_TEXT,

@@ -11,6 +11,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useMessages, type M } from "gt-react";
 
 import { BlankWorkspacePage } from "../components/BlankWorkspacePage";
+import { ConversationEntry } from "../alephLocal/ConversationEntry";
 import { Empty } from "../components/ui/empty";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../components/ui/sidebar";
 import { SIDEBAR_AFTER_SEARCH_GAP, SIDEBAR_MENU_SCOPE } from "../sidebarMetrics/sidebarMetrics";
@@ -85,6 +86,7 @@ export function ProductSidebarNavigation() {
   return (
     <div className={cn(SIDEBAR_AFTER_SEARCH_GAP, SIDEBAR_MENU_SCOPE)}>
       <SidebarMenu>
+        {import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" && <ConversationEntry />}
         {items.map((item) => {
           const Icon = item.icon;
           const Accessory = item.accessory;

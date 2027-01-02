@@ -1,4 +1,6 @@
 import { createPortal } from "react-dom";
+import { joinColumn } from "../../../../apps/web/src/alephColumns/layout.ts";
+import { useThreadRouteRef } from "../../../../apps/web/src/hooks/useThreadRouteTarget.ts";
 import type { SidebarSectionSlots } from "../../../../apps/web/src/product/WebFeature.ts";
 import { useProject } from "../../../../apps/web/src/state/entities.ts";
 import { useVisibleWorkProject } from "../aleph/WorkPosition.tsx";
@@ -774,6 +776,7 @@ export function BotRow({
   const [previews] = useBotMessagePreviews();
   const isPrincipal = !!principal && import.meta.env.VITE_ALEPH_DISTRIBUTION === "1";
   const conversations = useConversationControls({ environmentId, bot });
+  const currentlyOpen = useThreadRouteRef();
   const route = useParams({ strict: false });
   const inBranch =
     route.environmentId === environmentId &&
@@ -981,6 +984,14 @@ export function BotRow({
                   "group-data-[dragging]/menu-item:bg-sidebar group-data-[dragging]/menu-item:bg-linear-to-b group-data-[dragging]/menu-item:from-sidebar-row-active group-data-[dragging]/menu-item:to-sidebar-row-active group-data-[dragging]/menu-item:opacity-100 group-data-[dragging]/menu-item:shadow-lg",
                 )}
                 onClick={(event) => {
+                  if (
+                    event.altKey &&
+                    isRowEvent(event) &&
+                    currentlyOpen &&
+                    conversations.supported &&
+                    joinColumn(currentlyOpen, scopeThreadRef(environmentId, bot.threadId))
+                  )
+                    return;
                   if (isRowEvent(event)) onOpen();
                 }}
                 onDoubleClick={(event) => {

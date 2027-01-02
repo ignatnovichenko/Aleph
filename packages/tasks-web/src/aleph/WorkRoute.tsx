@@ -1,9 +1,9 @@
 import { useCanGoBack, useLocation, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { readCapture, dropCapture } from "../../../../apps/web/src/lib/alephCapture.ts";
 import { useGT } from "gt-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { Bot } from "@t3tools/tasks-contracts/v1";
+import { alephAgentName, type Bot } from "@t3tools/tasks-contracts/v1";
 import { usePrimaryEnvironmentId } from "../../../../apps/web/src/state/environments.ts";
 import { useEnvironmentSessionId } from "../../../../apps/web/src/state/session.ts";
 import { useBots, botPage } from "../bots/botData.tsx";
@@ -75,6 +75,16 @@ function WorkRouteContent({
   const [capture] = useState(() => readCapture(token));
   const gt = useGT();
   const { bots, loaded, failed } = useBots(environmentId);
+  const directory = useMemo(
+    () =>
+      import.meta.env.VITE_ALEPH_DISTRIBUTION === "1"
+        ? bots.map((bot) => {
+            const name = alephAgentName(bot);
+            return name === bot.agent.name ? bot : { ...bot, agent: { ...bot.agent, name } };
+          })
+        : bots,
+    [bots],
+  );
   const tabs = useWorkTabs();
   const canGoBack = useCanGoBack();
   const navigate = useNavigate();
@@ -114,7 +124,7 @@ function WorkRouteContent({
       desktop={desktop}
       capture={capture?.environmentId === environmentId && page === "workspaces" ? capture : null}
       environmentId={environmentId}
-      bots={bots}
+      bots={directory}
       close={close}
       chat={chat}
       settings={(bot) => void navigate(botPage(environmentId, { bot: bot.agent.id }))}

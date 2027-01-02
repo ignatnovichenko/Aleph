@@ -20,7 +20,8 @@ export function alephConversationTitle(
 ) {
   if (topic && title === "New thread")
     return topic.parentId ? m(msg("New branch")) : m(msg("New conversation"));
-  return principal && (title === m(msg("Lead agent")) || title === "Lead agent")
+  return principal &&
+    (title === m(msg("Lead agent")) || title === "Lead agent" || title === "Главный агент")
     ? m(msg("Aleph"))
     : title;
 }

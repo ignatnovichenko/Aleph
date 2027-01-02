@@ -1228,6 +1228,7 @@ export function notificationChildThreadId(
     case "background_task":
     case "system":
     case "memory":
+    case "aleph_swarm":
     case "bot_mention":
       return undefined;
     default:

@@ -84,11 +84,21 @@ export function useUrgentRequests(
   const gt = useGT();
   const threads = useMemo(() => {
     const seen = new Set<string>();
+    // The host and the person doing the work can both show activity.
+    // Each pending decision, however, has a single inbox entry.
+    const workers = new Set(
+      bots.flatMap((b) =>
+        (b.swarmActivity ?? []).filter((s) => s.participant).map((s) => s.worker),
+      ),
+    );
     return bots.flatMap((bot) => {
       const chats = [bot, ...(bot.conversations ?? []).map((chat) => conversationBot(bot, chat))];
       return [
         ...chats.map((chat) => ({ id: chat.threadId, bot: chat })),
         ...(bot.activeTaskRunThreadIds ?? []).map((id) => ({ id, bot })),
+        ...(bot.swarmActivity ?? [])
+          .filter((s) => s.participant || !workers.has(s.worker))
+          .map((s) => ({ id: s.worker, bot })),
       ].flatMap(({ id, bot: owner }) => {
         if (seen.has(id)) return [];
         seen.add(id);
@@ -96,6 +106,7 @@ export function useUrgentRequests(
           {
             id,
             bot: owner,
+            swarm: owner.swarmActivity?.find((s) => s.worker === id),
             atom: environmentThreadShells.threadShellAtom(scopeThreadRef(environmentId, id)),
           },
         ];
@@ -112,8 +123,9 @@ export function useUrgentRequests(
   const get = useCallback(
     () =>
       JSON.stringify(
-        threads.flatMap(({ atom, bot, id }, i) => {
+        threads.flatMap(({ atom, bot, id, swarm }, i) => {
           const shell = appAtomRegistry.get(atom);
+          if (!shell && swarm?.waiting) return [[i, "input", bot.agent.updatedAt]];
           if (!shell || shell.archivedAt || shell.deletedAt || shell.projectId !== projectId)
             return [];
           const request = shell.hasPendingApprovals
@@ -138,7 +150,9 @@ export function useUrgentRequests(
   );
   const state = useSyncExternalStore(subscribe, get, emptySnapshot);
   const result: Row[] = [];
-  const talking = new Set<string>();
+  const talking = new Set<string>(
+    bots.filter((b) => b.swarmActivity?.some((s) => !s.waiting)).map((b) => b.agent.id),
+  );
   for (const [index, request, stamp] of JSON.parse(state) as Array<
     [number, NonNullable<Row["request"]> | "running", string]
   >) {

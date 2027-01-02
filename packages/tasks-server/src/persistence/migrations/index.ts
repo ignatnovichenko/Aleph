@@ -1,3 +1,4 @@
+import { AlephSwarmsMigration } from "./074_AlephSwarms.ts";
 import { AlephConversationsMigration } from "./073_AlephConversations.ts";
 import { AlephRosterReceiptsMigration } from "./072_AlephRosterReceipts.ts";
 import { AlephTeamInputsMigration } from "./071_AlephTeamInputs.ts";
@@ -208,5 +209,6 @@ export const TASK_MIGRATION_CONTRIBUTION = {
     { version: 71, name: "AlephTeamInputs", run: AlephTeamInputsMigration },
     { version: 72, name: "AlephRosterReceipts", run: AlephRosterReceiptsMigration },
     { version: 73, name: "AlephConversations", run: AlephConversationsMigration },
+    { version: 74, name: "AlephSwarms", run: AlephSwarmsMigration },
   ],
 } as const;

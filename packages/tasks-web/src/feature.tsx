@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useImperativeHandle, useSyncExternalStore } from "react";
 import {
   BotIcon,
   LayersIcon,
@@ -10,7 +10,7 @@ import {
   SquareCheckIcon,
   UserIcon,
 } from "lucide-react";
-import { msg } from "gt-react";
+import { msg, useGT } from "gt-react";
 
 // The pure host module, not the web extension API: the product entry imports
 // this file while the connection runtime is still initializing, so nothing here
@@ -149,6 +149,27 @@ function BotEmptyChatSlot(props: ExperimentalWebEmptyChatProps) {
   );
 }
 
+export type { SwarmHandle, SwarmSend } from "./bots/SwarmChooser.tsx";
+const LazySwarmChooser = lazy(() => import("./bots/SwarmChooser.tsx"));
+function SwarmLoading(props: import("./bots/SwarmChooser.tsx").SwarmChooserProps) {
+  const gt = useGT();
+  useImperativeHandle(props.handle, () => ({
+    send: {
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      submit: () => Promise.reject(new Error(gt`Wait for the swarm settings to load.`)),
+    },
+  }));
+  return props.normal;
+}
+export function SwarmChooser(props: import("./bots/SwarmChooser.tsx").SwarmChooserProps) {
+  return (
+    <Suspense fallback={<SwarmLoading {...props} />}>
+      <LazySwarmChooser {...props} />
+    </Suspense>
+  );
+}
+const LazySwarmCard = lazy(() => import("./bots/SwarmCard.tsx"));
 const LazyBotMentionNotificationCard = lazy(() =>
   import("./bots/BotMentionNotificationCard.tsx").then((module) => ({
     default: module.BotMentionNotificationCard,
@@ -156,6 +177,12 @@ const LazyBotMentionNotificationCard = lazy(() =>
 );
 
 function BotMentionNotificationCardSlot(props: ExperimentalWebNotificationCardProps) {
+  if (props.notification.source.kind === "aleph_swarm")
+    return (
+      <Suspense fallback={null}>
+        <LazySwarmCard {...props} />
+      </Suspense>
+    );
   return (
     <Suspense fallback={null}>
       <LazyBotMentionNotificationCard {...props} />
@@ -245,7 +272,7 @@ export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
   composerRecipients: (context) => botRecipients?.botComposerRecipients(context) ?? [],
   subscribeComposerRecipients: subscribeBotRecipients,
   notificationCard: {
-    kinds: ["bot_mention"],
+    kinds: ["bot_mention", "aleph_swarm"],
     component: BotMentionNotificationCardSlot,
   },
   sidebarSection: SidebarBots,

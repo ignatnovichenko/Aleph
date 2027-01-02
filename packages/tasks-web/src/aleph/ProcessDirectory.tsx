@@ -322,7 +322,9 @@ export default function ProcessDirectory(props: Props) {
     } else if (row.bot) assign(row.bot.agent.id, row, row.lane === "running");
     if (row.process && row.lane === "running") activeMethods.add(row.process.method.id);
   }
-  for (const bot of bots) if (bot.latestTaskRun?.status === "running") active.add(bot.agent.id);
+  for (const bot of bots)
+    if (bot.latestTaskRun?.status === "running" || bot.swarmActivity?.some((s) => !s.waiting))
+      active.add(bot.agent.id);
   const [activityFilter, filterBy] = useWorkChoice<"all" | "live" | "attention">(
     "show-by-activity",
     "all",

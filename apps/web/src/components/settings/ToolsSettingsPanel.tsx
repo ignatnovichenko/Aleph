@@ -52,6 +52,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { SharedTools } from "../../alephLocal/SharedTools";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
   agentMcpServerList,
@@ -291,6 +292,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           />
         );
       })}
+      {canEdit && !addLockedReason && <SharedTools environmentId={environmentId} />}
       <McpServerRows
         environmentId={environmentId}
         configs={configs}
@@ -1063,10 +1065,14 @@ function AgentMcpServerRows({
       id="agent-mcp-servers"
       title={gt`Found in your agents`}
       description={
-        <T>
-          Servers from your agents' own configs. Adding one copies it to Up.computer without
-          changing their files.
-        </T>
+        import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" ? (
+          gt`Add an existing server to Aleph without changing its local configuration.`
+        ) : (
+          <T>
+            Servers from your agents' own configs. Adding one copies it to Up.computer without
+            changing their files.
+          </T>
+        )
       }
       headerAction={filter}
     >

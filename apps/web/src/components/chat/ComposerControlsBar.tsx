@@ -1,3 +1,5 @@
+import { SwarmChooser, type SwarmHandle } from "@t3tools/tasks-web/feature";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatComposerProps } from "./ChatComposer";
 import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -93,6 +95,7 @@ export function ComposerControlsBar(props: {
   providerSetupTarget?: ProviderDriverKind | undefined;
   /** UpComputer: render the whole footer in V1's layout around these controls. */
   upComputerFooter?: {
+    readonly swarm?: { threadId: ThreadId; projectId: ProjectId; handle: React.Ref<SwarmHandle> };
     readonly attach: { input: ReactNode; open: () => void } | null;
     readonly primaryActions: ReactNode;
     readonly compact?: boolean;
@@ -299,7 +302,21 @@ export function ComposerControlsBar(props: {
       <UpComputerComposerFooter
         providerManagesAccess={cloudPermissions}
         attach={upComputerFooter.attach}
-        modelPicker={composerModelPicker}
+        modelPicker={
+          upComputerFooter.swarm ? (
+            <SwarmChooser
+              {...upComputerFooter.swarm}
+              environmentId={environmentId}
+              current={selectedModelSelection}
+              entries={providerInstanceEntries}
+              options={modelOptionsByInstance}
+              busy={isSendBusy}
+              normal={composerModelPicker}
+            />
+          ) : (
+            composerModelPicker
+          )
+        }
         providerUnavailableControl={showProviderUnavailable ? providerUnavailableControl : null}
         runtimeMode={compatibleRuntimeMode}
         runtimeModeOptions={compatibleRuntimeModeOptions}

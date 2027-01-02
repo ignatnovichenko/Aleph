@@ -1330,7 +1330,10 @@ export type BrowserCommand =
       values: { id: string; value: string }[];
     };
 
+export type * from "./alephLocal.ts";
+
 export interface DesktopBridge {
+  readonly alephLocal?: import("./alephLocal.ts").AlephLocalBridge;
   alephBrowser?: (command: BrowserCommand) => Promise<BrowserSnapshot>;
   onAlephBrowser?: (listen: (value: BrowserSnapshot) => void) => () => void;
   readExcelSelection?: (
@@ -1494,6 +1497,11 @@ export interface DesktopBridge {
   onMenuAction: (listener: (action: string) => void) => () => void;
   onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => () => void;
   onQuitShortcut: (listener: (event: QuitShortcutHintEvent) => void) => () => void;
+  /** Provided only by the primary Linux window that owns custom controls. */
+  readonly alephCaption?: {
+    act: (action: "minimize" | "toggle-maximize" | "close") => void;
+    onChange: (listener: (mode: "normal" | "maximized" | "fullscreen") => void) => () => void;
+  };
   getWindowFullscreenState: () => boolean;
   /** Hears the main window, or only the thread pop-out `threadPopoutName`. */
   onWindowFullscreenStateChange: (

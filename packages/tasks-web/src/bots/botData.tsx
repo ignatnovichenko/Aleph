@@ -1,5 +1,5 @@
 import { topBotStatus } from "@t3tools/tasks-client/bots/botStatus";
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { describeError } from "@t3tools/client-runtime/errors";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -316,10 +316,10 @@ export function botPage(
 
 export { isBotAgent };
 
-/**
- * The bot's shape character. Portraits are hidden for now, so every bot draws its character,
- * and a bot that never chose a look draws the one its id derives.
- */
+/** Only the chosen lead in the current project carries the Aleph mark.
+ * The agent editor and other projects retain their own characters. */
+export const AlephPrincipalId = createContext<string | null>(null);
+
 export function BotAvatar({
   id,
   appearance,
@@ -331,6 +331,11 @@ export function BotAvatar({
   readonly state: BotCharacterState;
   readonly size: number;
 }) {
+  if (useContext(AlephPrincipalId) === id) {
+    return (
+      <span aria-hidden data-aleph-agent-mark={state} style={{ width: Math.round(size * 1.2) }} />
+    );
+  }
   return (
     <ConfigurableBotCharacter
       appearance={appearance ?? defaultBotAppearance(id)}
@@ -350,7 +355,10 @@ const noRequest = () => null;
  * the shells of the runs the bot list names, and re-renders only when the answer changes.
  */
 function useBotTaskRunRequest(environmentId: EnvironmentId, bot: Bot | undefined) {
-  const key = (bot?.activeTaskRunThreadIds ?? []).join("\n");
+  const key = [
+    ...(bot?.activeTaskRunThreadIds ?? []),
+    ...(bot?.swarmActivity ?? []).map((s) => s.worker),
+  ].join("\n");
   const atoms = useMemo(
     () =>
       (key ? key.split("\n") : []).map((threadId) =>
@@ -431,5 +439,8 @@ export function useBotStatus(environmentId: EnvironmentId, bot: Bot | undefined)
       lastVisitedAt,
     }),
     taskRunRequest,
+    bot?.swarmActivity?.length
+      ? { kind: bot.swarmActivity.some((s) => s.waiting) ? "input" : "working", detail: null }
+      : null,
   );
 }

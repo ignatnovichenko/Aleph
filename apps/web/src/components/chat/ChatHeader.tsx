@@ -15,6 +15,7 @@ import {
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useChatBot } from "@t3tools/tasks-web/feature";
 import { alephConversationTitle } from "../../alephPrincipal";
+import { ColumnButton } from "../../alephColumns/ColumnButton";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import { ChevronDownIcon } from "lucide-react";
 import {
@@ -506,6 +507,9 @@ export const ChatHeader = memo(function ChatHeader({
           />
         ) : null}
       </WorkspaceBreadcrumb>
+      {import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" && isServerThread && onNewThreadInProject ? (
+        <ColumnButton origin={activeThreadRef} />
+      ) : null}
       {projectAfterTitle && isServerThread ? (
         <ProductChatHeaderAccessory
           environmentId={activeThreadEnvironmentId}

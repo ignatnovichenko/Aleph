@@ -305,7 +305,7 @@ export function startAppServices(): AppRouter {
 
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);
-    syncDocumentWindowControlsOverlayClass();
+    if (!window.desktopBridge?.alephCaption) syncDocumentWindowControlsOverlayClass();
     syncDocumentSidebarVibrancy(navigator.platform);
   }
 
