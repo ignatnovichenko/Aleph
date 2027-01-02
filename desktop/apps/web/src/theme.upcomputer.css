@@ -1,0 +1,215 @@
+/* Up.computer theme tokens that are not color roles. Colors live in the
+ * palette (packages/shared/src/upcomputerTheme.ts); this file sets existing
+ * upstream variables, scoped to the theme id so upstream themes and the stock
+ * look stay untouched, and the composer tokens below. */
+
+/* The composer look of the `composerFooter` and `composerContextRow`
+ * surfaces (`composerFooter/composerLookStyles.ts`,
+ * `composerContextRow/contextRowStyles.ts`), which read every color from
+ * here. Any theme derives them from its own tokens, as upstream's composer
+ * does: the card is the raised surface in dark (upstream's
+ * `--chat-composer-glass-surface`), separators and the send button are the
+ * theme's ink. Separators are not the theme's border: some themes draw it
+ * darker than their raised surface. The Up.computer theme pins V1's values
+ * below. Shadow ink and bevels are V1's in every theme: they are lighting,
+ * not a theme color. */
+:root {
+  --composer-surface: var(--card);
+  --composer-shadow: 0 4px 14.4px rgb(9 9 9 / 3.5%);
+  /* Controls at rest, and on hover, while open or pressed. */
+  --composer-muted: var(--muted-foreground);
+  --composer-bright: var(--foreground);
+  --composer-separator: color-mix(in srgb, var(--foreground) 35%, transparent);
+  --composer-placeholder: color-mix(in oklab, var(--contrast-muted-foreground) 35%, transparent);
+  /* The send button when a click would send, and when it would not (at 40% opacity). */
+  --composer-send: var(--foreground);
+  --composer-send-idle: color-mix(in srgb, var(--foreground) 27%, var(--composer-surface));
+  --composer-send-foreground: var(--composer-surface);
+  --composer-send-shadow:
+    inset 0 -1px 1px rgb(255 255 255 / 20%), inset 0 1px 1px rgb(255 255 255 / 20%);
+
+  @variant dark {
+    --composer-surface: var(--surface-raised);
+    --composer-shadow:
+      inset -1px -1px 1px color-mix(in srgb, var(--foreground) 6%, transparent),
+      inset 1px 1px 1px color-mix(in srgb, var(--foreground) 12%, transparent),
+      0 4px 14.4px rgb(9 9 9 / 8%);
+    --composer-separator: color-mix(in srgb, var(--foreground) 12%, transparent);
+    --composer-send: color-mix(in srgb, var(--foreground) 85%, var(--composer-surface));
+    --composer-send-idle: var(--composer-send);
+    --composer-send-shadow: inset 0 -1px 1px rgb(0 0 0 / 17%), inset 0 1px 1px rgb(255 255 255);
+  }
+}
+
+/* V1's composer, exactly: its grey send button in light, and in dark its
+ * #1e1e1e card, white text tones and white separators (its dark border, which
+ * on this canvas is the palette's border too). */
+html[data-theme-id="upcomputer"] {
+  --composer-send: #222222;
+  --composer-send-idle: #c4c4c4;
+  --composer-send-foreground: #ffffff;
+
+  @variant dark {
+    --composer-surface: #1e1e1e;
+    --composer-shadow:
+      inset -1px -1px 1px rgb(255 255 255 / 6%), inset 1px 1px 1px rgb(255 255 255 / 12%),
+      0 4px 14.4px rgb(9 9 9 / 8%);
+    --composer-muted: rgb(255 255 255 / 50%);
+    --composer-bright: rgb(255 255 255 / 86%);
+    --composer-separator: rgb(255 255 255 / 6%);
+    --composer-send: #d4d4d4;
+    --composer-send-idle: #d4d4d4;
+    --composer-send-foreground: #171717;
+  }
+}
+
+html[data-theme-id="upcomputer"] {
+  /* The Up.computer look has no fractal-noise grain on its surfaces. */
+  --surface-grain: none;
+}
+
+/* Sidebar text and icons are black or white ink with alpha, not greys, so over
+ * the translucent desktop sidebar they take the material's tint. `:root` outranks
+ * index.css's `html[data-theme-id] [data-app-sidebar]`, which is declared later. */
+:root[data-theme-id="upcomputer"] [data-app-sidebar] {
+  --sidebar-foreground: rgb(0 0 0 / 88%);
+  --sidebar-muted-foreground: rgb(0 0 0 / 70%);
+  --sidebar-icon-color: rgb(0 0 0 / 60%);
+
+  @variant dark {
+    --sidebar-foreground: rgb(255 255 255 / 95%);
+    --sidebar-muted-foreground: rgb(255 255 255 / 85%);
+    --sidebar-icon-color: rgb(255 255 255 / 80%);
+  }
+}
+
+/* Sidebar vibrancy, with V1's values. The macOS desktop window paints native
+ * vibrancy behind the page (`apps/desktop/src/window/UpcomputerWindowVibrancy.ts`),
+ * and `sidebarVibrancy/sidebarVibrancy.ts` marks the document there. Only with
+ * this theme, and only while the app's sidebar is mounted, the page lets it show
+ * through the sidebar: html and body drop their opaque chrome (the boot script
+ * and the theme set it inline, hence `!important`), and the sidebar wears V1's
+ * tint: white 25% in light, the #131313 canvas at 34% in dark. Rows and
+ * borders are V1's black or white ink with alpha: the sidebar border token at
+ * 10%, and the outer edge at V1's fainter 4% (light) and 3% (dark). Text is the
+ * sidebar's ink above. Legibility leans on the native material, as it did in V1. The
+ * chat area and every other surface keep their own opaque backgrounds. Another
+ * theme drops the whole block, so the page paints opaque again at once, and
+ * coming back restores it. */
+html.electron[data-upcomputer-sidebar-vibrancy][data-theme-id="upcomputer"]:has([data-app-sidebar]),
+html.electron[data-upcomputer-sidebar-vibrancy][data-theme-id="upcomputer"]:has([data-app-sidebar])
+  body {
+  background: transparent !important;
+}
+
+html.electron[data-upcomputer-sidebar-vibrancy][data-theme-id="upcomputer"] [data-app-sidebar] {
+  --sidebar-border: rgb(0 0 0 / 10%);
+  --sidebar-row-hover: rgb(0 0 0 / 5%);
+  --sidebar-row-active: var(--sidebar-row-hover);
+  --sidebar-row-selected: var(--sidebar-row-hover);
+  --sidebar-control-surface: var(--sidebar-row-hover);
+  border-color: rgb(0 0 0 / 4%);
+
+  @variant dark {
+    --sidebar-border: rgb(255 255 255 / 10%);
+    --sidebar-row-hover: rgb(255 255 255 / 7%);
+    border-color: rgb(255 255 255 / 3%);
+  }
+}
+
+/* V1's `.upcomputer-sidebar-glass`, on the same element, without its backdrop
+ * filter: that cannot sample the native material behind the transparent page,
+ * so it changed no pixel and only re-ran on every repaint of the sidebar. */
+html.electron[data-upcomputer-sidebar-vibrancy][data-theme-id="upcomputer"]
+  [data-app-sidebar]
+  [data-slot="sidebar-inner"] {
+  background-color: rgb(255 255 255 / 25%);
+
+  @variant dark {
+    background-color: color-mix(in srgb, var(--background) 34%, transparent);
+  }
+}
+
+/* The compact undo tile floats over the column on the sidebar's opaque colour, which
+ * reads as a patch over the material. Here it keeps only the control tint, like the pill. */
+html.electron[data-upcomputer-sidebar-vibrancy][data-theme-id="upcomputer"]
+  [data-app-sidebar]
+  [data-sidebar-compact-motion] {
+  background-color: transparent;
+}
+
+/* Nothing in the translucent sidebar animates: no status pulses, spinners or
+ * hover fades. Drag and drop keeps its motion (dnd-kit sets it inline while a
+ * row moves) and the drag label keeps its one-step reveal. */
+html.electron[data-upcomputer-sidebar-vibrancy][data-theme-id="upcomputer"]
+  [data-app-sidebar]
+  [data-slot="sidebar-inner"]
+  *:not(.sidebar-drag-boundary-label) {
+  animation: none;
+}
+
+html.electron[data-upcomputer-sidebar-vibrancy][data-theme-id="upcomputer"]
+  [data-app-sidebar]
+  [data-slot="sidebar-inner"]
+  *:not([style*="transition"]) {
+  transition: none;
+}
+
+/*
+ * Upstream's outline buttons and select triggers draw a plain 1px border like the light
+ * composer card, with no drop shadow or inset highlight. Focus keeps its ring, and states
+ * that recolour the border keep it: a destructive button's hover and press, a select's
+ * focus and invalid value.
+ */
+html[data-theme-id="upcomputer"]
+  :is(
+    .border-input.bg-popover:not(.text-destructive-foreground:is(:hover, [data-pressed])),
+    [data-slot="select-trigger"].border-input:not(:focus-visible, [aria-invalid="true"])
+  ) {
+  border-color: var(--border);
+}
+html[data-theme-id="upcomputer"]
+  :is(.border-input.bg-popover, [data-slot="select-trigger"].border-input):not(:focus-visible) {
+  box-shadow: none;
+}
+html[data-theme-id="upcomputer"]
+  :is(.border-input.bg-popover, [data-slot="select-trigger"].border-input)::before {
+  box-shadow: none;
+}
+/* Small select triggers round like the buttons beside them. */
+html[data-theme-id="upcomputer"] [data-slot="select-trigger"].rounded-md {
+  border-radius: var(--control-radius);
+}
+/* Segmented controls: the same plain frame, and the picked segment has no shadow. */
+html[data-theme-id="upcomputer"] [data-slot="toggle-group"][data-variant="segmented-outline"] {
+  border-color: var(--border);
+}
+html[data-theme-id="upcomputer"]
+  [data-slot="toggle-group"][data-variant^="segmented"]
+  > [data-pressed]:not(:focus-visible) {
+  box-shadow: none;
+}
+
+/* Status pulses and pings run only while on screen and the window is visible.
+ * Components that carry the attribute register with observeVisibleAnimation. */
+[data-visible-animation] {
+  animation-play-state: var(--visible-animation-state, paused);
+}
+
+/* The computer page's load scale (`computerPage/`), from room to spare to full. Its bars, disk
+ * gauge and CPU and memory scales mix these steps at runtime. */
+[data-computer-page] {
+  --s0: oklch(0.72 0.145 160);
+  --s1: oklch(0.77 0.15 138);
+  --s2: oklch(0.8 0.155 84);
+  --s3: oklch(0.7 0.18 47);
+  --s4: oklch(0.6 0.21 22);
+
+  @variant dark {
+    --s0: oklch(0.7 0.14 160);
+    --s1: oklch(0.76 0.15 138);
+    --s2: oklch(0.81 0.15 84);
+    --s3: oklch(0.71 0.17 47);
+    --s4: oklch(0.64 0.2 22);
+  }
+}

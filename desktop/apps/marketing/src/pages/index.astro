@@ -1,0 +1,144 @@
+---
+/**
+ * The home page: a white page with the headline in the middle, the app playing
+ * in a window that floats over the meadow painting, then what the app does,
+ * posts from X and the downloads.
+ */
+import Butterfly from "../components/Butterfly.astro";
+import AppDemo from "../components/home/AppDemo.astro";
+import Bento from "../components/home/Bento.astro";
+import Closing from "../components/home/Closing.astro";
+import HeroCopy from "../components/home/HeroCopy.astro";
+import Meadow from "../components/home/Meadow.astro";
+import XPosts from "../components/home/XPosts.astro";
+import HomeLayout from "../layouts/HomeLayout.astro";
+import { SOFTWARE_APPLICATION_STRUCTURED_DATA } from "../lib/site";
+---
+
+<HomeLayout
+  title="Up.computer · Free, open-source app for the agent CLIs you already use"
+  description="Regularly synced T3 Code fork with bots and a task-driven orchestration layer."
+  structuredData={SOFTWARE_APPLICATION_STRUCTURED_DATA}
+>
+  <section class="hero">
+    <div class="home-container">
+      <HeroCopy />
+      <div class="stage">
+        <div class="stage-art">
+          <Meadow eager alive sizes="(max-width: 1316px) 100vw, 1302px" />
+          <div class="cast"></div>
+        </div>
+        <div class="stage-inner">
+          <div class="window"><AppDemo /><Butterfly perches={[0.42, 0.29, 0.17]} /></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="home-section">
+    <div class="home-container">
+      <header class="head">
+        <h2 class="home-h2">More than a chat window.</h2>
+      </header>
+      <Bento />
+    </div>
+  </section>
+
+  <section class="home-section">
+    <div class="home-container">
+      <header class="head">
+        <h2 class="home-h2">What people say on X.</h2>
+      </header>
+      <XPosts />
+    </div>
+  </section>
+
+  <Closing />
+</HomeLayout>
+
+<style>
+  .hero {
+    padding-top: clamp(40px, 7vw, 88px);
+  }
+
+  .stage {
+    position: relative;
+    margin-top: clamp(36px, 5vw, 60px);
+    --round: 24px;
+    --top: clamp(20px, 5vw, 64px);
+    --side: clamp(12px, 2.8vw, 48px);
+    --bottom: clamp(56px, 6vw, 72px);
+  }
+
+  /* Only the painting is cut to the frame, so the butterfly can cross it.
+     `clip`, not `hidden`: hidden would become the scroller of the painting's drift. */
+  .stage-art {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--round);
+    overflow: clip;
+    container-type: size;
+  }
+
+  /* A hairline of shade holds the edge where the clouds are as light as the page. */
+  .stage-art::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px rgba(16, 44, 80, 0.07);
+  }
+
+  /* The window's shadow, in the window's place: it falls on the painting only,
+     never past the frame onto the page. */
+  .cast {
+    position: absolute;
+    inset: var(--top) max(var(--side), 50% - 550px + var(--side)) var(--bottom);
+    border-radius: 12px;
+    box-shadow:
+      0 22px 44px -14px rgba(16, 44, 30, 0.42),
+      0 50px 90px -36px rgba(16, 44, 30, 0.4);
+  }
+
+  .window {
+    position: relative;
+  }
+
+  .stage-inner {
+    position: relative;
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: var(--top) var(--side) var(--bottom);
+  }
+
+  .head {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin-bottom: clamp(28px, 4vw, 48px);
+  }
+
+  @media (min-width: 1100px) {
+    .stage {
+      --side: 48px;
+    }
+  }
+
+  /* The demo is a phone here (AppDemo.astro), with a shadow of its own. */
+  @media (max-width: 760px) {
+    .window {
+      max-width: 390px;
+      margin: 0 auto;
+    }
+
+    .cast {
+      display: none;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .stage {
+      --round: 18px;
+    }
+  }
+</style>

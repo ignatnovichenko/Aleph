@@ -1,0 +1,32 @@
+---
+/** The headline, one line of text and the download buttons. */
+import DownloadButtons from "./DownloadButtons.astro";
+---
+
+<div class="hero-copy">
+  <h1 class="home-h1">Free, open-source app for the agent CLIs you already use</h1>
+  <p class="home-lead">
+    Regularly synced T3 Code fork with bots and a task-driven orchestration layer.
+  </p>
+  <DownloadButtons placement="homepage_hero" />
+</div>
+
+<style>
+  .hero-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+    text-align: center;
+  }
+
+  .hero-copy h1 {
+    max-width: 13.5em;
+    text-wrap: balance;
+  }
+
+  .hero-copy .home-lead {
+    max-width: 640px;
+    text-wrap: balance;
+  }
+</style>

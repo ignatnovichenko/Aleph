@@ -1,0 +1,20 @@
+{
+  "name": "@upcomputer/marketing",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@t3tools/shared": "workspace:*",
+    "astro": "^7.2.8",
+    "posthog-js": "^1.407.2"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.10",
+    "typescript": "~6.0.3"
+  }
+}

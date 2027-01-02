@@ -1,0 +1,20 @@
+---
+/** What bots are for: the greeting, what they do, what you decide, what they make, and other bots beside them. */
+import Choices from "../components/bots/landing/Choices.astro";
+import Compare from "../components/bots/landing/Compare.astro";
+import Examples from "../components/bots/landing/Examples.astro";
+import Opening from "../components/bots/landing/Opening.astro";
+import Closing from "../components/home/Closing.astro";
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout
+  title="Bots · Up.computer"
+  description="Tell it once, ask it from any other chat, let it start without you. You decide which model answers, what it remembers and where it runs. Free and open source."
+>
+  <Opening />
+  <Choices />
+  <Examples />
+  <Compare />
+  <Closing placement="bots_final_cta" />
+</Layout>

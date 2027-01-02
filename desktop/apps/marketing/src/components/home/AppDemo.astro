@@ -1,0 +1,2978 @@
+---
+/**
+ * The app playing by itself in its light theme (app-demo.ts), at the app's own sizes under a `zoom`:
+ * the desktop window, and below 760px the phone app. Without JS or motion it rests on STATIC_STEP.
+ */
+import { botColors, botShapes } from "../../data/botCatalog";
+import { CHAPTERS, STATIC_STEP, inSteps, planDay } from "../../scripts/app-demo-steps";
+
+/** A part that shows only in some steps, such as "2-4,8,11-". */
+const on = (steps: string) => ({
+  "data-on": steps,
+  class: inSteps(steps, STATIC_STEP) ? "on" : undefined,
+});
+
+const bot = (shapeId: string, colorId: string, key: string, held = "") => {
+  const shape = botShapes.find((item) => item.id === shapeId)!;
+  const color = botColors.find((item) => item.id === colorId)!;
+  const id = `demo-bot-${key}`;
+  return `<svg class="bot" viewBox="0 ${shape.centerY - 64} 128 128" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2=".85" y2="1"><stop stop-color="${color.fill}"/><stop offset="1" stop-color="${color.shade}"/></linearGradient></defs><path d="${shape.path}" fill="url(#${id})"/><rect x="49" y="61" width="11" height="24" rx="5" fill="#fff"/><rect x="70" y="61" width="11" height="24" rx="5" fill="#fff"/>${held}</svg>`;
+};
+/** What a bot holds while it works. */
+const laptop = (steps: string) =>
+  `<g class="laptop" data-on="${steps}"><path d="M29 91Q29 86 34 86H94Q99 86 99 91L96 115H32Z" fill="#9dafc5"/><path d="M24 115H104Q104 122 97 122H31Q24 122 24 115Z" fill="#7d93af"/><circle cx="64" cy="100" r="3.5" fill="#f4f8ff"/></g>`;
+
+const icons = {
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/>',
+  planner:
+    '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/>',
+  tasks:
+    '<path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect x="3" y="4" width="6" height="6" rx="1"/>',
+  newThread:
+    '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/>',
+  more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  chevron: '<path d="m6 9 6 6 6-6"/>',
+  chevronRight: '<path d="m9 18 6-6-6-6"/>',
+  chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+  settings:
+    '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>',
+  bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+  usage: '<path d="M5 21v-6"/><path d="M12 21V3"/><path d="M19 21V9"/>',
+  bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  paperclip:
+    '<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>',
+  mic: '<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>',
+  wrench:
+    '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"/>',
+  filter: '<path d="M2 5h20"/><path d="M6 12h12"/><path d="M9 19h6"/>',
+  arrowUp: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+  panelRight: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>',
+  squareMenu:
+    '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 8h10"/><path d="M7 12h10"/><path d="M7 16h10"/>',
+  expand: '<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>',
+  grid: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>',
+  pause:
+    '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
+  play: '<path d="M7 4.5v15a.5.5 0 0 0 .76.43l12.5-7.5a.5.5 0 0 0 0-.86L7.76 4.07A.5.5 0 0 0 7 4.5Z"/>',
+  sent: '<path d="M20 4v7a4 4 0 0 1-4 4H4"/><path d="m9 10-5 5 5 5"/>',
+  quote:
+    '<path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/>',
+  pencil:
+    '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+  lockOpen: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>',
+  task: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/>',
+  close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  artifacts:
+    '<path d="M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z"/><rect x="3" y="14" width="7" height="7" rx="1"/><circle cx="17.5" cy="17.5" r="3.5"/>',
+  weekBack: '<path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>',
+  weekForward: '<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>',
+  calendar:
+    '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+  listPlus:
+    '<path d="M16 5H3"/><path d="M11 12H3"/><path d="M16 19H3"/><path d="M18 9v6"/><path d="M21 12h-6"/>',
+  archive:
+    '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+  complete: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  open: '<circle cx="12" cy="12" r="9"/>',
+  // The phone app's own.
+  message:
+    '<path d="M6.4 4.5h11.2A3 3 0 0 1 20.6 7.5v6.4a3 3 0 0 1-3 3h-6.7l-4.5 3.7v-3.7H4.9a1.5 1.5 0 0 1-1.5-1.5V7.5a3 3 0 0 1 3-3Z"/>',
+  checklist:
+    '<path d="m3 7.1 2.3 2.3L9 5.3"/><path d="m3 16.9 2.3 2.3L9 15"/><path d="M12.4 4.9h8.2"/><path d="M12.4 9.6h5.2"/><path d="M12.4 14.4h8.2"/><path d="M12.4 19.1h5.2"/>',
+  sliders:
+    '<path d="M3.4 7.1h8.2"/><circle cx="14.6" cy="7.1" r="3"/><path d="M17.6 7.1h3"/><path d="M3.4 16.9h3"/><circle cx="9.4" cy="16.9" r="3"/><path d="M12.4 16.9h8.2"/>',
+  copy: '<path d="M8.5 6.5v-2A1.5 1.5 0 0 1 10 3h5l4.5 4.5V15a1.5 1.5 0 0 1-1.5 1.5h-2"/><path d="M4.5 9A1.5 1.5 0 0 1 6 7.5h4.5L15 12v7.5a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5Z"/>',
+  share:
+    '<path d="M8 10H6.5A1.5 1.5 0 0 0 5 11.5V19.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5v-8A1.5 1.5 0 0 0 17.5 10H16"/><path d="M12 14.5V3"/><path d="m8.5 6.5 3.5-3.5 3.5 3.5"/>',
+  fork: '<circle cx="6.5" cy="5.5" r="2"/><circle cx="6.5" cy="18.5" r="2"/><path d="M6.5 7.5v9"/><path d="M6.5 14h7a4 4 0 0 0 4-4V6"/><path d="m14.5 8.5 3-3 3 3"/>',
+};
+const svg = (name: keyof typeof icons, className = "ico") =>
+  `<svg class="${className}" viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`;
+/** A project's tile: its favicon, as in the app. */
+const tile = (id: string) =>
+  `<img class="tile" src="/demo/${id}.webp" alt="" width="72" height="72" />`;
+
+const sideBots = [
+  { name: "Lead Engineer", shape: "cloud", color: "orange", active: true },
+  { name: "Product Designer", shape: "blob", color: "purple" },
+  { name: "Content Maker", shape: "triangle", color: "coral" },
+  { name: "Career Coach", shape: "squircle", color: "navy" },
+  { name: "Health Assistant", shape: "circle", color: "blue" },
+  { name: "French Tutor", shape: "drop", color: "teal" },
+  { name: "Travel Guide", shape: "star", color: "yellow", compact: true },
+];
+
+const ICONS_TASK = "iOS Tasks: icons and spacing";
+const LIMITS_TASK = "iOS Limits: pace and colors";
+const PHRASE = "cerulean blue for Coding CLI and warm coral for Design CLI";
+const IDEAS = ["Natural-language date picker", "Export weekly digest to Markdown"];
+const APPROVAL = "Love this palette, ship it.";
+const REQUEST = "Queue both approved iOS tasks and these two ideas.";
+/** The phone app cannot quote a task's line, so there the same is said in three sentences. */
+const PHONE_DRAFT = [
+  { on: "4-15", text: "The new icons are ok." },
+  { on: "10-15", text: " Love the Limits palette, ship it." },
+  { on: "15", text: " Queue both, plus the date picker and the digest." },
+];
+
+const plan = [
+  {
+    ...planDay(0),
+    entries: [
+      { title: "Review iOS Tasks and Limits", tone: "orange" },
+      { title: "Record 30s launch clip", tone: "pink" },
+      { title: "Book flights and hotel for Lisbon", tone: "blue" },
+      { title: "Evening 5k run", tone: "green" },
+      { title: "Pick up espresso beans", tone: "lime" },
+    ],
+  },
+  {
+    ...planDay(1),
+    entries: [
+      { title: "Reply to beta testers", tone: "orange" },
+      { title: "Gym: upper body", tone: "green" },
+      { title: "Call the carpenter about the shelves", tone: "lime" },
+    ],
+  },
+];
+const ownTasks = [
+  { title: "Plan Kite 1.5 with the Lead Engineer", project: "Kite", icon: "kite" },
+  { title: "Pack for Lisbon", project: "Lisbon", icon: "lisbon" },
+  { title: "Long run 9k", project: "Health", icon: "health" },
+  { title: "Outline the Kite 1.4 launch post", project: "Kite Site", icon: "kite-site" },
+];
+
+/** The two tasks that wait for an answer, as their pages show them. */
+const pages = [
+  {
+    key: 1,
+    on: "2-4",
+    title: ICONS_TASK,
+    image: "ios-tasks",
+    lead: "The phone's Tasks screen with project favicons and softer spacing.",
+    options: [
+      { name: "Project favicons instead of initials.", text: "Every project scans at a glance." },
+      { name: "Room under the tab bar.", text: "The list scrolls softly behind the glass." },
+    ],
+  },
+  {
+    key: 2,
+    on: "6-10",
+    title: LIMITS_TASK,
+    image: "ios-limits",
+    lead: "The phone's Limits screen with a bar color for each CLI.",
+    options: [
+      { name: "Accent bars.", text: "Use ", phrase: PHRASE },
+      { name: "Pace mark.", text: "Keep the marker inside each bar." },
+    ],
+  },
+];
+
+/** A row of the Tasks list. `on` is when it has this status; without it the row never moves. */
+interface Row {
+  title: string;
+  project?: string;
+  tag?: string;
+  /** Runs as the app counts them: a running one in blue, in the steps it runs, and finished ones in green. */
+  live?: string;
+  done?: number;
+  on?: string;
+  hit?: string;
+  /** The steps in which the row is being dragged away. */
+  dragged?: string;
+  desktopOnly?: boolean;
+}
+/** Groups in the app's order. A status with no task has no group, so some come and go. */
+const groups: {
+  labels: { on?: string; text: string }[];
+  on?: string;
+  counts: { on?: string; value: number }[];
+  rows: Row[];
+}[] = [
+  {
+    labels: [{ text: "Needs You" }],
+    on: "0-15",
+    counts: [{ value: 2 }],
+    rows: [
+      { title: ICONS_TASK, tag: "design", done: 1, hit: "review-1" },
+      { title: LIMITS_TASK, tag: "design", done: 1, hit: "review-2" },
+    ],
+  },
+  {
+    // The worker takes the task at once: the group on top of the list changes from one to the other.
+    labels: [
+      { on: "0-16", text: "To Do" },
+      { on: "17-", text: "In Progress" },
+    ],
+    on: "16-",
+    counts: [{ value: 1 }],
+    rows: [{ title: ICONS_TASK, tag: "dev", live: "17-", done: 1 }],
+  },
+  {
+    labels: [{ text: "Queued" }],
+    counts: [
+      { on: "0-15", value: 2 },
+      { on: "16-", value: 5 },
+    ],
+    rows: [
+      { title: LIMITS_TASK, tag: "dev", done: 1, on: "16-" },
+      { title: IDEAS[0]!, tag: "dev", on: "16-" },
+      { title: IDEAS[1]!, tag: "dev", on: "16-" },
+      { title: "Add offline cache for recent searches", tag: "dev" },
+      { title: "Draft release notes for Kite 1.4", project: "kite-site", tag: "copy", desktopOnly: true },
+    ],
+  },
+  {
+    labels: [{ text: "Idea" }],
+    counts: [
+      { on: "0-15", value: 4 },
+      { on: "16-", value: 2 },
+    ],
+    rows: [
+      { title: IDEAS[0]!, on: "0-15", hit: "idea-1", dragged: "12" },
+      { title: IDEAS[1]!, on: "0-15", hit: "idea-2", dragged: "14" },
+      { title: "Quick-capture menu bar shortcut" },
+      { title: "Custom keyboard remapping" },
+    ],
+  },
+];
+
+/** Under a message on the phone. The desktop app shows these on hover only. */
+const userMeta = (time: string) => `<div class="meta is-user"><span>${time}</span>${svg("copy")}</div>`;
+const agentMeta = (time: string) =>
+  `<div class="meta">${svg("copy")}${svg("share")}${svg("fork")}<span>${time}</span></div>`;
+const worked = (seconds: number) =>
+  `<p class="worked"><span class="on">Worked for ${seconds}s${svg("chevronRight")}</span></p>`;
+---
+
+<div class="demo" data-app-demo data-step={STATIC_STEP}>
+  <div
+    class="win"
+    role="img"
+    aria-label="Up.computer. The Tasks list shows two tasks that need an answer. The first is approved, the second gets a comment, and two ideas join them in the message to a bot. The bot queues the tasks and a worker starts on the first."
+  >
+    <div class="win-inner" aria-hidden="true" data-window>
+      <aside class="side">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="side-scroll">
+          <div class="row"><Fragment set:html={svg("search")} /><span>Search</span></div>
+          <div class="row only-full"><Fragment set:html={svg("planner")} /><span>Planner</span></div>
+          <div class="row">
+            <Fragment set:html={svg("tasks")} /><span>Tasks</span>
+            <b class="count"><i {...on("17-")}>1</i></b>
+          </div>
+          <div class="row only-full"><Fragment set:html={svg("artifacts")} /><span>Artifacts</span></div>
+          <div class="row only-compact"><Fragment set:html={svg("newThread")} /></div>
+          <div class="side-label only-full"><span>Projects</span><Fragment set:html={svg("chevron")} /></div>
+          <div class="row is-active only-full"><Fragment set:html={svg("grid", "ico is-filled")} /><span>All projects</span></div>
+          <div class="row only-full"><Fragment set:html={tile("kite")} /><span>Kite</span></div>
+          <div class="row only-full"><Fragment set:html={tile("kite-site")} /><span>Kite Site</span></div>
+          <div class="row only-full"><Fragment set:html={svg("more")} /><span>More</span></div>
+          <div class="side-label"><span>Bots</span><Fragment set:html={svg("chevron")} /></div>
+          {sideBots.map((item, index) => (
+            <div class:list={["row is-bot", { "is-active": item.active, "only-compact": item.compact }]}>
+              <Fragment set:html={bot(item.shape, item.color, `side-${index}`, item.active ? laptop("16") : "")} />
+              <span>{item.name}</span>
+              {item.active && <b class="count is-badge"><i {...on("17-")}>1</i></b>}
+            </div>
+          ))}
+        </div>
+        <div class="side-foot">
+          <Fragment set:html={svg("settings")} />
+          <Fragment set:html={svg("bot")} />
+          <Fragment set:html={svg("usage")} />
+          <Fragment set:html={svg("bell")} />
+        </div>
+      </aside>
+
+      <section class="chat">
+        <div class="msgs">
+          <div class="msgs-inner">
+            <!-- Earlier today, so the chat never starts empty. -->
+            <p class="bubble">Morning. What did the team finish for Kite 1.4?</p>
+            <Fragment set:html={userMeta("9:12 AM") + worked(9)} />
+            <div class="agent">
+              <p>Six tasks went through Developer and Reviewer and are <strong>Done</strong>:</p>
+              <ul>
+                <li>Fix sync conflict banner flicker</li>
+                <li>Keyboard navigation in search</li>
+                <li>Speed up cold start</li>
+                <li>Remember window size per display</li>
+                <li>Fix date parsing for "next Friday"</li>
+                <li>Empty state for search</li>
+              </ul>
+              <p>Two more wait for you in <strong>To Verify</strong>.</p>
+            </div>
+            <Fragment set:html={agentMeta("9:12 AM")} />
+            <p class="bubble">What needs me today?</p>
+            <Fragment set:html={userMeta("9:38 AM") + worked(4)} />
+            <p class="agent">Two iOS screens are ready in <strong>Needs You</strong>: Tasks and Limits. Open either one and tell me what to ship.</p>
+            <Fragment set:html={agentMeta("9:38 AM")} />
+
+            <div {...on("16-")} data-m>
+              <div>
+                <div class="bubble">
+                  <div class="only-desktop">
+                    <p class="card"><b>Task: {ICONS_TASK}</b><span>…Options <mark>Project favicons instead of initials. Every project scans at a glance.</mark></span></p>
+                    <p>ok</p>
+                    <p class="card"><b>Task: {LIMITS_TASK}</b><span>…Accent bars. Use <mark>{PHRASE}</mark>. Pace mark…</span></p>
+                    <p>{APPROVAL}</p>
+                    {IDEAS.map((idea) => <p class="card"><b>Task: {idea}</b></p>)}
+                    <p>{REQUEST}</p>
+                  </div>
+                  <p class="only-phone">{PHONE_DRAFT.map((part) => part.text).join("")}</p>
+                </div>
+                <Fragment set:html={userMeta("9:41 AM")} />
+              </div>
+            </div>
+            <div {...on("16-")} data-m>
+              <div>
+                <p class="worked">
+                  <span {...on("16")}>Working for <i data-seconds>1</i>s</span>
+                  <span {...on("17-")}>Worked for 4s<Fragment set:html={svg("chevronRight")} /></span>
+                </p>
+              </div>
+            </div>
+            <div {...on("16")} data-m>
+              <div><p class="tool"><Fragment set:html={svg("wrench")} />Task update</p></div>
+            </div>
+            <div {...on("17-")} data-m>
+              <div>
+                <p class="agent">On it. The Developer is building <strong>iOS Tasks</strong> now. Limits and both ideas are queued next.</p>
+                <Fragment set:html={agentMeta("9:41 AM")} />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- A bot chat has no title: only the window's control floats over it. -->
+        <div class="chat-head"><Fragment set:html={svg("squareMenu")} /></div>
+        <div class="phone-head">
+          <i class="glass"><Fragment set:html={svg("chevronLeft")} /></i>
+          <span class="glass"><Fragment set:html={bot("cloud", "orange", "head")} />Lead Engineer</span>
+          <i class="glass"><Fragment set:html={svg("more")} /></i>
+        </div>
+
+        <!-- One row; what takes more opens it, with the model in the row below. -->
+        <div class="composer">
+          <div class="composer-box" data-hit="composer">
+            <p class="composer-text">
+              {[
+                { steps: "4-15", text: "ok" },
+                { steps: "9", text: PHRASE },
+                { steps: "10-15", text: APPROVAL },
+                { steps: "13-15", text: IDEAS[0] },
+                { steps: "15", text: IDEAS[1] },
+              ].map((chip) => (
+                <span {...on(chip.steps)} data-chip><Fragment set:html={svg("quote")} /><span>{chip.text}</span><Fragment set:html={svg("pencil")} /></span>
+              ))}
+              <span {...on("15")} data-typed="desktop">{REQUEST}</span>
+              {PHONE_DRAFT.map((part) => <span {...on(part.on)} data-typed="phone">{part.text}</span>)}
+              <span class="placeholder only-desktop">Ask for follow-up changes or attach images</span>
+              <span class="placeholder only-phone">Ask Lead Engineer</span>
+            </p>
+            <div class="composer-bar">
+              <i class="attach"><Fragment set:html={svg("paperclip")} /></i>
+              <span class="model"><span>Claude · Opus 5.6 Medium</span><Fragment set:html={svg("lockOpen")} /></span>
+              <Fragment set:html={svg("mic", "ico mic")} />
+              <i class="send" data-hit="send"><Fragment set:html={svg("arrowUp")} /></i>
+            </div>
+          </div>
+        </div>
+        <div class="phone-tabs">
+          <div>
+            <i {...on("0,15-17")} data-hit="phone-chat"><Fragment set:html={svg("message")} /></i>
+            <i {...on("1,5,11-14,18")} data-hit="phone-tasks"><Fragment set:html={svg("checklist")} /></i>
+            {pages.map((page) => (
+              <div {...on(`${Number.parseInt(page.on, 10)}-`)} data-opened={page.key}>
+                <i {...on(page.on)}><Fragment set:html={svg("task")} /><span>{page.title}</span></i>
+              </div>
+            ))}
+            <i><Fragment set:html={svg("plus")} /></i>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel">
+        <header class="panel-head">
+          <div class="tabs">
+            <div class="tabs-row">
+              <span {...on("0")} data-tab><Fragment set:html={svg("planner")} />Planner</span>
+              <span {...on("1,5,11-")} data-tab data-hit="tab-tasks"><Fragment set:html={svg("bot")} />Tasks</span>
+              {pages.map((page) => (
+                <span {...on(page.on)} data-tab data-task-tab>
+                  <i data-hit={`close-${page.key}`}><Fragment set:html={svg("task") + svg("close")} /></i>
+                  <span>{page.title}</span>
+                </span>
+              ))}
+              <Fragment set:html={svg("plus")} />
+            </div>
+          </div>
+          <span class="tabs-scroll"><Fragment set:html={svg("chevronLeft") + svg("chevronRight")} /></span>
+          <Fragment set:html={svg("expand", "ico expand")} />
+          <i class="is-on"><Fragment set:html={svg("panelRight")} /></i>
+        </header>
+
+        <div class="views">
+          <div {...on("0")} data-view="planner">
+            <div class="week">
+              <strong><i data-date="0 month">{plan[0]!.month}</i> <span data-date="0 year">{plan[0]!.year}</span></strong>
+              <i class="btn"><Fragment set:html={svg("weekBack")} /></i>
+              <i class="btn"><Fragment set:html={svg("chevronLeft")} /></i>
+              <i class="btn is-text">Today</i>
+              <i class="btn"><Fragment set:html={svg("chevronRight")} /></i>
+              <i class="btn"><Fragment set:html={svg("weekForward")} /></i>
+              <i class="btn"><Fragment set:html={svg("more")} /></i>
+            </div>
+            <div class="days">
+              {plan.map((item, index) => (
+                <div class="day">
+                  <p class="day-head"><i data-date={`${index} name`}>{item.name}</i> <b class:list={{ "is-today": index === 0 }} data-date={`${index} number`}>{item.number}</b><Fragment set:html={svg("more")} /></p>
+                  {item.entries.map((entry) => (
+                    <p class="entry" data-tone={entry.tone}><span>{entry.title}</span><Fragment set:html={svg("open") + svg("more")} /></p>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div class="own-head">
+              <i class="split"></i>
+              <span class="switch"><b>Tasks</b><span>Routines</span></span>
+              <i class="btn"><Fragment set:html={svg("plus")} /></i>
+              <i class="btn"><Fragment set:html={svg("more")} /></i>
+            </div>
+            {ownTasks.map((task) => (
+              <div class="own">
+                <p>{task.title}</p>
+                <div>
+                  <i class="btn is-text"><Fragment set:html={tile(task.icon)} />{task.project}<Fragment set:html={svg("chevron")} /></i>
+                  <i class="btn"><Fragment set:html={svg("complete")} /></i>
+                  <i class="btn"><Fragment set:html={svg("archive")} /></i>
+                  <i class="btn"><Fragment set:html={svg("listPlus")} /></i>
+                  <i class="btn is-text"><Fragment set:html={svg("calendar")} />0/1</i>
+                  <i class="btn"><Fragment set:html={svg("expand")} /></i>
+                  <i class="btn"><Fragment set:html={svg("more")} /></i>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div {...on("1,5,11-")} data-view="tasks">
+            <div class="groups"><div>
+              {groups.map((group) => {
+                const list = (
+                  <div class="group">
+                    <div class="group-head">
+                      <span>{group.labels.map((label) => <i {...on(label.on ?? "0-")}>{label.text}</i>)}<Fragment set:html={svg("chevron")} /></span>
+                      <small class="group-count">{group.counts.map((count) => <i {...on(count.on ?? "0-")}>{count.value}</i>)}</small>
+                      <em class="open-all">Open all</em>
+                    </div>
+                    {group.rows.map((row) => {
+                      const moved = row.on ?? group.on;
+                      const task = (
+                        <div
+                          class:list={["task", { "is-new": moved && !moved.startsWith("0"), "is-started": row.live, "only-desktop": row.desktopOnly }]}
+                          data-hit={row.hit}
+                          data-dragged={row.dragged}
+                        >
+                          <Fragment set:html={tile(row.project ?? "kite")} />
+                          <div class="task-main">
+                            <div class="task-title">{row.title}</div>
+                            {row.tag && <p class="task-tags"><span>{row.tag}</span></p>}
+                          </div>
+                          {(row.live || row.done) && (
+                            <span class="runs">
+                              {row.live && <b {...on(row.live)} data-live>1</b>}
+                              {row.done && <b class="is-done">{row.done}</b>}
+                            </span>
+                          )}
+                          {row.dragged && <span {...on(row.dragged)} data-status>Idea<Fragment set:html={svg("chevron")} /></span>}
+                        </div>
+                      );
+                      return row.on ? <div {...on(row.on)} data-slot><div>{task}</div></div> : task;
+                    })}
+                  </div>
+                );
+                return group.on ? <div {...on(group.on)} data-slot><div>{list}</div></div> : list;
+              })}
+            </div></div>
+            <div class="floating">
+              <i class="glass"><Fragment set:html={svg("filter")} /></i>
+              <i class="glass"><Fragment set:html={svg("plus")} /></i>
+            </div>
+            <div class="phone-head">
+              <strong>Tasks</strong>
+              <i class="glass"><Fragment set:html={svg("plus")} /></i>
+              <i class="glass"><Fragment set:html={svg("sliders")} /></i>
+            </div>
+          </div>
+
+          {pages.map((page) => (
+            <div {...on(page.on)} data-view="task">
+              <div class="phone-head"><strong>Task</strong></div>
+              <h4>{page.title}</h4>
+              <p class="fold">Description<Fragment set:html={svg("chevronRight")} /><em class="open-all">Edit</em></p>
+              <p class="fold">Output<Fragment set:html={svg("chevron")} /></p>
+              <div class="output">
+                <p><strong>Designer:</strong> {page.lead}</p>
+                <img src={`/demo/${page.image}.webp`} alt="" width="282" height="176" loading="lazy" decoding="async" />
+                <h5>Options</h5>
+                <ul>
+                  {page.options.map((option, index) => (
+                    <li>
+                      <strong>{option.name}</strong> {option.text}{option.phrase && (
+                        <Fragment><span {...on("7-9")} data-phrase data-hit="phrase">{option.phrase}</span><span class="anchor"><span {...on("9")} data-comment>
+                          <span class="comment-text"><span {...on("9")} data-typed="desktop">{APPROVAL}</span></span>
+                          <span class="comment-bar">
+                            <Fragment set:html={svg("mic")} />
+                            <span>Cancel</span>
+                            <b data-hit="save">Save<Fragment set:html={svg("sent")} /></b>
+                            <span class="is-outline">Send<i>⌘</i><Fragment set:html={svg("sent")} /></span>
+                          </span>
+                        </span></span>.<span {...on("8")} data-cite data-hit="cite"><Fragment set:html={svg("quote")} />Cite</span></Fragment>
+                      )}
+                      {page.key === 1 && index === 0 && (
+                        <span {...on("3-4")} data-quote data-hit="quote"><Fragment set:html={svg("quote")} /><em {...on("3")}>Reply "ok" in chat</em></span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <p class="fold">Details<Fragment set:html={svg("chevron")} /></p>
+              <p class="detail"><span>Status</span>Needs You</p>
+              <p class="detail"><span>Project</span><Fragment set:html={tile("kite")} />Kite</p>
+              <p class="detail"><span>Tags</span><b>design<Fragment set:html={svg("close")} /></b><Fragment set:html={svg("plus")} /></p>
+            </div>
+          ))}
+        </div>
+      </aside>
+
+      <div class="phone-status">
+        <span>9:41</span>
+        <i></i>
+        <svg viewBox="0 0 78 14" aria-hidden="true">
+          <rect x="0" y="8" width="3.2" height="5" rx="1" /><rect x="5" y="5.6" width="3.2" height="7.4" rx="1" /><rect x="10" y="3" width="3.2" height="10" rx="1" /><rect x="15" y=".5" width="3.2" height="12.5" rx="1" />
+          <path d="M34.5 2.2c2.7 0 5.2 1 7.1 2.8l1.3-1.4a12.2 12.2 0 0 0-16.8 0L27.4 5a10.3 10.3 0 0 1 7.1-2.8Zm0 4.4c1.5 0 2.9.6 4 1.6l1.3-1.4a7.8 7.8 0 0 0-10.6 0l1.3 1.4c1.1-1 2.5-1.6 4-1.6Zm2.4 3.3a3.5 3.5 0 0 0-4.8 0l2.4 2.6Z" />
+          <rect x="50.5" y="1" width="23" height="12" rx="3.8" /><rect x="75" y="5" width="1.6" height="4.2" rx=".8" opacity=".4" />
+        </svg>
+      </div>
+
+      <i class="start" data-hit="start"></i>
+      <div class="pointer" data-pointer>
+        {IDEAS.map((idea, index) => (
+          <div {...on(index === 0 ? "12" : "14")} data-ghost><Fragment set:html={tile("kite")} />{idea}</div>
+        ))}
+        <svg class="arrow" viewBox="0 0 24 24"><path d="M5.2 2.6v16.2l3.9-3.7 2.5 5.9 3-1.3-2.5-5.8h5.4Z" /></svg>
+        <svg class="beam" viewBox="0 0 24 24"><path d="M8.5 3.5c2 0 3.5.6 3.5 2.2v12.6c0 1.6-1.5 2.2-3.5 2.2M15.5 3.5c-2 0-3.5.6-3.5 2.2M15.5 20.5c-2 0-3.5-.6-3.5-2.2" /></svg>
+        <i></i>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls" data-demo-controls hidden>
+    <button type="button" class="toggle" data-demo-toggle aria-label="Pause the demo">
+      <span data-icon="pause"><Fragment set:html={svg("pause")} /></span>
+      <span data-icon="play"><Fragment set:html={svg("play")} /></span>
+    </button>
+    <div class="chapters" role="group" aria-label="Parts of the demo">
+      {CHAPTERS.map((chapter) => (
+        <button type="button" data-chapter aria-label={`${chapter.label}: ${chapter.hint}`} title={`${chapter.label}: ${chapter.hint}`}></button>
+      ))}
+    </div>
+  </div>
+</div>
+
+<script src="../../scripts/app-demo.ts"></script>
+
+<!-- Global, under .demo: many parts are built as strings, which scoped styles would miss. -->
+<style is:global>
+  /* Always the app's light theme, whatever the page theme. */
+  .demo {
+    --ink: #27272a;
+    --ink-2: #71717b;
+    --side-ink: rgba(0, 0, 0, 0.7);
+    --side-label: rgba(0, 0, 0, 0.56);
+    --rule: #e4e4e7;
+    --fill: #f4f4f5;
+    --live: #0084d1;
+    --ok: #009966;
+    --stop: #fc424b;
+    --accent: #1d4ed8;
+    --quote: #2966c4;
+    --ease: cubic-bezier(0.22, 0.8, 0.3, 1);
+
+    position: relative;
+    z-index: 1;
+    container-type: inline-size;
+    width: 100%;
+    color-scheme: light;
+  }
+
+  /* The app is set in the system font, not the site's. */
+  .demo .win {
+    border-radius: 12px;
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 20px;
+    letter-spacing: 0;
+    overflow: hidden;
+    zoom: 0.92;
+    box-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.28),
+      0 1px 2px rgba(0, 0, 0, 0.1),
+      0 6px 14px -4px rgba(16, 44, 30, 0.22);
+  }
+
+  .demo .win-inner {
+    position: relative;
+    display: grid;
+    grid-template-columns: 256px minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: 674px;
+    text-align: left;
+  }
+
+  .demo :is(p, ul, h4, h5) {
+    margin: 0;
+    padding: 0;
+  }
+
+  .demo :is(i, em, small, b) {
+    font-style: normal;
+    font-weight: inherit;
+  }
+
+  .demo .ico {
+    display: block;
+    width: 16px;
+    height: 16px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .demo .ico.is-filled {
+    fill: currentColor;
+    stroke: none;
+  }
+
+  .demo .tile {
+    display: block;
+    width: 18px;
+    height: 18px;
+    max-width: none;
+    flex: none;
+    border-radius: 5px;
+  }
+
+  .demo :is(.only-phone, .phone-head, .phone-tabs, .phone-status, .meta, .open-all) {
+    display: none;
+  }
+
+  /* Sidebar */
+  .demo .side {
+    position: relative;
+    min-width: 0;
+    /* Frosted, as in the app: what is behind the window tints the sidebar. */
+    background: rgba(247, 247, 246, 0.82);
+    -webkit-backdrop-filter: blur(28px) saturate(1.5);
+    backdrop-filter: blur(28px) saturate(1.5);
+    border-right: 1px solid rgba(0, 0, 0, 0.09);
+  }
+
+  .demo .lights {
+    position: absolute;
+    z-index: 1;
+    top: 19px;
+    left: 16px;
+    display: flex;
+    gap: 9px;
+  }
+
+  .demo .lights i {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #ff5f57;
+    box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.14);
+  }
+
+  .demo .lights i:nth-child(2) {
+    background: #febc2e;
+  }
+
+  .demo .lights i:nth-child(3) {
+    background: #28c840;
+  }
+
+  /* The rows run under the footer and fade out there. */
+  .demo .side-scroll {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    height: 100%;
+    padding: 60px 8px 0;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 48px), transparent calc(100% - 24px));
+    mask-image: linear-gradient(#000 calc(100% - 48px), transparent calc(100% - 24px));
+  }
+
+  .demo .row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    flex: none;
+    padding: 0 8px;
+    border-radius: 8px;
+    color: var(--side-ink);
+    white-space: nowrap;
+  }
+
+  .demo .row.only-compact {
+    display: none;
+  }
+
+  .demo .row > span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .demo .row > .ico {
+    width: 18px;
+    height: 18px;
+    color: rgba(0, 0, 0, 0.6);
+  }
+
+  .demo .row > .ico.is-filled {
+    color: rgba(0, 0, 0, 0.2);
+  }
+
+  .demo .row.is-active {
+    background: rgba(0, 0, 0, 0.06);
+    color: rgba(0, 0, 0, 0.88);
+  }
+
+  /* A bot's face is drawn larger than the icon slot it sits in, as in the app. */
+  .demo .bot {
+    display: block;
+    width: 27px;
+    height: 27px;
+    margin: -4.5px;
+    flex: none;
+    overflow: visible;
+  }
+
+  .demo .laptop {
+    opacity: 0;
+    transform: translateY(12px);
+    transition:
+      opacity 0.16s ease,
+      transform 0.48s cubic-bezier(0.34, 1.45, 0.64, 1);
+  }
+
+  .demo .laptop.on {
+    opacity: 1;
+    transform: none;
+  }
+
+  .demo .count {
+    display: grid;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .demo .count i {
+    grid-area: 1 / 1;
+    opacity: 0;
+    color: #339dda;
+    transition: opacity 0.3s ease;
+  }
+
+  .demo .count i.on {
+    opacity: 1;
+  }
+
+  .demo .side-label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 32px;
+    flex: none;
+    margin-top: 4px;
+    padding: 0 8px;
+    color: var(--side-label);
+  }
+
+  .demo .side-label .ico {
+    width: 14px;
+    height: 14px;
+  }
+
+  .demo .side-foot {
+    position: absolute;
+    right: 6px;
+    bottom: 0;
+    left: 6px;
+    display: flex;
+    height: 48px;
+    color: rgba(0, 0, 0, 0.6);
+  }
+
+  .demo .side-foot .ico {
+    width: 18px;
+    height: 18px;
+    margin: 15px auto 0;
+  }
+
+  /* Chat */
+  .demo .chat {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: #fdfdfd;
+  }
+
+  .demo .chat-head {
+    border-radius: 4px;
+    background: #fdfdfd;
+    box-shadow: 0 0 6px 8px #fdfdfd;
+    position: absolute;
+    top: 18px;
+    right: 18px;
+    color: rgba(39, 39, 42, 0.8);
+  }
+
+  /* Reversed, so the newest message stays in view over the composer. */
+  .demo .msgs {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column-reverse;
+    padding: 0 12px 26px;
+    line-height: 22.75px;
+    -webkit-mask-image: linear-gradient(transparent, #000 24px);
+    mask-image: linear-gradient(transparent, #000 24px);
+  }
+
+  .demo .msgs-inner {
+    width: 100%;
+    flex: none;
+  }
+
+  /* A message takes no room until its step, then opens and fades in. */
+  .demo [data-m],
+  .demo [data-slot] {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition:
+      grid-template-rows 0.45s var(--ease),
+      opacity 0.35s ease 0.08s;
+  }
+
+  .demo [data-m] > div,
+  .demo [data-slot] > div {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .demo [data-m].on,
+  .demo [data-slot].on {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+
+  /* What leaves goes at once, so it never shows under what takes its place. */
+  .demo :is([data-m], [data-slot]):not(.on) {
+    transition:
+      grid-template-rows 0.45s var(--ease),
+      opacity 0.12s ease;
+  }
+
+  .demo .groups [data-slot] {
+    transition:
+      grid-template-rows 0.45s var(--ease),
+      opacity 0.3s ease;
+  }
+
+  /* The start of a loop: all of it is set at once, behind a short fade. */
+  .demo.is-resetting :is([data-on], .tabs-row, .phone-tabs > div) {
+    transition: none !important;
+  }
+
+  .demo :is(.msgs-inner, .views, .composer-text) {
+    transition: opacity 0.35s ease;
+  }
+
+  .demo.is-resetting :is(.msgs-inner, .views, .composer-text) {
+    opacity: 0;
+  }
+
+  .demo .bubble {
+    width: fit-content;
+    max-width: 80%;
+    margin: 0 0 44px auto;
+    padding: 12px;
+    border-radius: 16px;
+    background: var(--fill);
+  }
+
+  /* What a message answers: the task, and the line that was quoted from it. */
+  .demo .card {
+    margin: 10px 0;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.07);
+    color: var(--ink-2);
+  }
+
+  .demo .card:first-child {
+    margin-top: 0;
+  }
+
+  .demo .card:not(:has(span)) + :not(.card),
+  .demo .card + .card {
+    margin-top: 10px;
+  }
+
+  .demo .card + p:not(.card) {
+    margin-top: 6px;
+  }
+
+  .demo .card b {
+    display: block;
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+    color: rgba(39, 39, 42, 0.8);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .demo .card span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+
+  .demo .card mark {
+    padding: 0 2px;
+    border-radius: 2px;
+    background: rgba(39, 39, 42, 0.1);
+    color: var(--ink);
+  }
+
+  .demo .worked {
+    display: grid;
+    margin-bottom: 8px;
+    padding: 4px 4px 8px;
+    border-bottom: 1px solid rgba(228, 228, 231, 0.6);
+    color: var(--ink-2);
+  }
+
+  .demo .worked span {
+    grid-area: 1 / 1;
+    display: flex;
+    align-items: center;
+    white-space: pre;
+    opacity: 0;
+  }
+
+  .demo .worked span.on {
+    opacity: 1;
+  }
+
+  .demo .worked .ico {
+    width: 14px;
+    height: 14px;
+    margin-left: 4px;
+  }
+
+  .demo .agent {
+    margin-bottom: 48px;
+    padding: 0 4px;
+    color: rgba(39, 39, 42, 0.9);
+  }
+
+  .demo .agent ul {
+    margin: 10px 0;
+    padding-left: 20px;
+    list-style: disc;
+  }
+
+  .demo .agent li + li {
+    margin-top: 4px;
+  }
+
+  .demo .agent strong {
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .demo .tool {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 28px;
+    margin-bottom: 48px;
+    padding: 0 7px;
+    color: rgba(39, 39, 42, 0.8);
+  }
+
+  .demo .tool .ico {
+    color: var(--ink-2);
+  }
+
+  /* The bot chat's composer: one row, or the text over the controls. */
+  .demo .composer {
+    flex: none;
+    padding: 0 13px 17px;
+  }
+
+  .demo .composer-box {
+    position: relative;
+    border: 1px solid var(--rule);
+    border-radius: 25px;
+    background: #fff;
+    box-shadow: 0 4px 14px rgba(9, 9, 9, 0.035);
+    color: var(--ink-2);
+    overflow: hidden;
+    transition: border-color 0.15s ease;
+  }
+
+  /* A task is dragged over it. */
+  .demo:is([data-step="12"], [data-step="14"]) .composer-box {
+    border-color: #4f7be0;
+    transition-delay: 0.45s;
+  }
+
+  .demo .composer-text {
+    min-height: 48px;
+    padding: 12.5px 84px 12.5px 45px;
+    line-height: 23px;
+    color: var(--ink);
+  }
+
+  .demo .placeholder.only-desktop {
+    display: block;
+  }
+
+  .demo .composer-text > :not(.on, .placeholder),
+  .demo .composer-text:has(> .on) .placeholder {
+    display: none;
+  }
+
+  .demo .placeholder {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #cdcdd1;
+  }
+
+  /* A quote in the message: its text, or the comment on it. */
+  .demo [data-chip] {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    max-width: 100%;
+    margin-right: 4px;
+    vertical-align: top;
+    border-radius: 4px;
+    color: var(--quote);
+    font-weight: 500;
+  }
+
+  .demo [data-chip] > span {
+    max-width: 230px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .demo [data-chip] .ico {
+    width: 14px;
+    height: 14px;
+  }
+
+  .demo [data-chip] .ico:last-child {
+    margin-left: 2px;
+  }
+
+  .demo.is-live [data-chip].on {
+    animation: demo-chip 0.9s ease-out;
+  }
+
+  @keyframes demo-chip {
+    from {
+      background: rgba(41, 102, 196, 0.2);
+      box-shadow: 0 0 0 3px rgba(41, 102, 196, 0.2);
+    }
+  }
+
+  /* What is not typed yet keeps its place, so the lines never move. */
+  .demo .rest {
+    color: transparent;
+  }
+
+  .demo .is-typing .rest::before {
+    content: "";
+    display: inline-block;
+    width: 1px;
+    height: 17px;
+    margin-right: -1px;
+    vertical-align: -3px;
+    background: var(--ink);
+  }
+
+  .demo .composer-bar {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    left: 16px;
+    display: flex;
+    align-items: center;
+    height: 32px;
+  }
+
+  .demo .model {
+    display: flex;
+    align-items: center;
+    margin-left: 10px;
+    line-height: 16px;
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+
+  .demo .model > * {
+    box-sizing: content-box;
+    padding: 0 10px;
+    border-left: 1px solid rgba(39, 39, 42, 0.2);
+  }
+
+  .demo .mic {
+    margin-left: auto;
+  }
+
+  /* Grey at rest, ink once there is something to send, red while the bot works. */
+  .demo .send {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    margin-left: 14px;
+    flex: none;
+    border-radius: 50%;
+    background: #e7e7e7;
+    color: #fff;
+    transition: background-color 0.2s ease;
+  }
+
+  .demo .send .ico {
+    stroke-width: 2.2;
+  }
+
+  .demo .composer-text:has(> .on) + .composer-bar .send {
+    background: #222;
+  }
+
+  .demo[data-step="16"] .send {
+    background: var(--stop);
+  }
+
+  .demo[data-step="16"] .send::after {
+    content: "";
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    background: #fff;
+  }
+
+  .demo[data-step="16"] .send .ico {
+    display: none;
+  }
+
+  @media (min-width: 761px) {
+    .demo [data-typed="phone"] {
+      display: none;
+    }
+
+    .demo .composer-text:has(> [data-chip].on ~ [data-chip].on) {
+      padding: 15px 15px 47px;
+    }
+
+    .demo .composer-text:has(> [data-chip].on ~ [data-chip].on) + .composer-bar .model {
+      opacity: 1;
+      transition: opacity 0.2s ease 0.12s;
+    }
+  }
+
+  /* The side panel, over the chat: the comment box reaches into it. */
+  .demo .panel {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: #fdfdfd;
+    border-left: 1px solid var(--rule);
+  }
+
+  .demo .panel-head {
+    display: flex;
+    align-items: center;
+    height: 52px;
+    flex: none;
+    padding: 0 12px 0 0;
+  }
+
+  .demo .tabs {
+    flex: 1;
+    min-width: 0;
+    padding: 0 8px;
+    overflow: hidden;
+  }
+
+  .demo .tabs-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: max-content;
+    transition: transform 0.2s ease;
+  }
+
+  .demo .tabs-row > .ico {
+    margin-left: 8px;
+    color: var(--ink-2);
+  }
+
+  .demo [data-tab] {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 10px 0 8px;
+    border-radius: 8px;
+    color: var(--ink-2);
+  }
+
+  .demo [data-tab].is-over {
+    background: rgba(39, 39, 42, 0.04);
+  }
+
+  .demo [data-tab].on {
+    background: var(--fill);
+    color: var(--ink);
+  }
+
+  /* A task opens in a tab of its own; the row scrolls to it. */
+  .demo [data-tab][data-task-tab] {
+    width: 192px;
+  }
+
+  .demo [data-task-tab]:not(.on) {
+    display: none;
+  }
+
+  .demo [data-task-tab] > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .demo [data-task-tab] .ico + .ico,
+  .demo [data-task-tab] .is-over .ico:first-child {
+    display: none;
+  }
+
+  .demo [data-task-tab] .is-over .ico + .ico {
+    display: block;
+  }
+
+  .demo .tabs:has([data-task-tab].on) {
+    -webkit-mask-image: linear-gradient(to right, transparent 4px, #000 28px calc(100% - 28px), transparent calc(100% - 4px));
+    mask-image: linear-gradient(to right, transparent 4px, #000 28px calc(100% - 28px), transparent calc(100% - 4px));
+  }
+
+  .demo .tabs:has([data-task-tab].on) .tabs-row {
+    transform: translateX(-152px);
+  }
+
+  .demo .tabs-scroll {
+    display: none;
+    gap: 10px;
+    margin-right: 40px;
+    color: rgba(39, 39, 42, 0.8);
+  }
+
+  .demo .tabs:has([data-task-tab].on) + .tabs-scroll {
+    display: flex;
+  }
+
+  .demo .panel-head .expand {
+    margin: 0 10px;
+    opacity: 0.8;
+  }
+
+  .demo .panel-head > i {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--fill);
+  }
+
+  .demo .views {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+  }
+
+  /* A view fades in over the one before, which stays until it is covered. */
+  .demo [data-view] {
+    position: absolute;
+    inset: 0;
+    background: #fdfdfd;
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 0s 0.18s,
+      visibility 0s 0.18s;
+  }
+
+  .demo [data-view].on {
+    z-index: 1;
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.18s ease;
+  }
+
+  /* Planner */
+  .demo .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 28px;
+    height: 28px;
+    flex: none;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: #fff;
+    color: rgba(39, 39, 42, 0.8);
+  }
+
+  .demo .btn.is-text {
+    gap: 6px;
+    width: auto;
+    padding: 0 9px;
+    color: var(--ink);
+  }
+
+  .demo .btn .ico {
+    width: 14px;
+    height: 14px;
+  }
+
+  .demo .week {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 52px;
+    box-sizing: border-box;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .demo .week strong {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .demo .week strong span {
+    color: var(--ink-2);
+  }
+
+  .demo .days {
+    display: flex;
+    height: 228px;
+    overflow: hidden;
+  }
+
+  .demo .day {
+    box-sizing: border-box;
+    width: 224px;
+    flex: none;
+    padding: 0 6px;
+  }
+
+  .demo .day + .day {
+    border-left: 1px solid var(--rule);
+  }
+
+  .demo .day-head {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    box-sizing: border-box;
+    height: 33px;
+    margin: 0 -6px 6px;
+    border-bottom: 1px solid var(--rule);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .demo .day-head b {
+    padding: 0 7px;
+    border-radius: 8px;
+    line-height: 16px;
+    color: var(--ink-2);
+  }
+
+  .demo .day-head .is-today {
+    background: var(--accent);
+    color: #fff;
+  }
+
+  .demo :is(.day-head, .entry) .ico {
+    display: none;
+  }
+
+  .demo .entry {
+    position: relative;
+    display: flex;
+    align-items: center;
+    margin-bottom: 4px;
+    padding: 6px 8px 6px 16px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--tone) 12%, #fff);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 15px;
+  }
+
+  .demo .entry::before {
+    content: "";
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    left: 4px;
+    width: 4px;
+    border-radius: 2px;
+    background: var(--tone);
+  }
+
+  .demo .entry span {
+    flex: 1;
+  }
+
+  .demo [data-tone="orange"] {
+    --tone: #e17100;
+  }
+
+  .demo [data-tone="pink"] {
+    --tone: #e60076;
+  }
+
+  .demo [data-tone="blue"] {
+    --tone: #155dfc;
+  }
+
+  .demo [data-tone="green"] {
+    --tone: #00a63e;
+  }
+
+  .demo [data-tone="lime"] {
+    --tone: #5ea500;
+  }
+
+  .demo .split {
+    position: absolute;
+    top: -10px;
+    left: 50%;
+    width: 48px;
+    height: 20px;
+    margin-left: -24px;
+    border-radius: 10px;
+    background: #fff;
+    box-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0.05),
+      0 1px 4px rgba(0, 0, 0, 0.16);
+  }
+
+  .demo .own-head {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 52px;
+    box-sizing: border-box;
+    margin-bottom: 14px;
+    padding: 0 20px;
+    border: solid var(--rule);
+    border-width: 1px 0;
+  }
+
+  .demo .switch {
+    display: flex;
+    align-items: center;
+    height: 28px;
+    margin-right: auto;
+    box-sizing: border-box;
+    padding: 2px;
+    border-radius: 9px;
+    background: #e9e9ea;
+    color: var(--ink-2);
+  }
+
+  .demo .switch > * {
+    padding: 0 11px;
+    border-radius: 7px;
+    line-height: 24px;
+  }
+
+  .demo .switch b {
+    background: #fff;
+    color: var(--ink);
+  }
+
+  .demo .own {
+    height: 76px;
+    padding: 6px 22px 0 26px;
+    box-sizing: border-box;
+  }
+
+  .demo .own p {
+    overflow: hidden;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .demo .own div {
+    display: flex;
+    gap: 4px;
+    margin: 8px 0 0 -4px;
+  }
+
+  .demo .own .btn {
+    width: 24px;
+    height: 24px;
+  }
+
+  .demo .own .btn.is-text {
+    width: auto;
+    padding: 0 7px;
+  }
+
+  /* A task's page */
+  .demo [data-view="task"] {
+    padding: 11px 20px 0;
+  }
+
+  .demo h4 {
+    padding: 0 8px;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 34px;
+    letter-spacing: -0.01em;
+  }
+
+  .demo .fold {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 32px;
+    padding: 0 8px;
+    color: var(--ink-2);
+  }
+
+  .demo h4 + .fold,
+  .demo .phone-head + h4 + .fold {
+    margin-top: 6px;
+  }
+
+  .demo .output {
+    padding: 8px 28px 8px 12px;
+    line-height: 22px;
+  }
+
+  .demo .output strong {
+    font-weight: 600;
+  }
+
+  .demo .output img {
+    display: block;
+    width: 282px;
+    max-width: 100%;
+    height: auto;
+    margin-top: 11px;
+    border-radius: 8px;
+    box-shadow: 0 0 0 1px var(--rule);
+  }
+
+  .demo h5 {
+    margin: 19px 0 8px;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 21px;
+  }
+
+  .demo .output ul {
+    padding-left: 20px;
+    list-style: disc;
+  }
+
+  .demo .output li {
+    position: relative;
+  }
+
+  .demo .output li + li {
+    margin-top: 4px;
+  }
+
+  .demo .detail {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 33px;
+    padding: 0 8px;
+  }
+
+  .demo .detail > span {
+    margin-right: auto;
+    color: var(--ink-2);
+  }
+
+  .demo .detail b {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: rgba(39, 39, 42, 0.05);
+  }
+
+  .demo .detail .ico {
+    width: 14px;
+    height: 14px;
+    color: var(--ink-2);
+  }
+
+  /* The button that answers one option in the chat. */
+  .demo [data-quote] {
+    position: absolute;
+    top: 0;
+    right: -22px;
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 24px;
+    height: 24px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--ink-2);
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+
+  .demo [data-quote].on {
+    opacity: 1;
+  }
+
+  .demo [data-quote].is-over,
+  .demo[data-step="3"] [data-quote] {
+    background: var(--fill);
+    color: var(--ink);
+  }
+
+  .demo [data-quote] .ico {
+    width: 14px;
+    height: 14px;
+  }
+
+  .demo [data-quote] em {
+    position: absolute;
+    right: -4px;
+    bottom: calc(100% + 5px);
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: #fff;
+    box-shadow:
+      0 0 0 1px var(--rule),
+      0 4px 12px rgba(0, 0, 0, 0.08);
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--ink);
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+
+  .demo [data-quote] em.on {
+    opacity: 1;
+  }
+
+  /* The quoted words: the selection runs over them line by line, with the pointer. */
+  .demo [data-phrase] {
+    padding: 2px 0;
+    background: linear-gradient(#b4d2fb, #b4d2fb) no-repeat 0 0 / 0% 100%;
+  }
+
+  .demo [data-phrase].on {
+    background-size: 100% 100%;
+  }
+
+  .demo.is-live [data-phrase].on {
+    transition: background-size 0.85s linear;
+  }
+
+  .demo [data-cite] {
+    position: absolute;
+    bottom: calc(100% + 5px);
+    left: -24px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: #fff;
+    box-shadow:
+      0 0 0 1px var(--rule),
+      0 8px 20px -6px rgba(0, 0, 0, 0.2);
+    font-weight: 500;
+    visibility: hidden;
+  }
+
+  .demo [data-cite].on {
+    visibility: visible;
+  }
+
+  .demo [data-cite].is-over {
+    background: var(--fill);
+  }
+
+  .demo [data-cite] .ico {
+    color: var(--ink-2);
+  }
+
+  /* The comment box hangs from the end of the quoted words. */
+  .demo .anchor {
+    position: relative;
+  }
+
+  .demo [data-comment] {
+    position: absolute;
+    z-index: 1;
+    top: 26px;
+    right: 0;
+    width: 320px;
+    box-sizing: border-box;
+    padding: 12px 12px 8px 16px;
+    border-radius: 8px;
+    background: #fff;
+    box-shadow:
+      0 0 0 1px var(--rule),
+      0 16px 40px -18px rgba(0, 0, 0, 0.55);
+    visibility: hidden;
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  .demo [data-comment].on {
+    visibility: visible;
+    opacity: 1;
+    transform: none;
+    transition:
+      opacity 0.14s ease,
+      transform 0.2s var(--ease);
+  }
+
+  .demo .comment-text {
+    display: block;
+    height: 62px;
+  }
+
+  .demo .comment-bar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 22px;
+    color: var(--ink-2);
+  }
+
+  .demo .comment-bar > span:not(.is-outline) {
+    padding: 0 8px;
+  }
+
+  .demo .comment-bar :is(b, .is-outline) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 8px;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    color: var(--ink);
+  }
+
+  .demo .comment-bar .is-outline .ico {
+    margin-left: -6px;
+  }
+
+  .demo .comment-bar b[data-hit] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #fff;
+    transition: background-color 0.12s ease;
+  }
+
+  .demo .comment-bar b[data-hit].is-over {
+    background: #1a45bf;
+  }
+
+  .demo .comment-bar .ico {
+    width: 13px;
+    height: 13px;
+  }
+
+  /* Tasks */
+  .demo .groups {
+    height: 100%;
+    overflow: hidden;
+    padding-top: 8px;
+    box-sizing: border-box;
+  }
+
+  .demo .group {
+    padding-top: 8px;
+  }
+
+  .demo .group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 32px;
+    margin-bottom: 4px;
+    padding: 0 27px 0 26px;
+    color: rgba(94, 94, 99, 0.8);
+  }
+
+  .demo .group-head span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .demo .group-head span > i:not(.on) {
+    display: none;
+  }
+
+  .demo .group-head .ico {
+    width: 14px;
+    height: 14px;
+  }
+
+  .demo .group-count {
+    display: grid;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .demo .group-count i {
+    grid-area: 1 / 1;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+
+  .demo .group-count i.on {
+    opacity: 1;
+  }
+
+  /* A task: the project's tile, the title over its tags, the run counts. */
+  .demo .task {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 15px 0 14px;
+    padding: 12px;
+    border-radius: 12px;
+  }
+
+  .demo .task.is-over {
+    background: rgba(39, 39, 42, 0.05);
+  }
+
+  /* What stays in the list while a task is dragged. */
+  .demo .task:has([data-status].on) {
+    background: none;
+  }
+
+  .demo .task:has([data-status].on) > * {
+    opacity: 0.5;
+  }
+
+  .demo .task:has([data-status].on) .task-title {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+
+  .demo [data-status] {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    margin: -4px 0;
+    padding: 3px 8px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    color: var(--ink-2);
+  }
+
+  .demo [data-status].on {
+    display: flex;
+  }
+
+  .demo [data-status] .ico {
+    width: 14px;
+    height: 14px;
+  }
+
+  .demo .task .tile {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+  }
+
+  .demo .task-main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .demo .task-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    font-weight: 500;
+  }
+
+  .demo .task-tags {
+    display: flex;
+    gap: 4px;
+    margin-top: 2px;
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+
+  .demo .task-tags span {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: rgba(39, 39, 42, 0.06);
+  }
+
+  .demo .runs {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    box-sizing: border-box;
+    min-width: 24px;
+    height: 24px;
+    flex: none;
+    padding: 0 7px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: #fff;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .demo .runs b {
+    font-weight: 500;
+  }
+
+  .demo [data-live] {
+    color: var(--live);
+  }
+
+  .demo [data-live]:not(.on) {
+    display: none;
+  }
+
+  .demo .runs .is-done {
+    color: var(--ok);
+  }
+
+  /* A task that lands in a group: it settles from above while a tint fades over it. */
+  .demo.is-live [data-slot].on .is-new {
+    animation:
+      demo-arrival 1.6s ease-out,
+      demo-settle 0.32s var(--ease);
+  }
+
+  .demo.is-resetting .is-new {
+    animation: none;
+  }
+
+  /* Its worker starts. */
+  .demo.is-live[data-step="17"] [data-slot].on .is-started {
+    animation: demo-started 1.6s ease-out;
+  }
+
+  @keyframes demo-started {
+    from {
+      background: rgba(43, 82, 216, 0.16);
+    }
+  }
+
+  @keyframes demo-arrival {
+    from {
+      background: rgba(43, 82, 216, 0.16);
+    }
+  }
+
+  @keyframes demo-settle {
+    from {
+      transform: translateY(-6px);
+    }
+  }
+
+  /* The list's buttons float over its corner. */
+  .demo .floating {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    display: flex;
+    gap: 8px;
+  }
+
+  .demo .glass {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0.08),
+      0 4px 12px rgba(0, 0, 0, 0.08);
+  }
+
+  .demo .floating .ico {
+    width: 18px;
+    height: 18px;
+  }
+
+  /* The pointer: the system's arrow, and over text its beam. */
+  .demo .start {
+    position: absolute;
+    right: 24%;
+    bottom: 24%;
+  }
+
+  .demo .pointer {
+    position: absolute;
+    z-index: 3;
+    top: 0;
+    left: 0;
+    display: none;
+    transition: transform 0s cubic-bezier(0.45, 0.05, 0.2, 1);
+    pointer-events: none;
+  }
+
+  .demo.is-live .pointer {
+    display: block;
+  }
+
+  .demo.is-resetting .pointer {
+    opacity: 0;
+  }
+
+  .demo .pointer svg {
+    position: absolute;
+    display: block;
+    max-width: none;
+    overflow: visible;
+    fill: #000;
+    stroke: #fff;
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.35));
+  }
+
+  .demo .pointer .arrow {
+    top: -3px;
+    left: -5px;
+    width: 26px;
+    height: 26px;
+    transform-origin: 20% 10%;
+  }
+
+  .demo .pointer .beam {
+    top: -12px;
+    left: -12px;
+    width: 24px;
+    height: 24px;
+    fill: none;
+    stroke: #27272a;
+    stroke-linecap: round;
+    filter: none;
+  }
+
+  .demo .pointer.is-text .arrow,
+  .demo .pointer:not(.is-text) .beam {
+    display: none;
+  }
+
+  .demo .pointer.is-down .arrow {
+    animation: demo-press 0.32s ease-out;
+  }
+
+  @keyframes demo-press {
+    35% {
+      transform: scale(0.82);
+    }
+  }
+
+  .demo .pointer > i {
+    display: none;
+  }
+
+  /* The task under the pointer while it is dragged. */
+  .demo [data-ghost] {
+    position: absolute;
+    top: -22px;
+    left: -150px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 16px 9px 10px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.94);
+    box-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0.07),
+      0 14px 28px -10px rgba(0, 0, 0, 0.32);
+    font-weight: 500;
+    white-space: nowrap;
+    visibility: hidden;
+    opacity: 0;
+    transform: scale(0.96);
+    transition:
+      opacity 0.12s ease,
+      transform 0.12s ease,
+      visibility 0.12s;
+  }
+
+  .demo [data-ghost].on {
+    visibility: visible;
+    opacity: 1;
+    transform: none;
+  }
+
+  .demo [data-ghost] .tile {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+  }
+
+  /* Pause, and the parts of the story, under the window. */
+  .demo .controls {
+    position: absolute;
+    top: calc(100% + 12px);
+    right: 0;
+    left: 0;
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    color: #1b1b1a;
+  }
+
+  .demo .controls[hidden] {
+    display: none;
+  }
+
+  .demo :is(.toggle, .chapters) {
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.85);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08);
+  }
+
+  .demo .toggle {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    transition:
+      background-color 0.15s ease,
+      transform 0.15s ease;
+  }
+
+  .demo .chapters {
+    display: flex;
+    padding: 0 4px;
+  }
+
+  /* A small dot in a target large enough for a finger. */
+  .demo .chapters button {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 32px;
+    border-radius: 13px;
+  }
+
+  .demo .chapters button::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: rgba(27, 27, 26, 0.5);
+    transition:
+      background-color 0.2s ease,
+      transform 0.2s ease;
+  }
+
+  .demo .chapters button:hover::before {
+    background: #1b1b1a;
+  }
+
+  .demo .chapters button[aria-current]::before {
+    background: #1b1b1a;
+    transform: scale(1.3);
+  }
+
+  .demo .toggle:hover {
+    background: #fff;
+  }
+
+  .demo .toggle:active {
+    transform: scale(0.94);
+  }
+
+  .demo .toggle[hidden] {
+    display: none;
+  }
+
+  .demo .toggle .ico {
+    width: 13px;
+    height: 13px;
+    fill: currentColor;
+    stroke: none;
+  }
+
+  .demo .toggle [data-icon="play"],
+  .demo.is-paused .toggle [data-icon="pause"] {
+    display: none;
+  }
+
+  .demo.is-paused .toggle [data-icon="play"] {
+    display: block;
+  }
+
+  @container (max-width: 980px) {
+    .demo .win {
+      zoom: 0.86;
+    }
+
+    .demo [data-tab][data-task-tab] {
+      width: 156px;
+    }
+
+    .demo .tabs-scroll {
+      margin-right: 16px;
+    }
+
+    .demo .week {
+      padding: 0 12px;
+    }
+
+    .demo .day {
+      width: 204px;
+    }
+
+    .demo .output {
+      padding-right: 0;
+    }
+
+    .demo .output:has([data-quote]) {
+      padding-right: 40px;
+    }
+
+    .demo [data-quote] {
+      right: -32px;
+    }
+
+    .demo [data-chip] > span {
+      max-width: 210px;
+    }
+  }
+
+  /* No room for the full sidebar: the app's compact one, as wide as the traffic lights ask
+     for. Only the bots are under its icons, so that no face is cut at the bottom. */
+  @container (max-width: 860px) {
+    .demo .win-inner {
+      grid-template-columns: 92px minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .demo .row.only-compact {
+      display: flex;
+    }
+
+    .demo .side-scroll {
+      -webkit-mask-image: none;
+      mask-image: none;
+    }
+
+    .demo :is(.only-full, .row > span, .side-foot, .side-label > *, .count:not(.is-badge)) {
+      display: none;
+    }
+
+    .demo .row {
+      position: relative;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      margin: 0 auto;
+      padding: 0;
+    }
+
+    .demo .side-label {
+      height: 0;
+      margin: 10px 0;
+    }
+
+    .demo .is-bot {
+      width: 60px;
+      height: 60px;
+      border-radius: 14px;
+    }
+
+    .demo .is-bot .bot {
+      width: 68px;
+      height: 68px;
+      margin: -4px;
+    }
+
+    .demo .is-badge {
+      position: absolute;
+      top: -7px;
+      right: -4px;
+      font-size: 11px;
+    }
+
+    .demo .is-badge i {
+      min-width: 18px;
+      border-radius: 9px;
+      background: #e9e9eb;
+      line-height: 18px;
+      text-align: center;
+    }
+  }
+
+  @container (max-width: 740px) {
+    .demo .win {
+      zoom: 0.79;
+    }
+  }
+
+  /* The phone app: Tasks and the opened tasks are tabs of the bot's chat, and the composer stays over all. */
+  @media (max-width: 760px) {
+    .demo .win {
+      padding: 8px;
+      border-radius: 56px;
+      background: #0b0b0c;
+      font-size: 17px;
+      line-height: 23px;
+      zoom: 1;
+      box-shadow:
+        0 0 0 1px #3a3a3d,
+        0 18px 36px -12px rgba(16, 44, 30, 0.45);
+    }
+
+    .demo .win-inner {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: 716px;
+      border-radius: 48px;
+      background: #fcfcfc;
+      overflow: hidden;
+    }
+
+    .demo :is(.side, .chat-head, .panel-head, .floating, .model, .composer .mic, .only-desktop, .group-count),
+    .demo :is([data-chip], [data-quote], [data-cite], [data-comment], [data-status].on, [data-ghost], [data-typed="desktop"]) {
+      display: none;
+    }
+
+    .demo :is(.only-phone, .open-all) {
+      display: block;
+    }
+
+    .demo :is(.chat, .panel) {
+      grid-area: 1 / 1;
+      min-height: 0;
+      background: none;
+      border: 0;
+    }
+
+    .demo .chat {
+      z-index: 1;
+    }
+
+    .demo .panel {
+      z-index: 0;
+    }
+
+    /* The tab on screen. */
+    .demo :is(.msgs, .chat .phone-head, .panel) {
+      transition:
+        opacity 0.2s ease,
+        visibility 0.2s;
+    }
+
+    .demo:not(:has(.phone-tabs [data-hit="phone-chat"].on)) :is(.msgs, .chat .phone-head),
+    .demo:has(.phone-tabs [data-hit="phone-chat"].on) .panel {
+      opacity: 0;
+      visibility: hidden;
+    }
+
+    .demo.is-resetting :is(.msgs, .chat .phone-head, .panel) {
+      transition: none;
+    }
+
+    .demo:has(.phone-tabs [data-hit="phone-chat"].on) [data-view] {
+      visibility: hidden;
+    }
+
+    .demo .phone-head {
+      position: absolute;
+      z-index: 1;
+      top: 56px;
+      right: 16px;
+      left: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 44px;
+      font-weight: 500;
+    }
+
+    .demo .phone-head strong {
+      flex: 1;
+      font-weight: 700;
+    }
+
+    .demo .phone-head .glass + .glass {
+      margin-left: 7px;
+    }
+
+    .demo .phone-head .glass {
+      width: 44px;
+      height: 44px;
+      border-radius: 22px;
+      background: rgba(255, 255, 255, 0.92);
+      box-shadow:
+        0 0 0 0.5px rgba(0, 0, 0, 0.24),
+        0 4px 14px rgba(0, 0, 0, 0.05);
+    }
+
+    .demo .phone-head span.glass {
+      grid-template-columns: auto auto;
+      gap: 8px;
+      width: auto;
+      padding: 0 18px 0 14px;
+    }
+
+    .demo .phone-head .bot {
+      width: 32px;
+      height: 32px;
+      margin: -5px;
+    }
+
+    .demo .phone-head .ico {
+      width: 23px;
+      height: 23px;
+    }
+
+    .demo .phone-status {
+      position: absolute;
+      z-index: 2;
+      top: 11px;
+      right: 34px;
+      left: 46px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 32px;
+      font-weight: 600;
+    }
+
+    .demo .phone-status i {
+      position: absolute;
+      left: 50%;
+      width: 108px;
+      height: 32px;
+      margin-left: -60px;
+      border-radius: 16px;
+      background: #000;
+    }
+
+    .demo .phone-status svg {
+      width: 72px;
+      height: 13px;
+      fill: #000;
+    }
+
+    /* What scrolls fades out under the status bar and the buttons, and under the composer. */
+    .demo .msgs {
+      -webkit-mask-image: linear-gradient(transparent 56px, rgba(0, 0, 0, 0.14) 94px, #000 118px);
+      mask-image: linear-gradient(transparent 56px, rgba(0, 0, 0, 0.14) 94px, #000 118px);
+    }
+
+    .demo .views {
+      -webkit-mask-image: linear-gradient(#000 calc(100% - 136px), transparent calc(100% - 78px));
+      mask-image: linear-gradient(#000 calc(100% - 136px), transparent calc(100% - 78px));
+    }
+
+    .demo .msgs {
+      padding: 0 16px 14px;
+      line-height: 23px;
+    }
+
+    .demo .bubble {
+      max-width: 86%;
+      margin-bottom: 8px;
+      padding: 9px 13px;
+      border-radius: 20px;
+      background: #efeff1;
+    }
+
+    .demo .meta {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 24px;
+      padding: 0 8px;
+      font-size: 13.5px;
+      line-height: 20px;
+      color: #6f6f79;
+    }
+
+    .demo .meta.is-user {
+      justify-content: flex-end;
+      gap: 11px;
+      margin-bottom: 20px;
+    }
+
+    .demo .meta .ico {
+      width: 15px;
+      height: 15px;
+      stroke-width: 1.5;
+    }
+
+    .demo .worked {
+      margin: 0 -4px 11px;
+      padding: 4px 8px 8px;
+      font-size: 15px;
+      font-weight: 500;
+      color: #6f6f79;
+    }
+
+    .demo .worked .ico {
+      margin-left: 9px;
+    }
+
+    .demo .agent {
+      margin-bottom: 8px;
+      color: var(--ink);
+    }
+
+    .demo .tool {
+      margin-bottom: 20px;
+      padding: 0 4px;
+      font-size: 15px;
+    }
+
+    /* Over the tabs, whose fades would cut its shadow. */
+    .demo .composer {
+      z-index: 2;
+      padding: 0 12px 8px;
+    }
+
+    .demo .composer-box {
+      border-color: transparent;
+      border-radius: 30px;
+      box-shadow:
+        0 0 0 0.5px rgba(0, 0, 0, 0.07),
+        0 8px 24px rgba(0, 0, 0, 0.13);
+    }
+
+    .demo .composer-text {
+      min-height: 58px;
+      padding: 18px 62px 18px 61px;
+    }
+
+    .demo .composer-text:has(> [data-typed="phone"].on ~ [data-typed="phone"].on) {
+      padding: 16px 20px 62px;
+    }
+
+    .demo .placeholder {
+      color: #6f6f79;
+    }
+
+    .demo .composer-bar {
+      right: 9px;
+      bottom: 9px;
+      left: 9px;
+      justify-content: space-between;
+      height: 40px;
+    }
+
+    .demo :is(.attach, .send) {
+      display: grid;
+      place-items: center;
+      width: 40px;
+      height: 40px;
+      margin: 0;
+      border-radius: 50%;
+      background: #ececee;
+      color: var(--ink);
+    }
+
+    .demo :is(.attach, .send) .ico {
+      width: 20px;
+      height: 20px;
+    }
+
+    .demo .send {
+      background: #e2e2e3;
+      color: #6f6f79;
+    }
+
+    .demo .composer-text:has(> .on) + .composer-bar .send {
+      background: #2b52d8;
+      color: #fff;
+    }
+
+    .demo[data-step="16"] .send {
+      background: rgba(231, 0, 11, 0.1);
+    }
+
+    .demo[data-step="16"] .send::after {
+      width: 13px;
+      height: 13px;
+      border-radius: 2.5px;
+      background: #e7000b;
+    }
+
+    .demo .phone-tabs {
+      position: relative;
+      z-index: 1;
+      display: block;
+      flex: none;
+      height: 48px;
+      margin-bottom: 14px;
+      color: #6f6f79;
+    }
+
+    /* A task's tab stays once it is opened. The row is centered while it fits, then starts at the
+       left edge, and slides to the second task's tab: 496px is where the room after it ends. */
+    .demo .phone-tabs > div {
+      display: flex;
+      justify-content: safe center;
+      height: 100%;
+      padding: 0 16px;
+      transition: transform 0.4s var(--ease);
+    }
+
+    .demo:not(.is-slid) .phone-tabs > div:has([data-opened="2"] > .on) {
+      transform: translateX(calc(100% - 496px));
+    }
+
+    .demo .phone-tabs::before,
+    .demo .phone-tabs::after {
+      content: "";
+      position: absolute;
+      z-index: 1;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 40px;
+      background: linear-gradient(to right, #fcfcfc, rgba(252, 252, 252, 0.85) 30%, rgba(252, 252, 252, 0));
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+
+    .demo .phone-tabs::after {
+      right: 0;
+      left: auto;
+      transform: scaleX(-1);
+    }
+
+    .demo:not(.is-slid) .phone-tabs:has([data-opened="2"] > .on)::before,
+    .demo .phone-tabs:has([data-opened="2"].on):not(:has([data-opened="2"] > .on))::after,
+    .demo.is-slid .phone-tabs::after {
+      opacity: 1;
+    }
+
+    .demo .phone-tabs i {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      width: 64px;
+      flex: none;
+      border-radius: 24px;
+      transition:
+        color 0.2s ease,
+        background-color 0.2s ease,
+        box-shadow 0.2s ease;
+    }
+
+    .demo .phone-tabs [data-opened] {
+      display: flex;
+      width: 0;
+      flex: none;
+      opacity: 0;
+      transition:
+        width 0.4s var(--ease),
+        opacity 0.2s ease;
+    }
+
+    .demo .phone-tabs [data-opened].on {
+      width: 168px;
+      opacity: 1;
+      transition-delay: 0s, 0.12s;
+    }
+
+    .demo .phone-tabs [data-opened] i {
+      width: 168px;
+      box-sizing: border-box;
+      gap: 8px;
+      padding: 0 16px;
+    }
+
+    .demo .phone-tabs [data-opened] .on {
+      font-weight: 500;
+    }
+
+    .demo .phone-tabs [data-opened] span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .demo .phone-tabs .ico {
+      width: 25px;
+      height: 25px;
+      stroke-width: 1.6;
+    }
+
+    .demo .phone-tabs [data-opened] .ico {
+      width: 22px;
+      height: 22px;
+    }
+
+    .demo .phone-tabs i.on {
+      background: rgba(255, 255, 255, 0.92);
+      color: var(--ink);
+      box-shadow:
+        0 0 0 0.5px rgba(0, 0, 0, 0.24),
+        0 4px 14px rgba(0, 0, 0, 0.05);
+    }
+
+    /* A task's page */
+    .demo [data-view="task"] {
+      padding: 104px 10px 0;
+    }
+
+    .demo h4 {
+      font-size: 19px;
+    }
+
+    .demo .fold {
+      height: 36px;
+    }
+
+    .demo .phone-head + h4 + .fold {
+      margin-top: 2px;
+    }
+
+    .demo .fold .open-all {
+      margin-left: auto;
+      color: var(--accent);
+    }
+
+    .demo .output {
+      padding: 4px 8px 26px;
+      line-height: 23px;
+    }
+
+    .demo .output img {
+      width: 264px;
+      margin-top: 9px;
+    }
+
+    .demo h5 {
+      margin: 12px 0 5px;
+      font-size: 18px;
+    }
+
+    .demo .groups {
+      padding-top: 112px;
+      -webkit-mask-image: linear-gradient(transparent 56px, rgba(0, 0, 0, 0.14) 94px, #000 118px);
+      mask-image: linear-gradient(transparent 56px, rgba(0, 0, 0, 0.14) 94px, #000 118px);
+    }
+
+    /* The list is scrolled down to the ideas, which the composer would cover. */
+    .demo[data-step="11"] .groups > div {
+      transform: translateY(-150px);
+    }
+
+    .demo.is-live[data-step="11"] .groups > div {
+      transition: transform 0.7s var(--ease) 0.5s;
+    }
+
+    .demo .group {
+      padding-top: 12px;
+    }
+
+    .demo .group-head {
+      height: 34px;
+      margin-bottom: 0;
+      padding: 0 18px;
+      color: #6f6f79;
+    }
+
+    .demo .group-head span {
+      gap: 9px;
+    }
+
+    .demo .task {
+      margin: 0 8px;
+      padding: 11px 10px;
+      align-items: flex-start;
+    }
+
+    .demo .task-title {
+      font-weight: 400;
+    }
+
+    .demo .task-tags {
+      gap: 5px;
+      margin-top: 5px;
+      font-size: 13.5px;
+      line-height: 21px;
+    }
+
+    .demo .task-tags span {
+      padding: 0 5px;
+      border-radius: 5px;
+    }
+
+    .demo .runs {
+      gap: 8px;
+      padding: 0 8px;
+      border-radius: 12px;
+      background: none;
+      font-size: 14px;
+    }
+
+    /* A finger shows only where it lands. */
+    .demo .pointer svg {
+      display: none;
+    }
+
+    .demo .pointer.is-down > i {
+      position: absolute;
+      top: -23px;
+      left: -23px;
+      display: block;
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      background: rgba(60, 60, 67, 0.32);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+      opacity: 0;
+      animation: demo-tap 0.5s ease-out;
+    }
+
+    .demo .chapters button {
+      width: 32px;
+    }
+  }
+
+  @keyframes demo-tap {
+    0% {
+      opacity: 0;
+      transform: scale(1.35);
+    }
+
+    30% {
+      opacity: 1;
+      transform: none;
+    }
+
+    55% {
+      opacity: 1;
+    }
+  }
+
+  /* The phone keeps one layout, 372 to 404px wide in its own pixels. */
+  @media (max-width: 760px) {
+    @container (max-width: 380px) {
+      .demo .win {
+        zoom: 0.92;
+      }
+    }
+
+    @container (max-width: 350px) {
+      .demo .win {
+        zoom: 0.85;
+      }
+    }
+
+    @container (max-width: 316px) {
+      .demo .win {
+        zoom: 0.78;
+      }
+    }
+
+    @container (max-width: 290px) {
+      .demo .win {
+        zoom: 0.7;
+      }
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .demo * {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
+</style>

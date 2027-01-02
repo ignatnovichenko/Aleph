@@ -1,0 +1,12 @@
+Cloudroom Director, https://github.com/davidondrej/cloudroom
+Commit bada594721fb52311d975e5194a29651a6507053
+Apache License, Version 2.0. See the accompanying LICENSE and upstream NOTICE.
+
+gui/plugins/director/src/pick.ts appears unmodified in
+packages/tasks-web/src/ui/cloudroom/pick.ts.
+
+Adapted portions of gui/plugins/director/src/usage-guard.ts appear in
+packages/tasks-web/src/ui/cloudroom/usage-guard.ts. Aleph checks the peak
+live window of one existing Up provider snapshot and distinguishes a zero
+reading from absent data. Account management, plan inference, automatic
+pausing and Cloudroom plugin integrations were omitted.

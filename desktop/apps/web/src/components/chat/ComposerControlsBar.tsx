@@ -1,0 +1,381 @@
+import { SwarmChooser, type SwarmHandle } from "@t3tools/tasks-web/feature";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatComposerProps } from "./ChatComposer";
+import type { PromptUltrathink } from "./TraitsPicker";
+import type { ProviderInstanceEntry } from "../../providerInstances";
+import { type AppModelOption } from "../../modelSelection";
+import { useGT, useMessages } from "gt-react";
+import { CircleAlertIcon } from "lucide-react";
+import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
+import { ComposerControl } from "./ComposerControl";
+import {
+  ComposerFooterModeControls,
+  ComposerModelPicker,
+  type RuntimeModeOption,
+} from "./ComposerFooterControls";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { type ServerProvider, toTelemetryProvider } from "@t3tools/contracts/server";
+import type { EffortDisplay } from "@t3tools/contracts/settings";
+import { cn } from "~/lib/utils";
+import { resolveComposerTraitsInput } from "./composerProviderState";
+import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import {
+  ComposerEffortColumn,
+  ComposerPickerFooter,
+  describeComposerEffort,
+} from "./ComposerModelEffort";
+import type { useComposerProviderModel } from "./useComposerProviderModel";
+import type { ReactNode } from "react";
+import { useRecordClientEvent } from "../../hooks/useRecordClientEvent";
+import { UpComputerComposerFooter } from "../../composerFooter/UpComputerComposerFooter";
+import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
+
+/**
+ * The composer footer controls: the model picker (which also holds effort, speed and
+ * permissions), mode controls and the overflow menu for blocks that do not fit. Rendered in the
+ * expanded footer or the resting controls host.
+ */
+// Model and effort share one trigger; it stays filled while its popup is open.
+const MODEL_TRIGGER_STATES = "data-popup-open:bg-accent data-popup-open:text-foreground";
+
+export function ComposerControlsBar(props: {
+  environmentId: EnvironmentId;
+  workspaceCwd: string | null;
+  routeKind: ChatComposerProps["routeKind"];
+  routeThreadRef: ChatComposerProps["routeThreadRef"];
+  draftId: ChatComposerProps["draftId"];
+  selectedProvider: ProviderDriverKind;
+  selectedInstanceId: ProviderInstanceId;
+  selectedModel: string;
+  selectedProviderModels: ServerProvider["models"];
+  composerModelOptions: ReturnType<typeof useComposerProviderModel>["composerModelOptions"];
+  reportedModelSelection: ChatComposerProps["reportedModelSelection"];
+  promptUltrathink: PromptUltrathink;
+  onPromptEdit: (edit: (prompt: string) => string) => void;
+  effortDisplay: EffortDisplay;
+  /** The strip under a new thread names the permissions, so the row does not repeat them. */
+  permissionsShownInStrip: boolean;
+  compatibleRuntimeMode: RuntimeMode;
+  defaultRuntimeMode: RuntimeMode | undefined;
+  compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
+  handleRuntimeModeChange: (mode: RuntimeMode) => void;
+  composerControlsCollapsed: boolean;
+  composerControlsHidden: boolean;
+  restingHiddenBlockCount: number;
+  iconOnlyBlockCount: number;
+  showProviderUnavailable: boolean;
+  providerSetupInstanceId: ProviderInstanceId | undefined;
+  onOpenProviderSetup: ChatComposerProps["onOpenProviderSetup"];
+  onAddProvider: (() => void) | undefined;
+  providerCatalogPending: boolean;
+  isSendBusy: boolean;
+  multipleModelsEnabled: boolean;
+  multipleModelSelections: ChatComposerProps["multipleModelSelections"];
+  onMultipleModelSelectionsChange: ChatComposerProps["onMultipleModelSelectionsChange"];
+  selectedModelSelection: ModelSelection;
+  onProviderModelSelect: ChatComposerProps["onProviderModelSelect"];
+  activeThreadModelSelection: ChatComposerProps["activeThreadModelSelection"];
+  selectedModelForPickerWithCustomFallback: string;
+  lockedProvider: ChatComposerProps["lockedProvider"];
+  lockedContinuationGroupKey: string | null;
+  providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
+  keybindings: ChatComposerProps["keybindings"];
+  modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<AppModelOption>>;
+  terminalOpen: boolean;
+  modelPickerOpen: boolean;
+  onModelPickerOpenChange: (open: boolean) => void;
+  modelPickerIconClassName: string | undefined;
+  getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
+  /** UpComputer: the first agent's install progress or retry, shown instead of provider setup. */
+  firstRunAgentControls?: ReactNode;
+  providerSetupTarget?: ProviderDriverKind | undefined;
+  /** UpComputer: render the whole footer in V1's layout around these controls. */
+  upComputerFooter?: {
+    readonly swarm?: { threadId: ThreadId; projectId: ProjectId; handle: React.Ref<SwarmHandle> };
+    readonly attach: { input: ReactNode; open: () => void } | null;
+    readonly primaryActions: ReactNode;
+    readonly compact?: boolean;
+    readonly className?: string | undefined;
+  };
+}) {
+  const {
+    environmentId,
+    routeKind,
+    routeThreadRef,
+    draftId,
+    selectedProvider,
+    selectedInstanceId,
+    selectedModel,
+    selectedProviderModels,
+    composerModelOptions,
+    reportedModelSelection,
+    promptUltrathink,
+    onPromptEdit,
+    compatibleRuntimeMode,
+    defaultRuntimeMode,
+    compatibleRuntimeModeOptions,
+    handleRuntimeModeChange,
+    composerControlsCollapsed,
+    composerControlsHidden,
+    restingHiddenBlockCount: measuredHiddenBlockCount,
+    iconOnlyBlockCount,
+    showProviderUnavailable,
+    providerSetupInstanceId,
+    onOpenProviderSetup,
+    onAddProvider,
+    providerCatalogPending,
+    isSendBusy,
+    multipleModelsEnabled,
+    multipleModelSelections,
+    onMultipleModelSelectionsChange,
+    selectedModelSelection,
+    onProviderModelSelect,
+    activeThreadModelSelection,
+    selectedModelForPickerWithCustomFallback,
+    lockedProvider,
+    lockedContinuationGroupKey,
+    providerInstanceEntries,
+    keybindings,
+    modelOptionsByInstance,
+    terminalOpen,
+    modelPickerOpen,
+    onModelPickerOpenChange,
+    modelPickerIconClassName,
+    getModelDisabledReason,
+    firstRunAgentControls,
+    providerSetupTarget,
+    upComputerFooter,
+  } = props;
+  const recordClientEvent = useRecordClientEvent();
+  const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
+  const {
+    accessDisplay,
+    showModeBlock,
+    hiddenBlockCount: restingHiddenBlockCount,
+    hiddenBlockIds: hiddenRestingBlockIds,
+    overflowShowsPermissions,
+    pickerOwnsModeShortcut,
+  } = resolveComposerControlsOwnership({
+    matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
+    collapsed: composerControlsCollapsed,
+    measuredHiddenBlockCount,
+  });
+  const controlSize = composerControlsCollapsed ? "xs" : "sm";
+  const gt = useGT();
+  const m = useMessages();
+  const applyThreadModelPick = useApplyThreadModelPick();
+  const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
+  const traitsInput = resolveComposerTraitsInput({
+    provider: selectedProvider,
+    instanceId: selectedInstanceId,
+    ...(routeKind === "server"
+      ? { threadRef: routeThreadRef, onDraftModelOptionsChange: applyRouteThreadModelPick }
+      : {}),
+    ...(routeKind === "draft" && draftId ? { draftId } : {}),
+    model: selectedModel,
+    models: selectedProviderModels,
+    modelOptions: composerModelOptions?.[selectedInstanceId],
+    reportedModelSelection,
+    promptUltrathink,
+    onPromptEdit,
+  });
+  const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
+  const cloudPermissions = selectedProvider === "codex-cloud";
+  const restingBlockDefs =
+    showModeBlock && !cloudPermissions
+      ? [
+          {
+            id: "mode",
+            content: (
+              <ComposerFooterModeControls
+                runtimeMode={compatibleRuntimeMode}
+                runtimeModeOptions={compatibleRuntimeModeOptions}
+                size={controlSize}
+                hidden={composerControlsHidden || restingHiddenBlockCount > 0}
+                accessDisplay={accessDisplay}
+                emphasized={!accessMatchesDefault}
+                onRuntimeModeChange={handleRuntimeModeChange}
+              />
+            ),
+          },
+        ]
+      : [];
+  // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
+  const composerModelPicker = (
+    <ComposerModelPicker
+      environmentId={environmentId}
+      workspaceCwd={props.workspaceCwd}
+      compact={false}
+      isComposerOwned
+      // The trigger grows away from this edge when its model or effort label changes.
+      popupAlign={composerControlsCollapsed ? "start" : "end"}
+      disabled={providerCatalogPending || isSendBusy}
+      multipleModelsEnabled={multipleModelsEnabled}
+      multipleModelSelections={multipleModelSelections}
+      onMultipleModelSelectionsChange={onMultipleModelSelectionsChange}
+      selectedModelSelection={selectedModelSelection}
+      onProviderModelSelect={onProviderModelSelect}
+      activeInstanceId={
+        providerCatalogPending
+          ? (activeThreadModelSelection?.instanceId ?? selectedInstanceId)
+          : selectedInstanceId
+      }
+      model={
+        providerCatalogPending
+          ? (activeThreadModelSelection?.model ?? selectedModelForPickerWithCustomFallback)
+          : selectedModelForPickerWithCustomFallback
+      }
+      lockedProvider={lockedProvider}
+      lockedContinuationGroupKey={lockedContinuationGroupKey}
+      instanceEntries={providerInstanceEntries}
+      keybindings={keybindings}
+      modelOptionsByInstance={modelOptionsByInstance}
+      size={controlSize}
+      triggerClassName={cn(
+        "group/model-trigger",
+        MODEL_TRIGGER_STATES,
+        composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
+      )}
+      triggerSuffix={effort.suffix}
+      triggerDetail={effort.detail}
+      triggerShortcuts={
+        // UpComputer: its footer's access control always answers composer.mode.
+        pickerOwnsModeShortcut && !upComputerFooter
+          ? "composer.effort composer.mode"
+          : "composer.effort"
+      }
+      effortColumn={<ComposerEffortColumn traits={traitsInput} />}
+      footer={
+        <ComposerPickerFooter
+          traits={traitsInput}
+          showPermissions={!upComputerFooter && !cloudPermissions}
+          runtimeMode={compatibleRuntimeMode}
+          runtimeModeOptions={compatibleRuntimeModeOptions}
+          onRuntimeModeChange={handleRuntimeModeChange}
+        />
+      }
+      terminalOpen={terminalOpen}
+      open={modelPickerOpen}
+      instanceIndicatorBackground={
+        composerControlsCollapsed
+          ? "color-mix(in srgb, var(--chat-composer-glass-surface) var(--glass-opacity), transparent)"
+          : "var(--contrast-input)"
+      }
+      {...(modelPickerIconClassName
+        ? { activeProviderIconClassName: modelPickerIconClassName }
+        : {})}
+      onOpenChange={onModelPickerOpenChange}
+      getModelDisabledReason={getModelDisabledReason}
+      onOpenProviderSetup={onOpenProviderSetup}
+      {...(onAddProvider ? { onAddProvider } : {})}
+    />
+  );
+  const providerUnavailableControl = firstRunAgentControls ?? (
+    <ComposerControl
+      type="button"
+      disabled={!providerSetupInstanceId}
+      onClick={() => {
+        if (providerSetupInstanceId) {
+          recordClientEvent(environmentId, {
+            event: "composer.provider_setup.clicked",
+            ...(providerSetupTarget === undefined
+              ? {}
+              : { target: toTelemetryProvider(providerSetupTarget) }),
+          });
+          onOpenProviderSetup(providerSetupInstanceId);
+        }
+      }}
+      data-chat-provider-unavailable="true"
+      data-track="settings.providers.open"
+      className="shrink-0"
+    >
+      <CircleAlertIcon className="size-4" />
+      {providerSetupInstanceId ? gt`Open provider settings` : gt`No provider available`}
+    </ComposerControl>
+  );
+  if (upComputerFooter) {
+    return (
+      <UpComputerComposerFooter
+        providerManagesAccess={cloudPermissions}
+        attach={upComputerFooter.attach}
+        modelPicker={
+          upComputerFooter.swarm ? (
+            <SwarmChooser
+              {...upComputerFooter.swarm}
+              environmentId={environmentId}
+              current={selectedModelSelection}
+              entries={providerInstanceEntries}
+              options={modelOptionsByInstance}
+              busy={isSendBusy}
+              normal={composerModelPicker}
+            />
+          ) : (
+            composerModelPicker
+          )
+        }
+        providerUnavailableControl={showProviderUnavailable ? providerUnavailableControl : null}
+        runtimeMode={compatibleRuntimeMode}
+        runtimeModeOptions={compatibleRuntimeModeOptions}
+        onRuntimeModeChange={handleRuntimeModeChange}
+        primaryActions={upComputerFooter.primaryActions}
+        compact={upComputerFooter.compact ?? false}
+        className={upComputerFooter.className}
+      />
+    );
+  }
+  return showProviderUnavailable ? (
+    providerUnavailableControl
+  ) : (
+    <>
+      {composerModelPicker}
+
+      <>
+        {restingBlockDefs.map((def, index) => {
+          const hidden = index >= restingBlockDefs.length - restingHiddenBlockCount;
+          return (
+            <div
+              key={def.id}
+              data-resting-block={def.id}
+              data-composer-block-icon-only={
+                index >= restingBlockDefs.length - iconOnlyBlockCount ? "true" : "false"
+              }
+              aria-hidden={hidden || undefined}
+              inert={hidden || undefined}
+              className={cn(
+                "flex w-max min-w-max shrink-0 items-center gap-1",
+                hidden && "pointer-events-none invisible absolute",
+                index >= restingBlockDefs.length - iconOnlyBlockCount &&
+                  "[&_[data-composer-control-label]]:pointer-events-none [&_[data-composer-control-label]]:invisible [&_[data-composer-control-label]]:absolute [&_[data-composer-control-label]]:w-max [&_[data-composer-control-label]]:max-w-none [&_[data-composer-control-compact-icon]]:[visibility:inherit] [&_[data-composer-control-compact-icon]]:relative",
+              )}
+            >
+              {def.content}
+            </div>
+          );
+        })}
+        <div
+          data-resting-controls-overflow
+          aria-hidden={hiddenRestingBlockIds.length === 0 || undefined}
+          inert={hiddenRestingBlockIds.length === 0 || undefined}
+          className={cn(
+            "min-w-0 shrink-0",
+            hiddenRestingBlockIds.length === 0 && "pointer-events-none invisible absolute",
+          )}
+        >
+          <CompactComposerControlsMenu
+            runtimeMode={compatibleRuntimeMode}
+            runtimeModeOptions={compatibleRuntimeModeOptions}
+            size={controlSize}
+            hidden={composerControlsHidden || hiddenRestingBlockIds.length === 0}
+            // Permissions join the overflow only when their normal home is in it.
+            showPermissions={overflowShowsPermissions && !cloudPermissions}
+            onRuntimeModeChange={handleRuntimeModeChange}
+          />
+        </div>
+      </>
+    </>
+  );
+}

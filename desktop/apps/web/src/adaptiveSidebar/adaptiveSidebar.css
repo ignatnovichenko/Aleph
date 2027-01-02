@@ -1,0 +1,341 @@
+/*
+ * The compact sidebar (surface `sidebarLayout`, see adaptiveSidebar.tsx): the
+ * same sidebar drawn as a column of icons, keyed off `data-sidebar-compact` on
+ * the sidebar wrapper so a drag across the threshold switches without rendering.
+ * Unlayered, so these rules win over the rows' own utility classes.
+ */
+
+/*
+ * Every target is one 40px square, centred in the column: rows show only their
+ * leading icon, with no title, end labels or hover actions.
+ */
+[data-sidebar-compact="true"]
+  [data-app-sidebar]
+  :is(
+    [data-sidebar="menu-button"],
+    [data-sidebar-list-row],
+    [data-sidebar-compact-search],
+    [data-sidebar-compact-new-thread]
+  ) {
+  justify-content: center;
+  gap: 0;
+  width: 2.5rem;
+  height: 2.5rem;
+  margin-inline: auto;
+  padding: 0;
+}
+[data-sidebar-compact="true"]
+  [data-app-sidebar]
+  :is([data-sidebar="menu-button"], [data-sidebar-list-row]):not([data-sidebar="footer"] *)
+  > :not(:first-child) {
+  display: none;
+}
+
+/* Glyphs and project tiles keep their standard size; bot faces about 50px (drawn at 20px in a 16px slot). */
+[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar-list-row] > :first-child {
+  zoom: 2.53;
+}
+/* A two-line bot row already draws its face at about 40px. */
+[data-sidebar-compact="true"]
+  [data-app-sidebar]
+  [data-sidebar-list-row][data-bot-two-line]
+  > :first-child {
+  zoom: 1.265;
+}
+/* A tall hat rises a little above the face's box; what else overflows it stays cut. */
+[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar-list-row] > :first-child > svg.cbc {
+  overflow: visible;
+  clip-path: inset(-11% 0 0);
+}
+/* A bot's target is as wide as the traffic lights (60px), its face about 50px. */
+[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar-list-row] {
+  width: 3.75rem;
+  height: 3.75rem;
+  border-radius: 0.875rem;
+  overflow: visible;
+}
+/*
+ * The full sidebar's footer icon buttons share its width equally, unless a labelled button
+ * (Back on utility pages) is there. Checks buttons only: an open popover adds hidden spans.
+ */
+[data-sidebar-compact="false"]
+  [data-app-sidebar]
+  [data-sidebar="footer"]
+  [data-sidebar="menu"]:not(
+    :has(> [data-sidebar="menu-item"] > [data-sidebar="menu-button"]:not([data-size="icon"]))
+  )
+  > [data-sidebar="menu-item"] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+[data-sidebar-compact="false"]
+  [data-app-sidebar]
+  [data-sidebar="footer"]
+  [data-sidebar="menu-item"]
+  > [data-sidebar="menu-button"][data-size="icon"] {
+  width: 100%;
+}
+/* The footer's last button sits as far from the bottom as the bots' targets from the sides. */
+[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar="footer"] {
+  padding-bottom: 1rem;
+}
+
+/*
+ * Upstream's folder drop zone wraps the titlebar row, the scroll and the footer.
+ * It takes no box, so they lay out as the sidebar's own children, and the
+ * rules below match them as descendants rather than children.
+ */
+[data-sidebar-compact]
+  [data-app-sidebar]
+  [data-sidebar="sidebar"]
+  > :has(> [data-sidebar-chrome-header]) {
+  display: contents;
+}
+
+/*
+ * The sidebar's scroll runs under the titlebar row and the footer (the compact
+ * column's footer scrolls along), which stay above it and keep the pointer: the
+ * row is the window's drag region, and no click or hover reaches a row under
+ * either. The stage art stays under the scroll. Nothing paints a background: the
+ * content is padded by their heights, so at rest nothing is under them, and a
+ * mask fixed to the scroll's box fades rows out as they pass under.
+ */
+[data-sidebar-compact] [data-app-sidebar] [data-sidebar="sidebar"] {
+  isolation: isolate;
+}
+[data-sidebar-compact]
+  [data-app-sidebar]
+  [data-sidebar="sidebar"]
+  :has(> [data-slot="scroll-area-viewport"] > [data-slot="sidebar-content"]) {
+  z-index: -1;
+}
+[data-sidebar-compact]
+  [data-app-sidebar]
+  [data-sidebar="sidebar"]
+  [data-sidebar-chrome-header]
+  > .sidebar-stage-backdrop {
+  z-index: -2;
+}
+[data-sidebar-compact="false"] [data-app-sidebar] [data-sidebar="sidebar"] {
+  position: relative;
+  --sidebar-scroll-top: var(--workspace-topbar-height);
+  /* Measured by `observeSidebarFooterHeight`. */
+  --sidebar-scroll-bottom: var(--sidebar-footer-height, 0px);
+  /* Rows are gone by the footer's middle, so its icons stay legible. */
+  --sidebar-scroll-fade-above: 0px;
+  --sidebar-scroll-fade-below: calc(var(--sidebar-scroll-bottom) / 2);
+}
+/*
+ * Notices and cards above the footer's buttons are translucent in every theme, so rows are
+ * gone by the first one's top edge (`SidebarFooter`'s `pt-1`). The fade starts in the empty
+ * inset below the last row, which stays whole at the end of the scroll.
+ */
+[data-sidebar-compact="false"]
+  [data-app-sidebar]
+  [data-sidebar="sidebar"]:has([data-sidebar-footer-notices]:not(:empty)) {
+  --sidebar-scroll-fade-above: var(--sidebar-content-inset);
+  --sidebar-scroll-fade-below: 0.25rem;
+}
+[data-sidebar-compact="false"]
+  [data-app-sidebar]
+  [data-sidebar="sidebar"]
+  [data-sidebar-chrome-header] {
+  position: absolute;
+  inset: 0 0 auto;
+}
+[data-sidebar-compact="false"] [data-app-sidebar] [data-sidebar="sidebar"] [data-sidebar="footer"] {
+  position: absolute;
+  inset: auto 0 0;
+}
+[data-sidebar-compact="false"]
+  [data-app-sidebar]
+  [data-slot="scroll-area-viewport"]:has(> [data-slot="sidebar-content"]) {
+  scroll-padding-block: var(--sidebar-scroll-top)
+    calc(var(--sidebar-scroll-bottom) + var(--sidebar-scroll-fade-above));
+  /* Upstream's edge fade drops while a row has focus; this one stays, rows keep clear of it. */
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--sidebar-scroll-top),
+    black calc(100% - var(--sidebar-scroll-bottom) - var(--sidebar-scroll-fade-above)),
+    transparent calc(100% - var(--sidebar-scroll-bottom) + var(--sidebar-scroll-fade-below))
+  );
+}
+[data-sidebar-compact="false"] [data-app-sidebar] [data-slot="sidebar-content"] {
+  padding-block: var(--sidebar-scroll-top) var(--sidebar-scroll-bottom);
+}
+
+/*
+ * The thread list is left out; the Threads section keeps only New thread. The
+ * full sidebar draws Threads in the list, so the column shows its own copy.
+ */
+[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar-thread-list] > * {
+  display: none;
+}
+[data-sidebar-compact-new-thread] {
+  display: none;
+}
+[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar-threads-section] {
+  display: block;
+}
+[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar-compact-new-thread] {
+  display: flex;
+}
+
+/*
+ * The column scrolls as one, footer included, without a scrollbar. It runs under
+ * the titlebar row, which is positioned against the container so it stays in
+ * place, and fades out there like the full sidebar's scroll. When everything
+ * fits, the empty thread list still pushes the footer to the bottom of the window.
+ */
+[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar="sidebar"] {
+  padding-top: var(--workspace-topbar-height);
+  scroll-padding-top: var(--workspace-topbar-height);
+  mask-image: linear-gradient(to bottom, transparent, black var(--workspace-topbar-height));
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+[data-sidebar-compact="true"]
+  [data-app-sidebar]
+  [data-sidebar="sidebar"]
+  [data-sidebar-chrome-header] {
+  position: absolute;
+  inset: 0 0 auto;
+}
+/* The full sidebar's scroll grows with its content here instead of scrolling itself. */
+[data-sidebar-compact="true"]
+  [data-app-sidebar]
+  [data-sidebar="sidebar"]
+  :has(> [data-slot="scroll-area-viewport"] > [data-slot="sidebar-content"]) {
+  flex: 1 0 auto;
+}
+/*
+ * Its viewport, still a scroll container with nothing to scroll, would keep the
+ * wheel: `overscroll-behavior: contain` stops chaining even then.
+ */
+[data-sidebar-compact="true"]
+  [data-app-sidebar]
+  [data-slot="scroll-area-viewport"]:has(> [data-slot="sidebar-content"]) {
+  overscroll-behavior: auto;
+}
+/* At the end of the scroll the footer keeps the 28px gap below New thread. */
+[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar-thread-list] {
+  min-height: 1.75rem;
+}
+
+/* Search opens the command palette: the field needs the full width. */
+[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar-compact-search] {
+  display: flex;
+}
+[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar-compact-search] ~ * {
+  display: none;
+}
+
+/*
+ * An open section's header is a divider as wide as a target; a collapsed
+ * section is gone, its divider too. Threads stays for New thread.
+ */
+[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar-section-header] {
+  width: 1.75rem;
+  height: 0;
+  margin: 0.5rem auto;
+  padding: 0;
+  background-color: transparent;
+}
+[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar-section-header] > * {
+  display: none;
+}
+[data-sidebar-compact="true"]
+  [data-app-sidebar]
+  :not([data-sidebar-threads-section]):has(> [data-sidebar-section-header][data-open="false"]) {
+  display: none;
+}
+
+/*
+ * The footer stacks its buttons in reverse, so Settings ends the column at the bottom and the
+ * bell starts it; its notices need the full width.
+ */
+[data-sidebar-compact="true"] [data-app-sidebar] [data-sidebar="footer"] [data-sidebar="menu"] {
+  flex-direction: column-reverse;
+  align-items: center;
+}
+/* Upstream wraps the buttons in a window drag region; that wrapper stays. */
+[data-sidebar-compact="true"]
+  [data-app-sidebar]
+  [data-sidebar="footer"]
+  > :not([data-sidebar="menu"], :has(> [data-sidebar="menu"])) {
+  display: none;
+}
+/* The column's own undo notice; the full sidebar and the phone sheet keep the pill. */
+[data-sidebar-compact-notice] {
+  display: none;
+}
+[data-sidebar-compact="true"] [data-sidebar-compact-notice] {
+  display: flex;
+}
+[data-sidebar-compact="true"] [data-app-sidebar] [data-track="sidebar.back"] {
+  justify-content: center;
+  padding-inline: 0;
+}
+/* Clipped rather than removed: its text is the button's name. */
+[data-sidebar-compact="true"] [data-app-sidebar] [data-track="sidebar.back"] > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/*
+ * A switch between full and compact (`data-sidebar-switching`, set for its
+ * duration): the width eases while the new layout fades in, so neither mode's
+ * content is seen at the other's width. Unlike upstream's panel transitions it
+ * runs by default, as it only follows a user's switch; the panel duration
+ * setting lengthens it, and reduced motion turns it off. Two names, so each
+ * switch restarts the fade.
+ */
+[data-sidebar-switching] {
+  --sidebar-switch-duration: 160ms;
+}
+[data-panel-animations="true"][data-sidebar-switching] {
+  --sidebar-switch-duration: var(--panel-animation-duration);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-sidebar-switching]
+    > [data-slot="sidebar"]
+    > :is([data-slot="sidebar-gap"], [data-slot="sidebar-container"]) {
+    transition-property: width;
+    transition-duration: var(--sidebar-switch-duration);
+    transition-timing-function: ease-out;
+  }
+  [data-sidebar-switching][data-sidebar-compact="true"]
+    [data-app-sidebar]
+    :is([data-sidebar="sidebar"], [data-sidebar="sidebar"] > :has(> [data-sidebar-chrome-header]))
+    > * {
+    animation: sidebar-mode-fade-compact var(--sidebar-switch-duration) ease-in;
+  }
+  [data-sidebar-switching][data-sidebar-compact="false"]
+    [data-app-sidebar]
+    :is([data-sidebar="sidebar"], [data-sidebar="sidebar"] > :has(> [data-sidebar-chrome-header]))
+    > * {
+    animation: sidebar-mode-fade-full var(--sidebar-switch-duration) ease-in;
+  }
+}
+@keyframes sidebar-mode-fade-compact {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sidebar-mode-fade-full {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The resize edge keeps its cursor but draws no thicker line on hover. */
+[data-sidebar-compact] [data-sidebar="rail"]:hover::after {
+  background-color: transparent;
+}

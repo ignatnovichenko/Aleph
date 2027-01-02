@@ -1,0 +1,7 @@
+<!-- The Up.computer mark (assets/widget/UpcomputerMark.svg), full bleed, so it renders as large as other apps' status bar icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M12,0a12,12 0,1 0,0 24a12,12 0,1 0,0 -24ZM12,5.29L17.31,10.59L15.89,12.01L13,9.12L13,18.7L11,18.7L11,9.12L8.11,12.01L6.69,10.59Z" />
+</vector>

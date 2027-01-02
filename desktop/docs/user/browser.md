@@ -1,0 +1,41 @@
+# Built-in browser
+
+Up.computer includes a built-in preview browser beside your conversation so you and your agents can inspect local dev servers, annotate UI issues, record flows, and test web apps without leaving the thread.
+
+## Personal tabs in Aleph desktop
+
+Choose **Browser** in the sidebar or press `Ctrl+Shift+U`. The browser shares the space to the right of your chat. Drag the divider to adjust its width. Expand it to read full width, or minimize it to return to the panel you had open. Switching chats leaves the page and its form fields in place.
+
+- Use `Ctrl+L` for the address bar, `Ctrl+T` for a new tab, `Ctrl+F` to find text and `Ctrl+D` to bookmark. The browser menu contains history, zoom, pins and browsing data. After restarting Aleph, open the browser to resume your ordinary tabs. Background tabs load when selected.
+- Choose **Share with a chat** on the page. Select a link, a passage you highlighted, or a screenshot of the visible area. Pick the target conversation and add the material to its draft. Review it before sending. **Open in chat browser** instead opens that URL directly in the chat's own browser, with that profile's accounts and permissions. Your personal cookies stay separate.
+- Use `Ctrl+Shift+N` for a private tab. Private tabs share a temporary session until the last one closes. They stay out of Aleph's history, bookmarks, suggestions, sharing and session restore. Sites, your network and tools with desktop access may still see activity.
+
+## Open and navigate
+
+- Open the right panel in a thread and choose **Browser** (or click a running dev server in the thread's **Servers** list).
+- **Local vs. remote**: On the desktop app, tabs for your local environment run natively. On web, mobile, or remote environments, tabs stream from the host's headless Chromium (~120 MB one-time download; see [Browser host setup](./remote-access.md#browser-host-setup)). On desktop, tabs you open for a remote environment can also load locally over the [preview tunnel](./remote-access.md#browser-on-a-remote-environment).
+- **Find on page**: Press `mod+f` inside a desktop browser tab (or use its **⋮** menu if the page intercepts `mod+f`).
+- **Default browser (macOS)**: You can set the desktop app as your [default web browser](./default-browser.md).
+- **From the terminal**: On Linux hosts, pages that commands in a thread's terminal open, like sign-in links, can open as tabs here. On the desktop app this follows **Open links in** ([details](./terminal.md#links-that-open-a-browser)).
+
+## Profiles, viewports, and settings
+
+Configure defaults in **Settings → Browser**:
+
+- **Browser profiles**: Maintain separate cookie/storage profiles and set a **Default browser profile**. Desktop users can copy signed-in cookies from Chrome, Safari, Firefox, Zen, or Helium ([Import browser sessions](./browser-import.md)).
+- **Viewport, zoom & appearance**: Set **Default browser viewport** (fill, freeform, or phone/tablet presets with portrait/landscape rotation), **Default browser zoom**, and **Default browser appearance** (system/light/dark).
+- **Links & search**: Configure **Open links in** and **Search engine**.
+
+## Pick elements, annotate, and record
+
+- **Element picker & annotations**: Pick elements or annotate regions on the page to attach them directly into the composer as inline context chips.
+- **Screen recordings**: Record browser interactions directly from the tab toolbar. Configure **Browser recording frame rate**, **Show key presses in recordings**, and **Show mouse presses in recordings** in **Settings → Browser**.
+
+## Agent browser access
+
+Agents can open tabs, navigate, click, type, inspect accessibility snapshots, and take screenshots using Up.computer's `preview_*` tools.
+
+- Toggle **Settings → Browser → Agent browser access** (per environment or project override; takes effect when the next agent session starts). When it is off, Up.computer also stops turning on [Claude in Chrome](./providers-claude.md#claude-in-chrome) automatically. Your own Claude in Chrome settings, such as `--chrome`, still apply.
+- **Floating preview**: By default, agent-opened tabs float over chat, and closing the right panel floats its browser tab (**Settings → Browser → Auto-show floating preview**). Turn this off to open agent tabs in the right panel instead and to close the panel without a float.
+- **On mobile**: To reach a chat's open tabs from a button above the composer, turn on **Settings → Chat → Show browser and device buttons**.
+- **Take control**: Click **Take control** before interacting with an agent's tab, and release control when you want the agent to resume.

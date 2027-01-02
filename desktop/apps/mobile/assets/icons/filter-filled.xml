@@ -1,0 +1,8 @@
+<!-- The filter lines cut out of a filled circle, matching AppSymbol's
+     line.3.horizontal.decrease.circle.fill: a filter is applied. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#000000"
+        android:pathData="M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2ZM7 7.6A0.9 0.9 0 0 0 7 9.4H17A0.9 0.9 0 0 0 17 7.6ZM8.5 11.1A0.9 0.9 0 0 0 8.5 12.9H15.5A0.9 0.9 0 0 0 15.5 11.1ZM10.5 14.6A0.9 0.9 0 0 0 10.5 16.4H13.5A0.9 0.9 0 0 0 13.5 14.6Z" />
+</vector>

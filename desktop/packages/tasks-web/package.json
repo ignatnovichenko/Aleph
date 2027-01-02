@@ -1,0 +1,95 @@
+{
+  "name": "@t3tools/tasks-web",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    },
+    "./rpc": {
+      "types": "./src/rpc/index.ts",
+      "import": "./src/rpc/index.ts"
+    },
+    "./state": {
+      "types": "./src/state/index.ts",
+      "import": "./src/state/index.ts"
+    },
+    "./feature": {
+      "types": "./src/feature.tsx",
+      "import": "./src/feature.tsx"
+    },
+    "./artifacts": {
+      "types": "./src/artifacts/feature.tsx",
+      "import": "./src/artifacts/feature.tsx"
+    },
+    "./artifactFrame": {
+      "types": "./src/artifacts/ui/ArtifactFrame.tsx",
+      "import": "./src/artifacts/ui/ArtifactFrame.tsx"
+    },
+    "./artifactTabs": {
+      "types": "./src/artifacts/artifactTabs.ts",
+      "import": "./src/artifacts/artifactTabs.ts"
+    },
+    "./artifactLink": {
+      "types": "./src/artifacts/ui/ArtifactLinkChip.tsx",
+      "import": "./src/artifacts/ui/ArtifactLinkChip.tsx"
+    },
+    "./bots": {
+      "types": "./src/bots/Bots.tsx",
+      "import": "./src/bots/Bots.tsx"
+    },
+    "./openTask": {
+      "types": "./src/ui/openTask.ts",
+      "import": "./src/ui/openTask.ts"
+    },
+    "./planner": {
+      "types": "./src/planner/index.ts",
+      "import": "./src/planner/index.ts"
+    },
+    "./workflowUpdates": {
+      "types": "./src/workflowUpdates/index.ts",
+      "import": "./src/workflowUpdates/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/modifiers": "^9.0.0",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
+    "@milkdown/core": "7.20.0",
+    "@milkdown/ctx": "7.20.0",
+    "@milkdown/plugin-block": "7.20.0",
+    "@milkdown/plugin-clipboard": "7.20.0",
+    "@milkdown/plugin-history": "7.20.0",
+    "@milkdown/plugin-trailing": "7.20.0",
+    "@milkdown/preset-commonmark": "7.20.0",
+    "@milkdown/preset-gfm": "7.20.0",
+    "@milkdown/prose": "7.20.0",
+    "@t3tools/client-runtime": "workspace:*",
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "@t3tools/tasks-client": "workspace:*",
+    "@t3tools/tasks-contracts": "workspace:*",
+    "@tanstack/react-router": "^1.160.2",
+    "effect": "catalog:",
+    "gt-react": "12.0.0",
+    "lucide-react": "^0.564.0",
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@types/react-test-renderer": "19.3.0",
+    "jsdom": "^30.1.0",
+    "react-test-renderer": "19.3.0",
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}
