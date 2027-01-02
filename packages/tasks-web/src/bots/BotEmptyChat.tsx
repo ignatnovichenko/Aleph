@@ -1,3 +1,4 @@
+import { alephAgentName } from "@t3tools/tasks-contracts/v1";
 import { ownsConversation } from "@t3tools/tasks-client/bots/bots";
 import { BranchOrigin } from "./BranchOrigin.tsx";
 import { T } from "gt-react";
@@ -28,7 +29,7 @@ export function BotEmptyChat({ environmentId, threadId, fallback }: Experimental
     return (
       <Empty size="compact" data-aleph-blank="">
         <EmptyHeader>
-          <EmptyTitle>{isAlephPrincipal(bot) ? <T>Aleph</T> : bot.agent.name}</EmptyTitle>
+          <EmptyTitle>{alephAgentName(bot)}</EmptyTitle>
           {chat.parentId && (
             <BranchOrigin chat={chat} environmentId={environmentId} bot={bot} preview />
           )}

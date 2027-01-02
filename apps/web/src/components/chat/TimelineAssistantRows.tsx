@@ -1,3 +1,4 @@
+import { alephAgentName } from "@t3tools/tasks-contracts/v1";
 import { readChatBot } from "@t3tools/tasks-web/feature";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
@@ -44,11 +45,7 @@ function AgentAuthorHeading() {
   const { threadRef } = use(TimelineRowCtx);
   const gt = useGT();
   const agent = readChatBot(threadRef ?? null);
-  return (
-    <MessageAuthorHeading>
-      {agent && !agent.lead?.selected ? agent.agent.name : gt`Aleph`}
-    </MessageAuthorHeading>
-  );
+  return <MessageAuthorHeading>{agent ? alephAgentName(agent) : gt`Aleph`}</MessageAuthorHeading>;
 }
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {

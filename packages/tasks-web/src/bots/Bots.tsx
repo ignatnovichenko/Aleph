@@ -45,7 +45,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { BOTS_RPC_METHODS, type Bot } from "@t3tools/tasks-contracts/v1";
+import { alephAgentName, BOTS_RPC_METHODS, type Bot } from "@t3tools/tasks-contracts/v1";
 import * as Schema from "effect/Schema";
 import {
   useConnectedEnvironmentIds,
@@ -154,6 +154,7 @@ import {
 } from "./botOrder.ts";
 import { botsInProjectScope } from "./botProjectScope.ts";
 import {
+  AgentFace,
   BotAvatar,
   botPage,
   errorReason,
@@ -517,7 +518,7 @@ export function BotsSection({
         onArchive={() => botArchive.archive(createOn, lead)}
         principal={{
           topicsSlot,
-          role: primary ? gt`Aleph` : gt`Lead agent`,
+          role: gt`Lead agent`,
           project: elsewhere ? (home?.title ?? gt`Other project`) : null,
         }}
       />
@@ -789,7 +790,7 @@ export function BotRow({
   const topics =
     hasTopics && expanded ? <ConversationTree bot={bot} environmentId={environmentId} /> : null;
   const twoLine = previews && !isPrincipal;
-  const displayName = isPrincipal ? gt`Aleph` : bot.agent.name;
+  const displayName = isPrincipal ? alephAgentName(bot) : bot.agent.name;
   const compact = useSidebarCompact();
   const desktopHere = usePrimaryEnvironmentId() === environmentId;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -841,7 +842,7 @@ export function BotRow({
   const isRowEvent = (event: ReactMouseEvent | ReactKeyboardEvent) =>
     (event.target as Element).closest("button, input") === null;
   const principalTitle = principal
-    ? [...new Set([principal.role, bot.agent.name, principal.project].filter(Boolean))].join(" · ")
+    ? [...new Set([principal.role, displayName, principal.project].filter(Boolean))].join(" · ")
     : undefined;
   const nameClassName = twoLine ? BOT_ROW_NAME : sidebarListRowTitleClassName(active);
   const name =
@@ -1026,16 +1027,7 @@ export function BotRow({
                         }}
                         className={twoLine ? SIDEBAR_BOT_ROW_FACE_SLOT : SIDEBAR_BOT_FACE_SLOT}
                       >
-                        {isPrincipal ? (
-                          <span aria-hidden="true" data-aleph-agent-mark={status.state} />
-                        ) : (
-                          <BotAvatar
-                            id={bot.agent.id}
-                            appearance={bot.appearance}
-                            state={status.state}
-                            size={20}
-                          />
-                        )}
+                        <AgentFace bot={bot} state={status.state} size={isPrincipal ? 34 : 20} />
                       </span>
                     }
                   />

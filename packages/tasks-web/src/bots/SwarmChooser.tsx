@@ -45,7 +45,7 @@ import {
 } from "../../../../apps/web/src/components/ui/popover.tsx";
 import { randomUUID } from "../../../../apps/web/src/lib/utils.ts";
 import { readTasksWebClient, useTasksWebAccess } from "../environmentApi.ts";
-import { BotAvatar, useBots } from "./botData.tsx";
+import { AgentFace, useBots } from "./botData.tsx";
 
 export type SwarmSend = {
   readonly threadId: ThreadId;
@@ -74,10 +74,8 @@ function Face({ candidate }: { candidate: Candidate }) {
   const { bot } = candidate;
   return (
     <span data-swarm-face="" aria-hidden>
-      {bot?.lead?.selected ? (
-        <span data-aleph-agent-mark="idle" />
-      ) : bot ? (
-        <BotAvatar id={bot.agent.id} appearance={bot.appearance} state="idle" size={26} />
+      {bot ? (
+        <AgentFace bot={bot} size={26} />
       ) : (
         <span data-swarm-initial="">{candidate.hint.slice(0, 1).toUpperCase()}</span>
       )}

@@ -39,7 +39,7 @@ import { OpenAI, ClaudeAI } from "../components/Icons";
 import { Button } from "../components/ui/button";
 import { useThreadRouteRef } from "../hooks/useThreadRouteTarget";
 import { useQuietThreadShells, useProjects } from "../state/entities";
-import { BotAvatar } from "../../../../packages/tasks-web/src/bots/botData";
+import { AgentFace } from "../../../../packages/tasks-web/src/bots/botData";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { isThreadPoppedOut } from "../threadPopoutStore";
@@ -55,7 +55,6 @@ type Item = {
   updated: number;
   external?: LocalChat;
   ref?: ScopedThreadRef;
-  lead?: boolean;
   private?: boolean;
   agent?: ReturnType<typeof readChatBot>;
 };
@@ -108,16 +107,7 @@ function useExternal(bridge: AlephLocalBridge | undefined) {
 
 function Mark({ item }: { item: Item }) {
   if (item.private) return <LockKeyholeIcon />;
-  if (item.lead) return <span data-aleph-agent-mark="idle" />;
-  if (item.agent)
-    return (
-      <BotAvatar
-        id={item.agent.agent.id}
-        appearance={item.agent.appearance}
-        size={19}
-        state="idle"
-      />
-    );
+  if (item.agent) return <AgentFace bot={item.agent} size={19} />;
   if (item.external?.driver === "claude") return <ClaudeAI className="text-queued" />;
   if (item.external?.driver === "codex") return <OpenAI />;
   return item.external ? <TerminalIcon /> : <MessageSquareIcon />;
@@ -343,7 +333,6 @@ export default function Conversations({ close }: { close: () => void }) {
       key: scopedThreadKey(ref),
       ref,
       title,
-      lead,
       agent: bot,
       private: topic?.mode === "isolated",
       note,

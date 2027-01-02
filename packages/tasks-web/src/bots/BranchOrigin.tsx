@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { AgentConversation, Bot } from "@t3tools/tasks-contracts/v1";
+import { alephAgentName, type AgentConversation, type Bot } from "@t3tools/tasks-contracts/v1";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -78,9 +78,7 @@ export function BranchOrigin({
   const opening = captureAssistantMessageOpening(null, source);
   const title =
     parent === bot.threadId
-      ? bot.lead?.selected
-        ? gt`Aleph`
-        : bot.agent.name
+      ? alephAgentName(bot)
       : shell?.title && shell.title !== "New thread"
         ? shell.title
         : gt`New conversation`;

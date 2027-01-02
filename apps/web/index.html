@@ -503,6 +503,16 @@
         object-fit: contain;
       }
 
+      html[data-aleph="1"] #boot-shell-logo {
+        content: url("/aleph/aleph-smoke-84.png");
+        width: 84px;
+        height: 84px;
+      }
+
+      html[data-aleph="1"].dark #boot-shell-logo {
+        content: url("/aleph/aleph-linen-84.png");
+      }
+
       #boot-shell-progress {
         position: absolute;
         top: calc(100% + 8px);

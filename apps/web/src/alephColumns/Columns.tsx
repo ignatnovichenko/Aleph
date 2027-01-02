@@ -1,3 +1,4 @@
+import { alephAgentName } from "@t3tools/tasks-contracts/v1";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -11,12 +12,12 @@ import { useQuietThreadShell } from "../state/entities";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { observeResize } from "../lib/observeResize";
 import { EmbeddedThreadPane } from "../components/workflows/WorkflowThreadPane";
-import { BotAvatar } from "../../../../packages/tasks-web/src/bots/botData";
+import { AgentFace } from "../../../../packages/tasks-web/src/bots/botData";
 import { ColumnButton } from "./ColumnButton";
 import { leaveColumns, removeColumn, resizeColumns, type Layout } from "./layout";
 import { LEAST, MOST, moveEdge, widthsOf } from "./geometry";
 
-const gap = 9;
+const gap = 7;
 function Heading({ target }: { target: ScopedThreadRef }) {
   const m = useMessages();
   const gt = useGT();
@@ -30,16 +31,12 @@ function Heading({ target }: { target: ScopedThreadRef }) {
     m,
     conversation,
   );
-  const name = principal ? gt`Aleph` : bot?.agent.name;
+  const name = bot && alephAgentName(bot);
   return (
     <>
       {bot && (
         <span data-column-avatar="" aria-hidden="true">
-          {principal ? (
-            <span data-aleph-agent-mark="idle" />
-          ) : (
-            <BotAvatar id={bot.agent.id} appearance={bot.appearance} size={18} state="idle" />
-          )}
+          <AgentFace bot={bot} size={18} />
         </span>
       )}
       <span data-column-title="">

@@ -42,7 +42,7 @@ import {
 } from "@t3tools/tasks-contracts/v1";
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";
 import { WorkspaceViewLayout } from "../ui/WorkspaceViewLayout.tsx";
-import { AlephPrincipalId } from "../bots/botData.tsx";
+import { AlephPrincipalId, usesAlephMark } from "../bots/botData.tsx";
 import { Choice } from "../workspaces/Fields.tsx";
 import { useSidebarProjectScope } from "../../../../apps/web/src/sidebarProjects/sidebarProjectScope.ts";
 import { useExperimentalFeatureRpcPermission } from "../../../../apps/web/src/extensionApi.ts";
@@ -151,9 +151,7 @@ export default function WorkCenter(props: Props) {
       </WorkspaceViewLayout>
     );
   return (
-    <AlephPrincipalId
-      value={import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" ? (lead?.agent.id ?? null) : null}
-    >
+    <AlephPrincipalId value={lead && usesAlephMark(lead) ? lead.agent.id : null}>
       <ScopedProject
         key={JSON.stringify([
           tab,

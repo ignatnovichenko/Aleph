@@ -37,9 +37,7 @@ import { bindAlephBar } from "./AlephBar.ts";
 import { bindLocalProfile } from "../alephLocal/bridge.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
-  ALEPH_CAPTION_ARGUMENT,
   ALEPH_LOCAL_ARGUMENT,
-  ALEPH_CAPTION_CHANNEL,
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
@@ -670,10 +668,8 @@ export const make = Effect.gen(function* () {
       yield* logWindowWarning("saved main window bounds could not be restored; using defaults");
     }
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
-    // The native Linux overlay is anchored to the outside edge of the
-    // window in device pixels. It crosses the inset pane at non-default
-    // zoom. The main Aleph window owns its caption in the same CSS grid.
-    const insetCaption = environment.platform === "linux" && UPCOMPUTER_PRODUCT_NAME === "Aleph";
+    // Let the Linux window manager handle the main window controls.
+    const hideCaption = environment.platform === "linux" && UPCOMPUTER_PRODUCT_NAME === "Aleph";
     const window = yield* electronWindow.create({
       ...initialBounds,
       minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
@@ -685,17 +681,12 @@ export const make = Effect.gen(function* () {
       ...upcomputerWindowVibrancyOptions(environment.platform),
       ...iconOption,
       title: environment.displayName,
-      ...(insetCaption
+      ...(hideCaption
         ? { titleBarStyle: "hidden" as const, titleBarOverlay: false }
         : getWindowTitleBarOptions(shouldUseDarkColors, environment.platform)),
       webPreferences: {
         ...(UPCOMPUTER_PRODUCT_NAME === "Aleph"
-          ? {
-              additionalArguments: [
-                ALEPH_LOCAL_ARGUMENT,
-                ...(insetCaption ? [ALEPH_CAPTION_ARGUMENT] : []),
-              ],
-            }
+          ? { additionalArguments: [ALEPH_LOCAL_ARGUMENT] }
           : {}),
         preload: environment.preloadPath,
         scrollBounce: true,
@@ -728,44 +719,6 @@ export const make = Effect.gen(function* () {
       );
     }
 
-    if (insetCaption) {
-      const contents = window.webContents;
-      const sendMode = () => {
-        if (window.isDestroyed() || contents.isDestroyed()) return;
-        contents.send(
-          ALEPH_CAPTION_CHANNEL,
-          window.isFullScreen() ? "fullscreen" : window.isMaximized() ? "maximized" : "normal",
-        );
-      };
-      // Per-window IPC. Neither a preview iframe nor a pop-out can act on the main window.
-      contents.ipc.on(ALEPH_CAPTION_CHANNEL, (event, action: unknown) => {
-        if (
-          window.isDestroyed() ||
-          contents.isDestroyed() ||
-          event.senderFrame !== contents.mainFrame
-        )
-          return;
-        switch (action) {
-          case "state":
-            sendMode();
-            break;
-          case "minimize":
-            window.minimize();
-            break;
-          case "toggle-maximize":
-            if (window.isMaximized()) window.unmaximize();
-            else window.maximize();
-            break;
-          case "close":
-            window.close();
-            break;
-        }
-      });
-      window.on("maximize", sendMode);
-      window.on("unmaximize", sendMode);
-      window.on("enter-full-screen", sendMode);
-      window.on("leave-full-screen", sendMode);
-    }
     if (isWsl) WslImagePaste.trackWslImagePaste(window.webContents);
     pendingMainReveals.set(window, Effect.void);
     yield* rendererHistory.register(window.webContents, { surface: "main" });

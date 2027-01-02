@@ -79,10 +79,12 @@ export function composerLookClass(part: keyof typeof COMPOSER_LOOK_CLASSES): str
  */
 export function composerWidthStyle(element: "overlay" | "lane"): CSSProperties | undefined {
   if (productSurface("composerFooter") !== "upcomputer") return undefined;
+  const extraWidth =
+    import.meta.env.VITE_ALEPH_DISTRIBUTION === "1" ? "6rem" : V1_COMPOSER_EXTRA_WIDTH;
   const properties: Record<string, string> =
     element === "overlay"
       ? {
-          "--chat-composer-max-width": `calc(var(--chat-content-max-width) + ${V1_COMPOSER_EXTRA_WIDTH})`,
+          "--chat-composer-max-width": `calc(var(--chat-content-max-width) + ${extraWidth})`,
         }
       : { "--chat-content-max-width": "var(--chat-composer-max-width)" };
   return properties as CSSProperties;
@@ -91,6 +93,9 @@ export function composerWidthStyle(element: "overlay" | "lane"): CSSProperties |
 /** V1's space under the composer stack; null keeps upstream's. */
 export function composerBottomSpaceClass(hasContextRow: boolean): string | null {
   if (productSurface("composerFooter") !== "upcomputer") return null;
+  if (!hasContextRow && import.meta.env.VITE_ALEPH_DISTRIBUTION === "1") {
+    return "h-[calc(env(safe-area-inset-bottom)+0.5rem)]";
+  }
   return hasContextRow ? COMPOSER_BOTTOM_SPACE_WITH_ROW_CLASS : COMPOSER_BOTTOM_SPACE_CLASS;
 }
 

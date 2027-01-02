@@ -437,26 +437,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         } satisfies NonNullable<DesktopBridge["alephLocal"]>,
       }
     : {}),
-  ...(clientPlatform === "linux" &&
-  process.argv.includes(IpcChannels.ALEPH_CAPTION_ARGUMENT) &&
-  process.isMainFrame
-    ? {
-        alephCaption: {
-          act: (action) => ipcRenderer.send(IpcChannels.ALEPH_CAPTION_CHANNEL, action),
-          onChange: (listener) => {
-            const onMode = (_: Electron.IpcRendererEvent, mode: unknown) => {
-              if (mode === "normal" || mode === "maximized" || mode === "fullscreen")
-                listener(mode);
-            };
-            ipcRenderer.on(IpcChannels.ALEPH_CAPTION_CHANNEL, onMode);
-            ipcRenderer.send(IpcChannels.ALEPH_CAPTION_CHANNEL, "state");
-            return () => {
-              ipcRenderer.removeListener(IpcChannels.ALEPH_CAPTION_CHANNEL, onMode);
-            };
-          },
-        } satisfies NonNullable<DesktopBridge["alephCaption"]>,
-      }
-    : {}),
   getWindowFullscreenState: () =>
     ipcRenderer.sendSync(IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL) === true,
   getWindowZoomFactor: () => webFrame.getZoomFactor(),

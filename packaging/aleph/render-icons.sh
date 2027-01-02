@@ -9,8 +9,10 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 const sharp = createRequire(path.resolve("scripts/package.json"))("sharp");
 const dest = process.argv[2];
+// Render launcher, window, browser and extension icons from the sidebar artwork.
+const mark = await fs.readFile("apps/web/public/aleph/aleph-smoke-84.png");
 for (const size of [16,24,32,48,64,128,180,192,256,512]) {
-  const png = await sharp("packaging/aleph/aleph.svg",{density:192}).resize(size,size).png().toBuffer();
+  const png = await sharp(mark).resize(size,size).png().toBuffer();
   await fs.writeFile(path.join(dest,"icons",size+".png"),png);
   if(size===512)await fs.writeFile(path.join(dest,"icon.png"),png);
   if(size===32){

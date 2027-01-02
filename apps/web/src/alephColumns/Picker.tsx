@@ -13,7 +13,7 @@ import {
   CheckIcon,
 } from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
-import { BotAvatar, useBots } from "../../../../packages/tasks-web/src/bots/botData";
+import { AgentFace, useBots } from "../../../../packages/tasks-web/src/bots/botData";
 import { openAgentConversation } from "../../../../packages/tasks-web/src/bots/openConversation";
 import { useExperimentalFeatureRpcPermission } from "../extensionApi";
 import { useQuietThreadShells } from "../state/entities";
@@ -172,15 +172,8 @@ export default function Picker({
                         <LockKeyholeIcon />
                       ) : row.branch ? (
                         <CornerDownRightIcon />
-                      ) : bot?.lead?.selected ? (
-                        <span data-aleph-agent-mark="idle" />
                       ) : bot ? (
-                        <BotAvatar
-                          id={bot.agent.id}
-                          appearance={bot.appearance}
-                          size={19}
-                          state="idle"
-                        />
+                        <AgentFace bot={bot} size={19} />
                       ) : (
                         <MessageSquareIcon />
                       )}

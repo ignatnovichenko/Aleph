@@ -1,11 +1,12 @@
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { LockIcon, LockOpenIcon, PaperclipIcon, PlusIcon } from "lucide-react";
+import { PaperclipIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT } from "gt-react";
 
 import { CompactComposerControlsMenu } from "../components/chat/CompactComposerControlsMenu";
 import { ComposerControlIcon, ComposerSelectControl } from "../components/chat/ComposerControl";
 import type { RuntimeModeOption } from "../components/chat/ComposerFooterControls";
+import { runtimeModeConfig } from "../components/chat/runtimeModeConfig";
 import { useComposerMenuProps } from "../components/chat/composerEventScope";
 import { useComposerMenuState } from "../components/chat/useComposerMenuState";
 import { resolveRestingComposerControlsLayout } from "../components/composerFooterLayout";
@@ -165,11 +166,7 @@ function useComposerFooterControlsLayout() {
   return { attachRow, ...layout };
 }
 
-/**
- * The access label ("Full access", "Supervised"), as V1's runtime control
- * showed it, with upstream's access list as its menu. When the row runs out
- * of room it folds to a lock first (open for full access), as V1's did.
- */
+/** Keep the same icon and restrictions in the menu and its compact trigger. */
 function AccessControl(props: {
   runtimeMode: RuntimeMode;
   options: ReadonlyArray<RuntimeModeOption>;
@@ -181,9 +178,9 @@ function AccessControl(props: {
   const [open, setOpen] = useComposerMenuState(props.hidden);
   const option = props.options.find((candidate) => candidate.mode === props.runtimeMode);
   const label = option?.label ?? props.runtimeMode;
-  const Icon = props.runtimeMode === "full-access" ? LockOpenIcon : LockIcon;
+  const Icon = option?.icon ?? runtimeModeConfig[props.runtimeMode].icon;
   // Both stay mounted: the footer's measurement reads the label's width while
-  // the lock stands in for it (`data-composer-block-icon-only`).
+  // the selected mode icon stands in for it (`data-composer-block-icon-only`).
   return (
     <Tooltip>
       <Select
@@ -220,6 +217,7 @@ function AccessControl(props: {
               <SelectItem
                 key={candidate.mode}
                 value={candidate.mode}
+                disabled={candidate.disabledReason !== undefined}
                 hideIndicator
                 className="min-w-64"
               >
@@ -229,7 +227,7 @@ function AccessControl(props: {
                     {candidate.label}
                   </span>
                   <span className="text-muted-foreground text-xs leading-4">
-                    {candidate.description}
+                    {candidate.disabledReason ?? candidate.description}
                   </span>
                 </div>
               </SelectItem>
@@ -237,7 +235,9 @@ function AccessControl(props: {
           })}
         </SelectPopup>
       </Select>
-      <TooltipPopup side="top">{option?.description ?? label}</TooltipPopup>
+      <TooltipPopup side="top">
+        {option?.disabledReason ?? option?.description ?? label}
+      </TooltipPopup>
     </Tooltip>
   );
 }
@@ -250,7 +250,7 @@ export function UpComputerComposerFooter(props: UpComputerComposerFooterProps) {
   const { attachRow, hiddenCount, iconOnlyCount } = useComposerFooterControlsLayout();
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   useCompactComposerActionsWidth(actions, props.compact === true);
-  // V1's folding: access loses its label to a lock first, then folds away.
+  // Keep the full-access warning visible when there is room.
   const blocks: FooterBlockId[] = props.providerManagesAccess ? [] : ["access"];
   const hiddenBlocks = new Set(blocks.slice(Math.max(0, blocks.length - hiddenCount)));
   const renderBlock = (id: FooterBlockId, content: ReactNode) => {

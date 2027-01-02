@@ -6,7 +6,7 @@ import { useGT } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { botWriteInput } from "@t3tools/tasks-client/bots/botForm";
-import { TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
+import { alephAgentName, TaskAgentId, type Bot } from "@t3tools/tasks-contracts/v1";
 import { readProject, waitForThreadShell } from "../../../../apps/web/src/state/entities.ts";
 import { useScratchProject } from "../../../../apps/web/src/hooks/useScratchProject.ts";
 import { useSidebarProjectScope } from "../../../../apps/web/src/sidebarProjects/sidebarProjectScope.ts";
@@ -31,7 +31,7 @@ import {
 import { pickerProjects, taskProjectsOf } from "../ui/taskProjects.ts";
 import { useSidebarProjectSnapshots } from "../ui/useWorkspaceData.ts";
 import { readTasksWebClient } from "../environmentApi.ts";
-import { BotAvatar, botsChanged, useBots } from "./botData.tsx";
+import { AgentFace, BotAvatar, botsChanged, starterLeadLook, useBots } from "./botData.tsx";
 import { useDefaultBotModel } from "./addReadyBots.ts";
 
 const language =
@@ -46,7 +46,7 @@ const prompts = {
     "Independently check the result against the request, its required outcome and the approved primary sources. Distinguish substantive mistakes from suggestions. Cite the exact conflicting passages. Do not edit the author's work.",
 } as const;
 const looks = {
-  lead: { shape: "circle", color: "orange" },
+  lead: starterLeadLook,
   analyst: { shape: "diamond", color: "purple" },
   author: { shape: "squircle", color: "blue" },
   reviewer: { shape: "drop", color: "teal" },
@@ -305,14 +305,9 @@ export function AlephStarter({
         {aleph && <h1>{title}</h1>}
         {appointed && !busy && (
           <div className="flex flex-wrap items-center gap-3 px-3 py-4">
-            <BotAvatar
-              id={appointed.agent.id}
-              appearance={appointed.appearance}
-              state="idle"
-              size={28}
-            />
+            <AgentFace bot={appointed} size={28} />
             <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium wrap-anywhere">{appointed.agent.name}</div>
+              <div className="text-sm font-medium wrap-anywhere">{alephAgentName(appointed)}</div>
               <p className="text-xs leading-5 text-muted-foreground">{gt`This computer already has a lead agent. Change the appointment in Agents.`}</p>
             </div>
             <Button size="sm" onClick={() => onChat(appointed)}>{gt`Open chat`}</Button>
@@ -424,7 +419,7 @@ export function AlephStarter({
                   key={role}
                   aleph={aleph}
                   avatar={
-                    aleph && role === "lead" ? (
+                    aleph && role === "lead" && names.lead.trim() === gt`Aleph` ? (
                       <span data-aleph-agent-mark="idle" aria-hidden />
                     ) : (
                       <BotAvatar

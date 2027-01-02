@@ -17,7 +17,12 @@ import {
 } from "lucide-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { BOTS_RPC_METHODS, type Bot, type AgentConversation } from "@t3tools/tasks-contracts/v1";
+import {
+  alephAgentName,
+  BOTS_RPC_METHODS,
+  type Bot,
+  type AgentConversation,
+} from "@t3tools/tasks-contracts/v1";
 import { conversationRows } from "@t3tools/tasks-client/bots/bots";
 import { useProject, useThreadShell } from "../../../../apps/web/src/state/entities.ts";
 import { useOrchestrationCommand } from "../../../../apps/web/src/state/use-orchestration-command.ts";
@@ -342,7 +347,7 @@ export function ConversationHeader({
   if (!controls.supported) return null;
   const chat = bot.conversations?.find((c) => c.threadId === threadId);
   const separate = chat?.mode === "isolated";
-  const name = bot.lead?.selected ? gt`Aleph` : bot.agent.name;
+  const name = alephAgentName(bot);
   const parent = chat?.parentId;
 
   const label = separate

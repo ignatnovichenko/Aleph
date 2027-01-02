@@ -292,15 +292,27 @@ describe("UpComputerComposerFooter", () => {
     await render(footerProps());
     const access = container.querySelector<HTMLElement>("[data-composer-footer-access]")!;
     expect(access.querySelector("[data-composer-control-label]")?.textContent).toBe("Full access");
-    // The open lock waits, out of sight, for the row to run out of room.
-    const lock = access.querySelector<HTMLElement>("[data-composer-control-compact-icon]")!;
-    expect(lock.querySelector("svg")?.classList.contains("lucide-lock-open")).toBe(true);
-    expect(lock.className).toContain("invisible");
+    // The mode icon stays mounted for the compact layout.
+    const modeIcon = access.querySelector<HTMLElement>("[data-composer-control-compact-icon]")!;
+    expect(modeIcon.querySelector("svg")?.classList.contains("lucide-shield-off")).toBe(true);
+    expect(modeIcon.className).toContain("invisible");
     expect(block("access")?.getAttribute("data-composer-block-icon-only")).toBe("false");
     // V1's tooltip: what the mode allows.
     expect(block("access")?.querySelector('[data-testid="tooltip"]')?.textContent).toBe(
       "Allow commands and edits without prompts.",
     );
+
+    for (const [mode, icon] of [
+      ["auto", "shield-check"],
+      ["auto-accept-edits", "pen-line"],
+    ] as const) {
+      await render(footerProps({ runtimeMode: mode }));
+      expect(
+        container.querySelector(
+          `[data-composer-footer-access="${mode}"] [data-composer-control-compact-icon] svg.lucide-${icon}`,
+        ),
+      ).not.toBeNull();
+    }
 
     await render(footerProps({ runtimeMode: "approval-required" }));
     const supervised = container.querySelector<HTMLElement>("[data-composer-footer-access]")!;
@@ -342,9 +354,9 @@ describe("UpComputerComposerFooter", () => {
     ).toBe("true");
   });
 
-  it("folds access to its lock first when the row runs short, as V1 did", async () => {
+  it("folds access to its mode icon first when the row runs short", async () => {
     // 220px of fixed controls and the 80px access block need 300px. Access as
-    // a lock saves 34px.
+    // an icon saves 34px.
     stubLayout(600);
     await render(footerProps());
     expect(block("access")?.getAttribute("data-composer-block-icon-only")).toBe("false");
@@ -435,7 +447,7 @@ describe("UpComputerComposerFooter", () => {
   });
 
   it("folds trailing controls into upstream's overflow menu at a narrow width", async () => {
-    // 220px of fixed controls and the 30px overflow trigger leave no room for access as a lock.
+    // 220px of fixed controls and the 30px overflow trigger leave no room even for the access icon.
     stubLayout(250);
     await render(footerProps());
     expect(block("access")?.getAttribute("aria-hidden")).toBe("true");

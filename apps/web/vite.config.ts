@@ -518,6 +518,11 @@ function bootstrapTitlePlugin(): Plugin {
         const palettes = { light: bootColors(opal), dark: bootColors(graphite) };
         return html
           .replace('<html lang="en"', '<html lang="en" data-aleph="1"')
+          .replace('aria-label="Up.computer splash screen"', 'aria-label="Aleph"')
+          .replace(
+            'src="/apple-touch-icon.png" alt="Up.computer"',
+            'src="/aleph/aleph-smoke-84.png" alt="Aleph"',
+          )
           .replace(
             "/* aleph-boot-palettes */",
             `BUILT_IN_THEME_PALETTES.upcomputer = ${JSON.stringify(palettes)};`,

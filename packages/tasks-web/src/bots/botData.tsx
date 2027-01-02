@@ -6,6 +6,8 @@ import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, type useGT } from "gt-react";
 import { gtFallback } from "@t3tools/client-runtime/gtFallback";
 import {
+  alephAgentName,
+  botAccessory,
   defaultBotAppearance,
   type Bot,
   type BotAppearance,
@@ -316,8 +318,42 @@ export function botPage(
 
 export { isBotAgent };
 
-/** Only the chosen lead in the current project carries the Aleph mark.
- * The agent editor and other projects retain their own characters. */
+// The starter persists a plain orange circle even before the user has chosen
+// a character. A different name, shape, colour or accessory belongs to the user.
+export const starterLeadLook = { shape: "circle", color: "orange" } as const;
+
+export function usesAlephMark(bot: Bot | undefined | null) {
+  if (
+    import.meta.env.VITE_ALEPH_DISTRIBUTION !== "1" ||
+    !bot?.lead?.selected ||
+    alephAgentName(bot) !== "Aleph"
+  )
+    return false;
+  const look = bot.appearance;
+  return (
+    !look ||
+    (look.shape === starterLeadLook.shape &&
+      look.color === starterLeadLook.color &&
+      botAccessory(look) === "none" &&
+      !look.portrait)
+  );
+}
+
+/** Use the same identity in the sidebar, chat columns, history and swarm. */
+export function AgentFace({
+  bot,
+  size,
+  state = "idle",
+}: {
+  readonly bot: Bot;
+  readonly size: number;
+  readonly state?: BotCharacterState;
+}) {
+  if (usesAlephMark(bot)) return <span aria-hidden data-aleph-agent-mark={state} />;
+  return <BotAvatar id={bot.agent.id} appearance={bot.appearance} state={state} size={size} />;
+}
+
+/** Work views sometimes only know the agent ID. Limit the mark to the stock profile. */
 export const AlephPrincipalId = createContext<string | null>(null);
 
 export function BotAvatar({

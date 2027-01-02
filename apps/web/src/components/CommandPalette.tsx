@@ -1,3 +1,4 @@
+import { alephAgentName } from "@t3tools/tasks-contracts/v1";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -1639,7 +1640,7 @@ function OpenCommandPaletteDialog(props: {
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
   if (agentTarget) {
-    const name = agentTarget.bot.lead?.selected ? gt`Aleph` : agentTarget.bot.agent.name;
+    const name = alephAgentName(agentTarget.bot);
     for (const mode of ["shared", "isolated"] as const) {
       actionItems.push({
         kind: "action",

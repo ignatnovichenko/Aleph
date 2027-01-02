@@ -89,7 +89,6 @@ for (const [file, size] of Object.entries({
 })) {
   copy(path.join(assets, "icons", size + ".png"), path.join(client, file));
 }
-copy(path.join(import.meta.dirname, "aleph.svg"), path.join(client, "favicon.svg"));
 copy(path.join(assets, "icon.ico"), path.join(client, "favicon.ico"));
 const manifestFile = path.join(client, "manifest.webmanifest");
 const manifest = readJson(manifestFile);
